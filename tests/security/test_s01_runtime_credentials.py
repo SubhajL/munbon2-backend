@@ -1,0 +1,462 @@
+"""Acceptance tests for S01 runtime credential fallbacks and deploy inputs (slice S4b)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+UNIFIED_API = ROOT / "services/sensor-data/src/unified-api.js"
+SENSOR_ECOSYSTEM = ROOT / "services/sensor-data/ecosystem.config.js"
+EXTERNAL_API = ROOT / "services/external-api/src/external-api-v2-ec2-multi-db.js"
+EXTERNAL_DEPLOYER = ROOT / "deploy-external-api-v2-ec2.sh"
+FREE_TIER = ROOT / "services/sensor-data/deploy-ec2-free.sh"
+ORACLE = ROOT / "services/sensor-data/deploy-oracle-cloud.sh"
+ROOT_PM2 = ROOT / "pm2-ecosystem.config.js"
+PM2_LAUNCHERS = (SENSOR_ECOSYSTEM, ROOT_PM2)
+UNIFIED_REQUIRED = ("INTERNAL_API_KEY", "TIMESCALE_PASSWORD")
+MARKER_FILES = (
+    ROOT / "docs/FIX_SSH_KEY.md",
+    ROOT / "docs/TH-LAB01-PEM-SETUP.md",
+    ROOT / "fix-github-actions-deployment.sh",
+)
+PRIVATE_KEY_MARKER = re.compile(r"BEGIN [A-Z ]*PRIVATE KEY")
+RUNTIME_INPUTS = {
+    "INTERNAL_API_KEY": "__REDACTED__",
+    "TIMESCALE_PASSWORD": "REDACTED",
+    "MSSQL_PASSWORD": "[REDACTED]",
+}
+
+NODE_STUBS = {
+    "express": """
+function express() {
+  const app = { use() {}, get() {}, post() {}, put() {}, delete() {},
+    listen(...args) { const done = args.find(a => typeof a === 'function'); if (done) done(); return { close() {} }; } };
+  return app;
+}
+express.json = () => (req, res, next) => next();
+express.Router = () => ({ use() {}, get() {}, post() {} });
+module.exports = express;
+""",
+    "pg": """
+class Pool {
+  constructor(config) { this.config = config; }
+  query(text, params, callback) {
+    const done = typeof params === 'function' ? params : callback;
+    if (done) { setImmediate(() => done(new Error('stub database'))); return undefined; }
+    return new Promise(() => {});
+  }
+  on() {}
+  connect() { return new Promise(() => {}); }
+}
+module.exports = { Pool };
+""",
+    "mssql": """
+class ConnectionPool { constructor(config) { this.config = config; } connect() { return new Promise(() => {}); } on() {} }
+module.exports = { ConnectionPool, connect() { return new Promise(() => {}); } };
+""",
+    "cors": "module.exports = () => (req, res, next) => next();\n",
+    "moment": "module.exports = () => ({ format() { return ''; } });\n",
+    "dotenv": "module.exports = { config() { return {}; } };\n",
+}
+
+
+def _node() -> str:
+    node = shutil.which("node")
+    if node is None:
+        pytest.fail("node is required for the runtime credential tests")
+    return node
+
+
+def _stub_modules(root: Path) -> None:
+    for name, source in NODE_STUBS.items():
+        package = root / "node_modules" / name
+        package.mkdir(parents=True)
+        (package / "index.js").write_text(source, encoding="utf-8")
+
+
+def _load(
+    source: Path, tmp_path: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess:
+    _stub_modules(tmp_path)
+    target = tmp_path / "src" / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    return subprocess.run(
+        [_node(), "-e", "require(process.argv[1])", str(target)],
+        cwd=tmp_path,
+        env={"PATH": "/usr/bin:/bin", **env},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+class TestUnifiedApi:
+    def test_loads_with_every_runtime_input_and_never_prints_the_internal_key(
+        self, tmp_path
+    ):
+        result = _load(UNIFIED_API, tmp_path, dict(RUNTIME_INPUTS))
+        assert result.returncode == 0
+        assert RUNTIME_INPUTS["INTERNAL_API_KEY"] not in result.stdout + result.stderr
+
+    @pytest.mark.parametrize("name", UNIFIED_REQUIRED)
+    @pytest.mark.parametrize("value", [None, "", "   "])
+    def test_fails_closed_without_each_required_input(self, tmp_path, name, value):
+        env = dict(RUNTIME_INPUTS)
+        if value is None:
+            del env[name]
+        else:
+            env[name] = value
+        result = _load(UNIFIED_API, tmp_path, env)
+        assert result.returncode != 0
+        assert re.search(rf"^Error: .*\b{name}\b", result.stderr, re.M)
+
+    def test_loads_without_the_unused_mssql_password(self, tmp_path):
+        env = {name: RUNTIME_INPUTS[name] for name in UNIFIED_REQUIRED}
+        result = _load(UNIFIED_API, tmp_path, env)
+        assert result.returncode == 0
+
+    def test_has_no_literal_mssql_password_fallback(self):
+        source = UNIFIED_API.read_text(encoding="utf-8")
+        fallback = r"MSSQL_PASSWORD\s*(\|\||\?\?)\s*['\"`]"
+        assert re.search(fallback, source) is None
+
+
+@pytest.mark.parametrize("launcher", PM2_LAUNCHERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("provided", [True, False], ids=["provided", "absent"])
+def test_pm2_launchers_take_unified_api_inputs_only_from_the_environment(
+    launcher, provided
+):
+    script = (
+        "const config = require(process.argv[1]);"
+        "const app = config.apps.find(a => a.script === 'src/unified-api.js');"
+        "const names = JSON.parse(process.argv[2]);"
+        "console.log(JSON.stringify(names.filter("
+        "n => app.env[n] !== process.env[n])));"
+    )
+    inputs = dict(RUNTIME_INPUTS)
+    if launcher == ROOT_PM2:
+        inputs["POSTGRES_PASSWORD"] = "<REDACTED>"
+    env = {"PATH": "/usr/bin:/bin"}
+    if provided:
+        env.update(inputs)
+    result = subprocess.run(
+        [_node(), "-e", script, str(launcher), json.dumps(sorted(inputs))],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == []
+
+
+class TestExternalApi:
+    def test_loads_when_the_mssql_password_is_provided(self, tmp_path):
+        env = {
+            "DB_PASSWORD": "<REDACTED>",
+            "MSSQL_PASSWORD": RUNTIME_INPUTS["MSSQL_PASSWORD"],
+        }
+        result = _load(EXTERNAL_API, tmp_path, env)
+        assert result.returncode == 0
+
+    @pytest.mark.parametrize("value", [None, "", "   "])
+    def test_fails_closed_without_the_mssql_password(self, tmp_path, value):
+        env = {"DB_PASSWORD": "<REDACTED>"}
+        if value is not None:
+            env["MSSQL_PASSWORD"] = value
+        result = _load(EXTERNAL_API, tmp_path, env)
+        assert result.returncode != 0
+        assert re.search(r"^Error: .*\bMSSQL_PASSWORD\b", result.stderr, re.M)
+
+
+RECORDER = """#!{python} -I
+import json, os, sys
+data = b"" if sys.stdin.isatty() else sys.stdin.buffer.read()
+entry = dict(name=os.path.basename(sys.argv[0]), argv=sys.argv[1:], env=dict(os.environ), stdin=data.decode("utf-8", "replace"))
+with open(os.environ["S01_CAPTURE_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(entry) + "\\n")
+"""
+
+GIT_CLONE = """#!/bin/sh
+mkdir -p munbon2-backend/services/sensor-data
+"""
+
+
+def _fake_tools(root: Path, names: tuple[str, ...]) -> Path:
+    fakes = root / "fakes"
+    fakes.mkdir(exist_ok=True)
+    for name in names:
+        path = fakes / name
+        path.write_text(RECORDER.format(python=sys.executable), encoding="utf-8")
+        path.chmod(0o755)
+    return fakes
+
+
+def _records(log: Path) -> list[dict]:
+    if not log.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+
+
+class TestExternalApiDeployer:
+    def _world(self, tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
+        work = tmp_path / "work"
+        (work / "services/external-api/src").mkdir(parents=True)
+        (work / "services/external-api/package.json").write_text(
+            "{}\n", encoding="utf-8"
+        )
+        shutil.copyfile(
+            EXTERNAL_API, work / "services/external-api/src" / EXTERNAL_API.name
+        )
+        (work / "load-ec2-config.sh").write_text("", encoding="utf-8")
+        shutil.copyfile(EXTERNAL_DEPLOYER, work / EXTERNAL_DEPLOYER.name)
+        fakes = _fake_tools(tmp_path, ("ssh", "scp", "sleep", "curl", "jq"))
+        log = tmp_path / "capture.jsonl"
+        env = {
+            "PATH": f"{fakes}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "S01_CAPTURE_LOG": str(log),
+            "EC2_HOST": "example.invalid",
+            "DB_PASSWORD": "<REDACTED>",
+            "MSSQL_PASSWORD": RUNTIME_INPUTS["MSSQL_PASSWORD"],
+        }
+        return work, env, log
+
+    @pytest.mark.parametrize("name", ["MSSQL_PASSWORD", "DB_PASSWORD"])
+    @pytest.mark.parametrize("value", [None, "", "   "])
+    def test_refuses_to_deploy_without_each_password(self, tmp_path, name, value):
+        work, env, log = self._world(tmp_path)
+        if value is None:
+            del env[name]
+        else:
+            env[name] = value
+        result = subprocess.run(
+            ["/bin/bash", EXTERNAL_DEPLOYER.name],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            timeout=60,
+        )
+        assert result.returncode != 0
+        assert [r["name"] for r in _records(log) if r["name"] in ("ssh", "scp")] == []
+
+    def test_writes_the_provided_mssql_password_over_ssh_stdin_only(self, tmp_path):
+        work, env, log = self._world(tmp_path)
+        result = subprocess.run(
+            ["/bin/bash", EXTERNAL_DEPLOYER.name],
+            cwd=work,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+        )
+        records = _records(log)
+        env_lines = [
+            line
+            for record in records
+            if record["name"] == "ssh"
+            for line in record["stdin"].splitlines()
+            if line.startswith("MSSQL_PASSWORD=")
+        ]
+        value = RUNTIME_INPUTS["MSSQL_PASSWORD"]
+        writes_provided_value = env_lines == [f"MSSQL_PASSWORD={value}"]
+        value_in_argv = any(
+            value in arg for record in records for arg in record["argv"]
+        )
+        env_script = next(
+            record["stdin"]
+            for record in records
+            if record["name"] == "ssh" and "cat > .env" in record["stdin"]
+        )
+        assert result.returncode == 0
+        assert writes_provided_value
+        assert not value_in_argv
+        before_write = env_script.split("cat > .env")[0]
+        assert re.search(r"^\s*umask 077\b", before_write, re.M)
+        assert re.search(r"^\s*rm -f \.env\s*$", before_write, re.M)
+
+
+@pytest.mark.parametrize(
+    ("generator", "setup_name"),
+    [(FREE_TIER, "setup-ec2.sh"), (ORACLE, "setup-on-oracle.sh")],
+)
+class TestGeneratedSetupScripts:
+    def _generate(self, tmp_path: Path, generator: Path, setup_name: str) -> Path:
+        work = tmp_path / "work"
+        work.mkdir()
+        shutil.copyfile(generator, work / generator.name)
+        subprocess.run(
+            ["/bin/bash", generator.name],
+            cwd=work,
+            env={"PATH": "/usr/bin:/bin"},
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+        return work / setup_name
+
+    def _run_setup(
+        self,
+        tmp_path: Path,
+        setup: Path,
+        env: dict[str, str],
+        command: list[str] | None = None,
+    ) -> tuple[subprocess.CompletedProcess, list[dict]]:
+        fakes = _fake_tools(
+            tmp_path,
+            (
+                "sudo",
+                "yum",
+                "apt",
+                "apt-get",
+                "npm",
+                "pm2",
+                "aws",
+                "curl",
+                "iptables",
+                "netfilter-persistent",
+            ),
+        )
+        git = fakes / "git"
+        git.write_text(GIT_CLONE, encoding="utf-8")
+        git.chmod(0o755)
+        log = tmp_path / "capture.jsonl"
+        run_env = {
+            "PATH": f"{fakes}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "S01_CAPTURE_LOG": str(log),
+            **env,
+        }
+        result = subprocess.run(
+            command or ["/bin/bash", setup.name],
+            cwd=setup.parent,
+            env=run_env,
+            capture_output=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+            preexec_fn=lambda: os.umask(0o022),
+        )
+        return result, _records(log)
+
+    @pytest.mark.parametrize("value", [None, "   "])
+    @pytest.mark.parametrize("missing", sorted(RUNTIME_INPUTS))
+    def test_setup_stops_before_any_install_without_each_input(
+        self, tmp_path, generator, setup_name, missing, value
+    ):
+        setup = self._generate(tmp_path, generator, setup_name)
+        env = {name: v for name, v in RUNTIME_INPUTS.items() if name != missing}
+        if value is not None:
+            env[missing] = value
+        result, records = self._run_setup(tmp_path, setup, env)
+        assert result.returncode != 0
+        assert records == []
+
+    @pytest.mark.parametrize("existing", [False, True], ids=["fresh", "rerun"])
+    def test_setup_env_file_is_private(self, tmp_path, generator, setup_name, existing):
+        setup = self._generate(tmp_path, generator, setup_name)
+        env_file = setup.parent / "munbon2-backend/services/sensor-data/.env"
+        if existing:
+            env_file.parent.mkdir(parents=True)
+            env_file.write_text("STALE=1\n", encoding="utf-8")
+            env_file.chmod(0o644)
+        self._run_setup(tmp_path, setup, dict(RUNTIME_INPUTS))
+        assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+
+    def test_unexported_inputs_still_reach_pm2(self, tmp_path, generator, setup_name):
+        setup = self._generate(tmp_path, generator, setup_name)
+        assignments = "; ".join(
+            f"{name}='{value}'" for name, value in RUNTIME_INPUTS.items()
+        )
+        command = ["/bin/bash", "-c", f"{assignments}; source ./{setup.name}"]
+        _, records = self._run_setup(tmp_path, setup, {}, command)
+        started = [
+            r for r in records if r["name"] == "pm2" and r["argv"][:1] == ["start"]
+        ]
+        missing = sorted(
+            name
+            for name, value in RUNTIME_INPUTS.items()
+            if not started or started[0]["env"].get(name) != value
+        )
+        assert missing == []
+
+    def test_setup_never_hands_inputs_to_a_downloaded_root_script(
+        self, tmp_path, generator, setup_name
+    ):
+        setup = self._generate(tmp_path, generator, setup_name)
+        source = setup.read_text(encoding="utf-8")
+        assert re.search(r"sudo\s+(-E|--preserve-env\S*)\s+bash", source) is None
+        assert source.startswith("#!/bin/bash\n")
+
+    def test_setup_writes_the_provided_inputs_into_the_service_env(
+        self, tmp_path, generator, setup_name
+    ):
+        setup = self._generate(tmp_path, generator, setup_name)
+        _, _ = self._run_setup(tmp_path, setup, dict(RUNTIME_INPUTS))
+        env_file = setup.parent / "munbon2-backend/services/sensor-data/.env"
+        written = dict(
+            line.split("=", 1)
+            for line in env_file.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        mismatched = sorted(
+            name for name in RUNTIME_INPUTS if written.get(name) != RUNTIME_INPUTS[name]
+        )
+        assert mismatched == []
+
+
+@pytest.mark.parametrize("path", MARKER_FILES, ids=lambda p: p.name)
+def test_setup_guides_do_not_embed_a_private_key_header(path):
+    offending = [
+        number
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if PRIVATE_KEY_MARKER.search(line)
+    ]
+    assert offending == []
+
+
+START_SERVICES = ROOT / "start-services-pm2.sh"
+
+
+@pytest.mark.parametrize("missing", ["INTERNAL_API_KEY", "TIMESCALE_PASSWORD"])
+@pytest.mark.parametrize("value", [None, "   "])
+def test_start_services_refuses_before_any_side_effect(tmp_path, missing, value):
+    work = tmp_path / "work"
+    work.mkdir()
+    shutil.copyfile(START_SERVICES, work / START_SERVICES.name)
+    fakes = _fake_tools(tmp_path, ("pm2", "docker", "docker-compose", "curl", "sleep"))
+    log = tmp_path / "capture.jsonl"
+    env = {
+        "PATH": f"{fakes}:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "S01_CAPTURE_LOG": str(log),
+        "INTERNAL_API_KEY": "__REDACTED__",
+        "TIMESCALE_PASSWORD": "REDACTED",
+    }
+    if value is None:
+        del env[missing]
+    else:
+        env[missing] = value
+    result = subprocess.run(
+        ["/bin/bash", START_SERVICES.name],
+        cwd=work,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert _records(log) == []

@@ -14,11 +14,74 @@ NC='\033[0m'
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_USER="postgres"
-EC2_PASSWORD="__ROTATED_DB_PASSWORD__"
+EC2_PASSWORD="${EC2_DB_PASSWORD:?EC2_DB_PASSWORD: provide the approved credential before generating configuration}"
+
+encode_dotenv_password() {
+    local LC_ALL=C delimiter escaped unescaped field value=$EC2_PASSWORD
+    if [[ "$value" != *\\ ]]; then
+        for delimiter in "'" '`' '"'; do
+            escaped="\\$delimiter"
+            unescaped=${value//"$escaped"/}
+            if [[ "$unescaped" == *"$delimiter"* ]]; then
+                continue
+            fi
+            field=$value
+            if [[ "$delimiter" == '"' ]]; then
+                if [[ "$value" == *'\n'* || "$value" == *'\r'* ]]; then
+                    continue
+                fi
+                field=${value//$'\r'/\\r}
+            elif [[ "$value" == *$'\r'* ]]; then
+                continue
+            fi
+            printf '%s%s%s' "$delimiter" "$field" "$delimiter"
+            return 0
+        done
+    fi
+    if [[ "$value" == [[:graph:]]* && "$value" == *[[:graph:]] && "$value" != *'#'* &&
+          "$value" != *$'\n'* && "$value" != *$'\r'* && "$value" != "'"* && "$value" != '"'*
+          && "$value" != '`'* ]]; then
+        printf '%s' "$value"
+        return 0
+    fi
+    return 1
+}
+
+if ! EC2_DOTENV_PASSWORD=$(encode_dotenv_password); then
+    printf '%s\n' 'EC2_DB_PASSWORD cannot be written losslessly to the existing dotenv fields.' >&2
+    exit 1
+fi
+
+EC2_URI_PASSWORD=$(
+    export LC_ALL=C
+    for ((i=0; i<${#EC2_PASSWORD}; i++)); do
+        byte=${EC2_PASSWORD:i:1}
+        case "$byte" in
+            ([A-Za-z0-9.~_-]) printf '%s' "$byte" ;;
+            (*)
+                printf -v code '%d' "'$byte"
+                printf '%%%02X' "$((code & 255))"
+                ;;
+        esac
+    done
+)
 
 echo -e "${BLUE}=== Updating Service Configurations for EC2 Database ===${NC}"
 
 # Function to create .env file
+write_private_env_file() (
+    local target=$1 temporary
+    umask 077
+    if [[ -d "$target" ]]; then
+        printf '%s\n' 'Cannot replace a dotenv destination that is a directory.' >&2
+        exit 1
+    fi
+    temporary=$(mktemp "${target}.XXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    cat > "$temporary"
+    mv -f -- "$temporary" "$target"
+)
+
 create_env_file() {
     local service=$1
     local env_file="services/$service/.env"
@@ -28,21 +91,21 @@ create_env_file() {
     
     # Backup existing .env if it exists
     if [ -f "$env_file" ]; then
-        cp "$env_file" "$env_file.backup.$(date +%Y%m%d_%H%M%S)"
+        write_private_env_file "$env_file.backup.$(date +%Y%m%d_%H%M%S)" < "$env_file"
     fi
     
     # Copy from example if .env doesn't exist
     if [ ! -f "$env_file" ] && [ -f "$env_example" ]; then
-        cp "$env_example" "$env_file"
+        write_private_env_file "$env_file" < "$env_example"
     fi
 }
 
 # 1. Auth Service
 create_env_file "auth"
-cat > services/auth/.env << EOF
+write_private_env_file "services/auth/.env" << EOF
 NODE_ENV=production
 PORT=3002
-DATABASE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/munbon_dev?schema=auth
+DATABASE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/munbon_dev?schema=auth
 REDIS_URL=redis://redis:6379
 JWT_SECRET=your-jwt-secret-here
 SESSION_SECRET=your-session-secret-here
@@ -62,10 +125,10 @@ EOF
 
 # 2. GIS Service
 create_env_file "gis"
-cat > services/gis/.env << EOF
+write_private_env_file "services/gis/.env" << EOF
 NODE_ENV=production
 PORT=3006
-DATABASE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/munbon_dev?schema=gis
+DATABASE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/munbon_dev?schema=gis
 GIS_SCHEMA=gis
 REDIS_URL=redis://redis:6379
 UPLOAD_DIR=/tmp/gis-uploads
@@ -75,7 +138,7 @@ EOF
 
 # 3. Sensor Data Service
 create_env_file "sensor-data"
-cat > services/sensor-data/.env << EOF
+write_private_env_file "services/sensor-data/.env" << EOF
 NODE_ENV=production
 PORT=3001
 CONSUMER_PORT=3004
@@ -83,7 +146,7 @@ TIMESCALE_HOST=${EC2_HOST}
 TIMESCALE_PORT=${EC2_PORT}
 TIMESCALE_DB=sensor_data
 TIMESCALE_USER=${EC2_USER}
-TIMESCALE_PASSWORD=${EC2_PASSWORD}
+TIMESCALE_PASSWORD=${EC2_DOTENV_PASSWORD}
 REDIS_HOST=redis
 REDIS_PORT=6379
 MQTT_PORT=1883
@@ -93,7 +156,7 @@ EOF
 
 # 4. ROS Service
 create_env_file "ros"
-cat > services/ros/.env << EOF
+write_private_env_file "services/ros/.env" << EOF
 NODE_ENV=production
 PORT=3012
 DB_HOST=${EC2_HOST}
@@ -101,13 +164,13 @@ DB_PORT=${EC2_PORT}
 DB_NAME=munbon_dev
 DB_SCHEMA=ros
 DB_USER=${EC2_USER}
-DB_PASSWORD=${EC2_PASSWORD}
+DB_PASSWORD=${EC2_DOTENV_PASSWORD}
 REDIS_URL=redis://redis:6379
 EOF
 
 # 5. RID-MS Service
 create_env_file "rid-ms"
-cat > services/rid-ms/.env << EOF
+write_private_env_file "services/rid-ms/.env" << EOF
 NODE_ENV=production
 PORT=3011
 POSTGRES_HOST=${EC2_HOST}
@@ -115,32 +178,32 @@ POSTGRES_PORT=${EC2_PORT}
 POSTGRES_DB=munbon_dev
 POSTGRES_SCHEMA=gis
 POSTGRES_USER=${EC2_USER}
-POSTGRES_PASSWORD=${EC2_PASSWORD}
+POSTGRES_PASSWORD=${EC2_DOTENV_PASSWORD}
 REDIS_URL=redis://redis:6379
 KAFKA_BROKERS=kafka:9092
 EOF
 
 # 6. Moisture Monitoring Service
 create_env_file "moisture-monitoring"
-cat > services/moisture-monitoring/.env << EOF
+write_private_env_file "services/moisture-monitoring/.env" << EOF
 NODE_ENV=production
 PORT=3003
 TIMESCALE_HOST=${EC2_HOST}
 TIMESCALE_PORT=${EC2_PORT}
 TIMESCALE_DATABASE=sensor_data
 TIMESCALE_USER=${EC2_USER}
-TIMESCALE_PASSWORD=${EC2_PASSWORD}
+TIMESCALE_PASSWORD=${EC2_DOTENV_PASSWORD}
 REDIS_HOST=redis
 REDIS_PORT=6379
 EOF
 
 # 7. Weather Monitoring Service
 create_env_file "weather-monitoring"
-cat > services/weather-monitoring/.env << EOF
+write_private_env_file "services/weather-monitoring/.env" << EOF
 NODE_ENV=production
 PORT=3004
-DATABASE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
-TIMESCALE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
+DATABASE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
+TIMESCALE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
 REDIS_URL=redis://redis:6379
 TMD_API_KEY=your-tmd-api-key
 TMD_API_URL=https://api.tmd.go.th/v1
@@ -148,10 +211,10 @@ EOF
 
 # 8. Water Level Monitoring Service
 create_env_file "water-level-monitoring"
-cat > services/water-level-monitoring/.env << EOF
+write_private_env_file "services/water-level-monitoring/.env" << EOF
 NODE_ENV=production
 PORT=3005
-TIMESCALE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
+TIMESCALE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
 REDIS_URL=redis://redis:6379
 ALERT_THRESHOLD_HIGH=4.5
 ALERT_THRESHOLD_LOW=0.5
@@ -159,7 +222,7 @@ EOF
 
 # 9. AWD Control Service
 create_env_file "awd-control"
-cat > services/awd-control/.env << EOF
+write_private_env_file "services/awd-control/.env" << EOF
 NODE_ENV=production
 PORT=3013
 POSTGRES_HOST=${EC2_HOST}
@@ -167,22 +230,22 @@ POSTGRES_PORT=${EC2_PORT}
 POSTGRES_DB=munbon_dev
 POSTGRES_SCHEMA=awd
 POSTGRES_USER=${EC2_USER}
-POSTGRES_PASSWORD=${EC2_PASSWORD}
+POSTGRES_PASSWORD=${EC2_DOTENV_PASSWORD}
 TIMESCALE_HOST=${EC2_HOST}
 TIMESCALE_PORT=${EC2_PORT}
 TIMESCALE_DB=sensor_data
 TIMESCALE_USER=${EC2_USER}
-TIMESCALE_PASSWORD=${EC2_PASSWORD}
+TIMESCALE_PASSWORD=${EC2_DOTENV_PASSWORD}
 REDIS_URL=redis://redis:6379
 EOF
 
 # 10. Flow Monitoring Service
 create_env_file "flow-monitoring"
-cat > services/flow-monitoring/.env << EOF
+write_private_env_file "services/flow-monitoring/.env" << EOF
 NODE_ENV=production
 PORT=3014
-DATABASE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/munbon_dev
-TIMESCALE_URL=postgresql://${EC2_USER}:${EC2_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
+DATABASE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/munbon_dev
+TIMESCALE_URL=postgresql://${EC2_USER}:${EC2_URI_PASSWORD}@${EC2_HOST}:${EC2_PORT}/sensor_data
 INFLUXDB_URL=http://influxdb:8086
 INFLUXDB_TOKEN=your-influxdb-token
 INFLUXDB_ORG=munbon
@@ -228,7 +291,8 @@ EOF
 echo -e "\n${GREEN}=== Configuration Update Complete ===${NC}"
 echo -e "${YELLOW}Next steps:${NC}"
 echo "1. Run schema creation on EC2:"
-echo "   PGPASSWORD='${EC2_PASSWORD}' psql -h ${EC2_HOST} -U ${EC2_USER} -f scripts/create-ec2-schemas.sql"
+echo "  Set PGPASSWORD in your environment from the approved credential, then run:"
+echo "   psql -h ${EC2_HOST} -U ${EC2_USER} -f scripts/create-ec2-schemas.sql"
 echo ""
 echo "2. Update docker-compose.ec2.yml with new environment variables"
 echo ""

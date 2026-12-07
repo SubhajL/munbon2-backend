@@ -1,5 +1,6 @@
 #!/bin/bash
 
+: "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 echo "Testing if HTTP 8080 accepts gateway 0001 data"
 echo "================================================"
 echo ""
@@ -37,7 +38,7 @@ echo ""
 echo "2. Verifying the data was written to database"
 echo "-----------------------------------------------------------"
 sleep 2
-PGPASSWORD='__ROTATED_DB_PASSWORD__' psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   time,
@@ -82,7 +83,7 @@ echo ""
 echo "4. Verifying Gateway 0002 data"
 echo "-----------------------------------------------------------"
 sleep 2
-PGPASSWORD='__ROTATED_DB_PASSWORD__' psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   time,
@@ -126,7 +127,7 @@ echo ""
 echo "6. Check if 0001-0000 was written"
 echo "-----------------------------------------------------------"
 sleep 2
-PGPASSWORD='__ROTATED_DB_PASSWORD__' psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   time,

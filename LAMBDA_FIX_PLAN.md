@@ -14,14 +14,14 @@ Should connect to EC2 PostgreSQL/TimescaleDB:
 - Port: 5432
 - Database: sensor_data
 - User: postgres
-- Password: __ROTATED_DB_PASSWORD__
+- Password: REDACTED
 
 ### 2. AOS Lambda Functions
 Should connect to MSSQL SCADA:
 - Host: moonup.hopto.org
 - Database: db_scada
 - User: sa
-- Password: P@ssw0rd
+- Password: <REDACTED>
 - Table: dbo.tb_aos
 
 ## Functions to Update
@@ -55,7 +55,7 @@ aws lambda update-function-configuration \
     DB_PORT='5432',
     DB_NAME='sensor_data',
     DB_USER='postgres',
-    DB_PASSWORD='__ROTATED_DB_PASSWORD__',
+    DB_PASSWORD='REDACTED',
     STAGE='prod'
   }"
 ```
@@ -71,12 +71,12 @@ aws lambda update-function-configuration \
     MSSQL_HOST='moonup.hopto.org',
     MSSQL_DATABASE='db_scada',
     MSSQL_USER='sa',
-    MSSQL_PASSWORD='P@ssw0rd',
+    MSSQL_PASSWORD='<REDACTED>',
     DB_HOST='43.208.201.191',
     DB_PORT='5432',
     DB_NAME='sensor_data',
     DB_USER='postgres',
-    DB_PASSWORD='__ROTATED_DB_PASSWORD__',
+    DB_PASSWORD='REDACTED',
     STAGE='prod'
   }"
 ```

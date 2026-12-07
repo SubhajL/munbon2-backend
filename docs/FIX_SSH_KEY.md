@@ -12,9 +12,9 @@ GitHub Secrets mangles multi-line SSH keys. Your base64-encoded key isn't being 
    ```
 
 2. Copy the ENTIRE output including:
-   - `-----BEGIN RSA PRIVATE KEY-----`
+   - The header line (the first line of the file)
    - All the key content
-   - `-----END RSA PRIVATE KEY-----`
+   - The footer line (the last line of the file)
 
 3. Go to GitHub Settings → Secrets → EC2_SSH_KEY → Update
 

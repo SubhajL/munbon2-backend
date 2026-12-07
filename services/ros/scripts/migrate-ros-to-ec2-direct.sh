@@ -1,6 +1,7 @@
 #!/bin/bash
 
 # Direct migration of ROS schema using SQL dumps
+: "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 set -e
 
 # Colors
@@ -12,7 +13,7 @@ NC='\033[0m'
 
 # Credentials
 LOCAL_CONN="postgresql://postgres:postgres@localhost:5434/munbon_dev"
-EC2_CONN="postgresql://postgres:__ROTATED_DB_PASSWORD__@${EC2_HOST:-43.208.201.191}:5432/munbon_dev"
+EC2_CONN="postgresql://postgres@${EC2_HOST:-43.208.201.191}:5432/munbon_dev"
 
 echo -e "${BLUE}=== MIGRATE ROS SCHEMA TO EC2 ===${NC}"
 echo -e "${YELLOW}Source: localhost:5434/munbon_dev${NC}"
@@ -21,7 +22,7 @@ echo ""
 
 # Step 1: Create schema on EC2
 echo -e "${BLUE}Step 1: Creating ROS schema on EC2...${NC}"
-psql "$EC2_CONN" << 'EOF'
+PGPASSWORD="$EC2_PASSWORD" psql "$EC2_CONN" << 'EOF'
 CREATE SCHEMA IF NOT EXISTS ros;
 CREATE SCHEMA IF NOT EXISTS gis;
 
@@ -56,15 +57,15 @@ pg_dump "$LOCAL_CONN" \
 
 # Step 3: Import to EC2
 echo -e "\n${BLUE}Step 4: Importing to EC2...${NC}"
-psql "$EC2_CONN" < /tmp/ros_full_dump.sql
+PGPASSWORD="$EC2_PASSWORD" psql "$EC2_CONN" < /tmp/ros_full_dump.sql
 
 if [ -f /tmp/gis_water_demands.sql ]; then
-    psql "$EC2_CONN" < /tmp/gis_water_demands.sql
+    PGPASSWORD="$EC2_PASSWORD" psql "$EC2_CONN" < /tmp/gis_water_demands.sql
 fi
 
 # Step 4: Verify
 echo -e "\n${BLUE}Step 5: Verifying migration...${NC}"
-psql "$EC2_CONN" << 'EOF'
+PGPASSWORD="$EC2_PASSWORD" psql "$EC2_CONN" << 'EOF'
 -- Show tables and counts
 SELECT 
     schemaname,

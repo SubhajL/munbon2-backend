@@ -19,7 +19,7 @@ const pgPool = new Pool({
 // MSSQL connection for SCADA database (AOS data)
 const mssqlConfig = {
   user: process.env.MSSQL_USER || 'sa',
-  password: process.env.MSSQL_PASSWORD || 'P@ssw0rd',
+  password: (process.env.MSSQL_PASSWORD && process.env.MSSQL_PASSWORD.trim() ? process.env.MSSQL_PASSWORD : (() => { throw new Error('MSSQL_PASSWORD env var is required'); })()),
   server: process.env.MSSQL_SERVER || 'moonup.hopto.org',
   database: process.env.MSSQL_DATABASE || 'db_scada',
   options: {

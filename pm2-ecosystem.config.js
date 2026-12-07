@@ -16,19 +16,20 @@ module.exports = {
       env: {
         PORT: 3000,
         NODE_ENV: "development",
-        INTERNAL_API_KEY: "munbon-internal-f3b89263126548",
+        INTERNAL_API_KEY: process.env.INTERNAL_API_KEY,
         // PostgreSQL connection (outside Docker → Docker on port 5434)
         POSTGRES_HOST: "localhost",
         POSTGRES_PORT: 5434,
         POSTGRES_DB: "munbon_dev",
         POSTGRES_USER: "postgres",
-        POSTGRES_PASSWORD: "postgres",
+        POSTGRES_PASSWORD: process.env.POSTGRES_PASSWORD,
         // TimescaleDB connection (outside Docker → Docker)
         TIMESCALE_HOST: "localhost",
         TIMESCALE_PORT: 5433,
         TIMESCALE_DB: "munbon_timescale",
         TIMESCALE_USER: "postgres",
-        TIMESCALE_PASSWORD: "postgres",
+        TIMESCALE_PASSWORD: process.env.TIMESCALE_PASSWORD,
+        MSSQL_PASSWORD: process.env.MSSQL_PASSWORD,
       },
     },
 

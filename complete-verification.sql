@@ -1,5 +1,5 @@
 -- Complete verification of migrated data on EC2
--- Host: 43.208.201.191, Port: 5432, User: postgres, Password: __ROTATED_DB_PASSWORD__
+-- Host: 43.208.201.191, Port: 5432, User: postgres, Password: [redacted]
 
 -- ==================================
 -- PART 1: munbon_dev database

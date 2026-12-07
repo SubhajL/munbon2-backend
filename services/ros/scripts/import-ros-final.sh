@@ -1,6 +1,7 @@
 #!/bin/bash
 
 # Final ROS import script
+EC2_PASSWORD="${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 set -e
 
 echo "=== IMPORTING ROS DATA TO EC2 ==="
@@ -51,7 +52,6 @@ echo -e "\nStep 2: Importing to EC2..."
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_USER="postgres"
-EC2_PASSWORD="__ROTATED_DB_PASSWORD__"
 
 PGPASSWORD=$EC2_PASSWORD psql -h $EC2_HOST -p $EC2_PORT -U $EC2_USER -d munbon_dev < /tmp/ros_export.sql
 

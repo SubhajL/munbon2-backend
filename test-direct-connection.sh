@@ -1,5 +1,6 @@
 #!/bin/bash
 
+: "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 echo "Testing direct connection to EC2 PostgreSQL..."
 echo "Host: ${EC2_HOST:-43.208.201.191}"
 echo "Port: 5432"
@@ -11,12 +12,12 @@ if command -v psql &> /dev/null; then
     
     # Test munbon_dev
     echo "=== Testing munbon_dev database ==="
-    PGPASSWORD='__ROTATED_DB_PASSWORD__' psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d munbon_dev -c "SELECT 'gis.canal_network' as table_name, COUNT(*) FROM gis.canal_network;"
+    PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d munbon_dev -c "SELECT 'gis.canal_network' as table_name, COUNT(*) FROM gis.canal_network;"
     
     # Test sensor_data
     echo ""
     echo "=== Testing sensor_data database ==="
-    PGPASSWORD='__ROTATED_DB_PASSWORD__' psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d sensor_data -c "SELECT 'public.sensor_readings' as table_name, COUNT(*) FROM public.sensor_readings;"
+    PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d sensor_data -c "SELECT 'public.sensor_readings' as table_name, COUNT(*) FROM public.sensor_readings;"
 else
     echo "psql not found, using Python..."
     python3 check-ec2-status.py

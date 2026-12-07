@@ -7,7 +7,7 @@ DB_HOST=${DB_HOST:-localhost}
 DB_PORT=${DB_PORT:-5434}
 DB_NAME=${DB_NAME:-munbon_ros}
 DB_USER=${DB_USER:-postgres}
-DB_PASSWORD=${DB_PASSWORD:-postgres123}
+DB_PASSWORD="${DB_PASSWORD:?Set DB_PASSWORD to the ROS database password}"
 
 # Export password to avoid prompt
 export PGPASSWORD=$DB_PASSWORD

@@ -1,6 +1,7 @@
 #!/bin/bash
 
 # Simple ROS migration using complete-migration-to-ec2.sh approach
+EC2_PASSWORD="${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 set -e
 
 echo "=== MIGRATING ROS SCHEMA TO EC2 ==="
@@ -31,7 +32,6 @@ echo "Importing to EC2..."
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_USER="postgres"
-EC2_PASSWORD="__ROTATED_DB_PASSWORD__"
 
 # Create schemas first
 PGPASSWORD=$EC2_PASSWORD psql -h $EC2_HOST -p $EC2_PORT -U $EC2_USER -d munbon_dev << EOF

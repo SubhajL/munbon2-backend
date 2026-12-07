@@ -15,7 +15,7 @@ NC='\033[0m'
 # EC2 Configuration
 export POSTGRES_HOST="${EC2_HOST:-43.208.201.191}"
 export POSTGRES_PORT="5432"
-export POSTGRES_PASSWORD="__ROTATED_DB_PASSWORD__"
+export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to an approved database password before running this script.}"
 
 # Service URLs
 SENSOR_DATA_URL="http://localhost:3003"

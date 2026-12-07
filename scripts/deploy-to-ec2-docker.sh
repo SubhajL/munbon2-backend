@@ -107,6 +107,9 @@ echo ""
 # Create a simpler automated deployment script
 cat > $LOCAL_DIR/scripts/deploy-via-docker-commands.sh << 'EOF'
 #!/bin/bash
+: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD: provide the approved credential before running this script}"
+: "${TIMESCALE_PASSWORD:?TIMESCALE_PASSWORD: provide the approved credential before running this script}"
+export POSTGRES_PASSWORD TIMESCALE_PASSWORD
 
 # Direct Docker deployment commands for EC2
 # Run these commands on the EC2 instance
@@ -125,7 +128,7 @@ docker rm munbon-sensor-data munbon-sensor-data-consumer munbon-auth munbon-gis 
 # Start PostgreSQL if not running
 docker ps | grep postgres || docker run -d \
   --name postgres \
-  -e POSTGRES_PASSWORD=__ROTATED_DB_PASSWORD__ \
+  -e POSTGRES_PASSWORD \
   -p 5432:5432 \
   -v postgres_data:/var/lib/postgresql/data \
   postgres:13-alpine
@@ -149,7 +152,7 @@ docker run -d \
   -e TIMESCALE_PORT=5432 \
   -e TIMESCALE_DB=sensor_data \
   -e TIMESCALE_USER=postgres \
-  -e TIMESCALE_PASSWORD=__ROTATED_DB_PASSWORD__ \
+  -e TIMESCALE_PASSWORD \
   -e REDIS_HOST=localhost \
   -e REDIS_PORT=6379 \
   -v /home/ubuntu/munbon2-backend/services/sensor-data:/app \
@@ -167,7 +170,7 @@ docker run -d \
   -e TIMESCALE_PORT=5432 \
   -e TIMESCALE_DB=sensor_data \
   -e TIMESCALE_USER=postgres \
-  -e TIMESCALE_PASSWORD=__ROTATED_DB_PASSWORD__ \
+  -e TIMESCALE_PASSWORD \
   -e AWS_REGION=ap-southeast-1 \
   -e AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID \
   -e AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY \

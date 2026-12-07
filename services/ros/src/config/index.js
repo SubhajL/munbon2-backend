@@ -19,7 +19,13 @@ exports.config = {
         port: parseInt(process.env.DB_PORT || '5434', 10),
         name: process.env.DB_NAME || 'munbon_ros',
         user: process.env.DB_USER || 'postgres',
-        password: process.env.DB_PASSWORD || 'postgres123',
+        get password() {
+            const value = process.env.DB_PASSWORD;
+            if (value === undefined || value.trim() === '') {
+                throw new Error('DB_PASSWORD must be set for the ROS database connection');
+            }
+            return value;
+        },
     },
     calculation: {
         defaultAltitude: parseFloat(process.env.DEFAULT_ALTITUDE || '200'),

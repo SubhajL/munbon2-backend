@@ -8,7 +8,7 @@
 - Configuration:
   - Local: localhost:5433 (munbon_timescale)
   - EC2: 43.209.22.250:5432 (sensor_data)
-  - Password: __ROTATED_DB_PASSWORD__
+  - Password: REDACTED
 
 ### 2. Data Consistency Fixes ✅
 - Fixed timestamp parsing issues that caused worker to stop at 08:00 UTC

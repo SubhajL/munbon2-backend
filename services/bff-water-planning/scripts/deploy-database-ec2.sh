@@ -16,7 +16,7 @@ DB_HOST="${EC2_HOST:-43.208.201.191}"
 DB_PORT="5432"
 DB_NAME="munbon_dev"
 DB_USER="postgres"
-DB_PASSWORD="__ROTATED_DB_PASSWORD__"
+DB_PASSWORD="${EC2_DB_PASSWORD:?EC2_DB_PASSWORD: provide the approved credential before deployment}"
 DB_SCHEMA="ros_gis"
 
 # Script directory
@@ -217,13 +217,16 @@ import asyncpg
 import os
 
 async def test_connection():
+    password = os.environ.get('EC2_DB_PASSWORD')
+    if not password:
+        raise SystemExit('EC2_DB_PASSWORD: provide the approved credential before running this diagnostic')
     try:
         # Connection parameters
         conn = await asyncpg.connect(
-            host='${EC2_HOST:-43.208.201.191}',
+            host=os.environ.get('EC2_HOST') or '43.208.201.191',
             port=5432,
             user='postgres',
-            password='__ROTATED_DB_PASSWORD__',
+            password=password,
             database='munbon_dev'
         )
         
@@ -266,12 +269,34 @@ echo ""
 
 # Create environment file for EC2 deployment
 echo -e "${GREEN}Creating EC2 environment file...${NC}"
-cat > "$PROJECT_ROOT/.env.ec2-deploy" << EOF
+(
+    umask 077
+    env_file="$PROJECT_ROOT/.env.ec2-deploy"
+    if [[ -d "$env_file" ]]; then
+        printf '%s\n' 'Cannot replace .env.ec2-deploy because its destination is a directory' >&2
+        exit 1
+    fi
+    DB_URI_PASSWORD=$(
+        export LC_ALL=C
+        for ((i=0; i<${#DB_PASSWORD}; i++)); do
+            byte=${DB_PASSWORD:i:1}
+            case "$byte" in
+                ([A-Za-z0-9.~_-]) printf '%s' "$byte" ;;
+                (*)
+                    printf -v code '%d' "'$byte"
+                    printf '%%%02X' "$((code & 255))"
+                    ;;
+            esac
+        done
+    )
+    env_tmp=$(mktemp "${env_file}.XXXXXX")
+    trap 'rm -f -- "$env_tmp"' EXIT
+    cat > "$env_tmp" << EOF
 # ROS/GIS Integration Service - EC2 Deployment Configuration
 # Generated on $(date)
 
 # Database Configuration
-POSTGRES_URL=postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}
+POSTGRES_URL=postgresql://${DB_USER}:${DB_URI_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}
 
 # Redis Configuration (assumes Redis on same EC2 or separate)
 REDIS_URL=redis://${DB_HOST}:6379/2
@@ -296,6 +321,8 @@ FLOW_MONITORING_NETWORK_FILE=/data/munbon_network_final.json
 # Demand Calculation
 DEMAND_COMBINATION_STRATEGY=aquacrop_priority
 EOF
+    mv -f -- "$env_tmp" "$env_file"
+)
 
 echo -e "${GREEN}✓ Created .env.ec2-deploy${NC}"
 echo ""
@@ -305,6 +332,7 @@ echo -e "${GREEN}Database deployment completed!${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo ""
 echo "Next steps:"
+echo "  - Supply EC2_DB_PASSWORD in the environment before running the Python diagnostic."
 echo "1. Test the connection: python3 scripts/test-ec2-connection.py"
 echo "2. Update .env.ec2-deploy with correct service URLs"
 echo "3. Deploy the service to EC2"

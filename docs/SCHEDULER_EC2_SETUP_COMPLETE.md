@@ -10,8 +10,8 @@ I have successfully connected the scheduler service to the EC2 PostgreSQL databa
 - **Port**: 5432
 - **Database**: munbon_dev
 - **User**: postgres
-- **Password**: __ROTATED_DB_PASSWORD__
-- **Connection String**: `postgresql://postgres:__ROTATED_DB_PASSWORD__@43.209.22.250:5432/munbon_dev`
+- **Password**: REDACTED
+- **Connection String**: `postgresql://postgres:REDACTED@43.209.22.250:5432/munbon_dev`
 
 ### Important: Password Encoding
 The password contains special characters that must be URL-encoded in connection strings:
@@ -40,9 +40,9 @@ The password contains special characters that must be URL-encoded in connection 
 POSTGRES_HOST=43.209.22.250
 POSTGRES_PORT=5432
 POSTGRES_USER=postgres
-POSTGRES_PASSWORD=__ROTATED_DB_PASSWORD__
+POSTGRES_PASSWORD=REDACTED
 POSTGRES_DB=munbon_dev
-POSTGRES_URL=postgresql://postgres:__ROTATED_DB_PASSWORD__@43.209.22.250:5432/munbon_dev
+POSTGRES_URL=postgresql://postgres:REDACTED@43.209.22.250:5432/munbon_dev
 ```
 
 ### 2. `/services/scheduler/src/main_ec2.py`
@@ -63,7 +63,7 @@ python3 test_ec2_connection.py
 
 ### ✅ SQL Command Line Access
 ```bash
-psql "postgresql://postgres:__ROTATED_DB_PASSWORD__@43.209.22.250:5432/munbon_dev"
+psql "postgresql://postgres:REDACTED@43.209.22.250:5432/munbon_dev"
 ```
 
 ## Services Architecture

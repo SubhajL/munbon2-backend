@@ -15,7 +15,7 @@ EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_DB="munbon_dev"
 EC2_USER="postgres"
-EC2_PASSWORD='__ROTATED_DB_PASSWORD__'
+EC2_PASSWORD="${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 
 # Export directory
 EXPORT_DIR="./ros_export"
@@ -158,4 +158,4 @@ EOF
 
 echo -e "\n${GREEN}✅ Import complete!${NC}"
 echo -e "${BLUE}Connection string:${NC}"
-echo -e "postgresql://$EC2_USER:$EC2_PASSWORD@$EC2_HOST:$EC2_PORT/$EC2_DB"
+echo -e "postgresql://$EC2_USER@$EC2_HOST:$EC2_PORT/$EC2_DB"

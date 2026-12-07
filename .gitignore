@@ -129,6 +129,7 @@ EXPOSED_CREDENTIALS_LIST.md
 
 # Kubernetes
 *.kubeconfig
+/k3s-kubeconfig.yaml
 
 # Logs
 logs/
