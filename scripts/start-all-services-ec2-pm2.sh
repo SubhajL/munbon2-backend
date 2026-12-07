@@ -16,15 +16,17 @@ echo -e "${BLUE}Starting All Backend Services with PM2 (EC2 Database)${NC}"
 echo "======================================================="
 
 # EC2 Database Configuration
+: "${EC2_DB_PASSWORD:?EC2_DB_PASSWORD: provide the approved credential before running this script}"
+EC2_DB_URI_PASSWORD=$(EC2_DB_PASSWORD="$EC2_DB_PASSWORD" node -p 'encodeURIComponent(process.env.EC2_DB_PASSWORD).replace(/[\x21\x27\x28\x29\x2A]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase())')
 export POSTGRES_HOST="${EC2_HOST:-43.208.201.191}"
 export POSTGRES_PORT="5432"
 export POSTGRES_USER="postgres"
-export POSTGRES_PASSWORD="__ROTATED_DB_PASSWORD__"
+export POSTGRES_PASSWORD="${EC2_DB_PASSWORD}"
 export POSTGRES_DB="munbon_dev"
 export TIMESCALE_HOST="${EC2_HOST:-43.208.201.191}"
 export TIMESCALE_PORT="5432"
 export TIMESCALE_USER="postgres"
-export TIMESCALE_PASSWORD="__ROTATED_DB_PASSWORD__"
+export TIMESCALE_PASSWORD="${EC2_DB_PASSWORD}"
 export TIMESCALE_DB="sensor_data"
 export JWT_SECRET="test-secret"
 export REDIS_URL="redis://localhost:6379"
@@ -58,7 +60,7 @@ start_node_service() {
     local name=$1
     local path=$2
     local port=$3
-    local extra_env=$4
+    shift 3
     
     echo -e "\n${BLUE}Starting $name on port $port...${NC}"
     cd "$path"
@@ -70,7 +72,10 @@ start_node_service() {
     fi
     
     # Start with PM2
-    eval "PORT=$port $extra_env pm2 start npm --name \"$name\" -- run dev"
+    (
+        export PORT="$port" "$@"
+        pm2 start npm --name "$name" -- run dev
+    )
 }
 
 # Function to start Python service
@@ -78,7 +83,7 @@ start_python_service() {
     local name=$1
     local path=$2
     local port=$3
-    local extra_env=$4
+    shift 3
     
     echo -e "\n${BLUE}Starting $name on port $port...${NC}"
     cd "$path"
@@ -94,60 +99,63 @@ start_python_service() {
     pip install -r requirements.txt
     
     # Start with PM2
-    eval "PORT=$port DATABASE_URL=\"postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB\" $extra_env pm2 start \"python -m uvicorn src.main:app --host 0.0.0.0 --port $port --reload\" --name \"$name\" --interpreter none"
+    (
+        export PORT="$port" "DATABASE_URL=postgresql://$POSTGRES_USER:${EC2_DB_URI_PASSWORD}@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB" "$@"
+        pm2 start "python -m uvicorn src.main:app --host 0.0.0.0 --port $port --reload" --name "$name" --interpreter none
+    )
 }
 
 # Start all services
 cd /Users/subhajlimanond/dev/munbon2-backend
 
 # 1. Auth Service (3001)
-start_node_service "auth" "services/auth" "3001" "DATABASE_URL=\"postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB?schema=auth\""
+start_node_service "auth" "services/auth" "3001" "DATABASE_URL=postgresql://$POSTGRES_USER:${EC2_DB_URI_PASSWORD}@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB?schema=auth"
 
 # 2. Sensor Data Service (3003)
-start_node_service "sensor-data" "services/sensor-data" "3003" "VALID_TOKENS=\"munbon-ridr-water-level:water-level,munbon-m2m-moisture:moisture\""
+start_node_service "sensor-data" "services/sensor-data" "3003" "VALID_TOKENS=munbon-ridr-water-level:water-level,munbon-m2m-moisture:moisture"
 
 # 3. Sensor Data Consumer (3004)
 cd services/sensor-data
 PORT=3004 AWS_REGION=ap-southeast-1 AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY SQS_QUEUE_URL=$SQS_QUEUE_URL pm2 start npm --name "sensor-consumer" -- run consumer
 
 # 4. Weather Monitoring (3006)
-start_node_service "weather-monitoring" "services/weather-monitoring" "3006" "DATABASE_URL=\"postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@$POSTGRES_HOST:$POSTGRES_PORT/$TIMESCALE_DB\""
+start_node_service "weather-monitoring" "services/weather-monitoring" "3006" "DATABASE_URL=postgresql://$POSTGRES_USER:${EC2_DB_URI_PASSWORD}@$POSTGRES_HOST:$POSTGRES_PORT/$TIMESCALE_DB"
 
 # 5. GIS Service (3007)
 start_node_service "gis" "services/gis" "3007" "GIS_SCHEMA=gis"
 
 # 6. Water Level Monitoring (3008)
-start_node_service "water-level-monitoring" "services/water-level-monitoring" "3008" "TIMESCALE_URL=\"postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@$POSTGRES_HOST:$POSTGRES_PORT/$TIMESCALE_DB\""
+start_node_service "water-level-monitoring" "services/water-level-monitoring" "3008" "TIMESCALE_URL=postgresql://$POSTGRES_USER:${EC2_DB_URI_PASSWORD}@$POSTGRES_HOST:$POSTGRES_PORT/$TIMESCALE_DB"
 
 # 7. Moisture Monitoring (3009)
-start_node_service "moisture-monitoring" "services/moisture-monitoring" "3009" ""
+start_node_service "moisture-monitoring" "services/moisture-monitoring" "3009"
 
 # 8. AWD Control (3010)
 start_node_service "awd-control" "services/awd-control" "3010" "POSTGRES_SCHEMA=awd"
 
 # 9. Flow Monitoring (3011) - Python
-start_python_service "flow-monitoring" "services/flow-monitoring" "3011" ""
+start_python_service "flow-monitoring" "services/flow-monitoring" "3011"
 
 # 10. RID Management (3012)
-start_node_service "rid-ms" "services/rid-ms" "3012" "DATABASE_URL=\"postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB?schema=rid\""
+start_node_service "rid-ms" "services/rid-ms" "3012" "DATABASE_URL=postgresql://$POSTGRES_USER:${EC2_DB_URI_PASSWORD}@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB?schema=rid"
 
 # 11. ROS Service (3047)
-start_node_service "ros" "services/ros" "3047" "DB_HOST=$POSTGRES_HOST DB_PORT=$POSTGRES_PORT DB_NAME=$POSTGRES_DB DB_SCHEMA=ros DB_USER=$POSTGRES_USER DB_PASSWORD=$POSTGRES_PASSWORD"
+start_node_service "ros" "services/ros" "3047" "DB_HOST=$POSTGRES_HOST" "DB_PORT=$POSTGRES_PORT" "DB_NAME=$POSTGRES_DB" "DB_SCHEMA=ros" "DB_USER=$POSTGRES_USER" "DB_PASSWORD=$POSTGRES_PASSWORD"
 
 # 12. ROS-GIS Integration (3013) - Python
-start_python_service "ros-gis-integration" "services/ros-gis-integration" "3013" "ROS_SERVICE_URL=http://localhost:3047 GIS_SERVICE_URL=http://localhost:3007"
+start_python_service "ros-gis-integration" "services/ros-gis-integration" "3013" "ROS_SERVICE_URL=http://localhost:3047" "GIS_SERVICE_URL=http://localhost:3007"
 
 # 13. Gravity Optimizer (3014) - Python
-start_python_service "gravity-optimizer" "services/gravity-optimizer" "3014" ""
+start_python_service "gravity-optimizer" "services/gravity-optimizer" "3014"
 
 # 14. Water Accounting (3015) - Python
-start_python_service "water-accounting" "services/water-accounting" "3015" ""
+start_python_service "water-accounting" "services/water-accounting" "3015"
 
 # 15. Sensor Network Management (3016)
-start_node_service "sensor-network-management" "services/sensor-network-management" "3016" "DATABASE_URL=\"postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB?schema=sensor_network\""
+start_node_service "sensor-network-management" "services/sensor-network-management" "3016" "DATABASE_URL=postgresql://$POSTGRES_USER:${EC2_DB_URI_PASSWORD}@$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DB?schema=sensor_network"
 
 # 16. Scheduler (3017) - Python
-start_python_service "scheduler" "services/scheduler" "3017" ""
+start_python_service "scheduler" "services/scheduler" "3017"
 
 # 17. Unified API (3000)
 cd services/sensor-data

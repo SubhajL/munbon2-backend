@@ -24,7 +24,7 @@
   gate_configuration}.json`, strict-loaded and drift-guarded (`core/config_loader`);
   `network.json` is regenerated from the gate-id naming grammar and locked by test.
 - **External actions still open**: E1 rotate the leaked DB credential (its old value
-  is redacted repo-wide as `__ROTATED_DB_PASSWORD__`) on all DBs, E4 GIS shapefile
+  is redacted repo-wide as `REDACTED`) on all DBs, E4 GIS shapefile
   export for crop_registry, E5 RID's authoritative auto-gate list, E6 GitHub
   Actions billing lock (no CI runs until fixed). E2 (history purge) was **executed
   2026-07-11** (all refs rewritten + force-pushed, 0 carriers in 14,594 blobs;

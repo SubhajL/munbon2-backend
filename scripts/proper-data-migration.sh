@@ -14,7 +14,7 @@ NC='\033[0m'
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_USER="postgres"
-EC2_PASSWORD="__ROTATED_DB_PASSWORD__"
+EC2_PASSWORD="${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 
 echo -e "${BLUE}=== Complete Data Migration to EC2 ===${NC}"
 
@@ -98,5 +98,5 @@ echo "Connection details:"
 echo "Host: $EC2_HOST"
 echo "Port: $EC2_PORT"
 echo "Username: $EC2_USER"
-echo "Password: $EC2_PASSWORD"
+echo "Password: [redacted]"
 echo "Databases: munbon_dev, sensor_data"

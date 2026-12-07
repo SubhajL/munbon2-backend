@@ -7,7 +7,7 @@ set -e
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_USER="postgres"
-EC2_PASSWORD="__ROTATED_DB_PASSWORD__"
+EC2_PASSWORD="${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 
 echo "=== IMPORTING ROS DATA TO EC2 ==="
 

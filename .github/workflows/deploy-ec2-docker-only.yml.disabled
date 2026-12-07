@@ -66,7 +66,8 @@ jobs:
               container_name: munbon-postgres
               environment:
                 POSTGRES_USER: postgres
-                POSTGRES_PASSWORD: __ROTATED_DB_PASSWORD__
+                # Supply an approved database password before enabling this workflow.
+                POSTGRES_PASSWORD: ""
                 POSTGRES_DB: munbon_dev
               volumes:
                 - postgres-data:/var/lib/postgresql/data
@@ -90,7 +91,7 @@ jobs:
                 POSTGRES_HOST: postgres
                 POSTGRES_PORT: 5432
                 POSTGRES_USER: postgres
-                POSTGRES_PASSWORD: __ROTATED_DB_PASSWORD__
+                POSTGRES_PASSWORD: ""
                 TIMESCALE_DB: sensor_data
                 REDIS_URL: redis://redis:6379
                 JWT_SECRET: ${JWT_SECRET}
@@ -112,7 +113,7 @@ jobs:
                 TIMESCALE_PORT: 5432
                 TIMESCALE_DB: sensor_data
                 TIMESCALE_USER: postgres
-                TIMESCALE_PASSWORD: __ROTATED_DB_PASSWORD__
+                TIMESCALE_PASSWORD: ""
                 AWS_REGION: ap-southeast-1
                 AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
                 AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
@@ -140,7 +141,8 @@ jobs:
           AWS_ACCESS_KEY_ID=
           AWS_SECRET_ACCESS_KEY=
           SQS_QUEUE_URL=https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue
-          JWT_SECRET=fZtyKjPf2vdCfqZrHYAioaVKSYzmwlMt
+          # Supply an approved JWT signing secret before enabling this workflow.
+          JWT_SECRET=
           DOCKER_HUB_USERNAME=${{ secrets.DOCKER_HUB_USERNAME }}
           EOF
           

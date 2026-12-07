@@ -15,7 +15,7 @@ NC='\033[0m'
 POSTGRES_HOST="${EC2_HOST:-43.208.201.191}"
 POSTGRES_PORT="5432"
 POSTGRES_USER="postgres"
-POSTGRES_PASSWORD="__ROTATED_DB_PASSWORD__"
+POSTGRES_PASSWORD="${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to an approved database password before running this script.}"
 SENSOR_DATA_PORT="3003"
 
 echo "Testing Sensor Data Service with EC2 TimescaleDB"

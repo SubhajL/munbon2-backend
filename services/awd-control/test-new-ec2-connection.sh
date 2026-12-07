@@ -3,6 +3,7 @@
 # Test connectivity to new EC2 instance IP
 # New IP: ${EC2_HOST:-43.208.201.191} (changed from ${EC2_HOST:-43.208.201.191})
 
+: "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 echo "=== Testing EC2 Database Connectivity ==="
 echo "New EC2 IP: ${EC2_HOST:-43.208.201.191}"
 echo ""
@@ -15,7 +16,7 @@ NC='\033[0m' # No Color
 
 # Test PostgreSQL connection
 echo "1. Testing PostgreSQL connection (munbon_dev)..."
-PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -c "SELECT version();" > /dev/null 2>&1
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -c "SELECT version();" > /dev/null 2>&1
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ PostgreSQL munbon_dev connection successful${NC}"
 else
@@ -25,11 +26,11 @@ fi
 # Test SCADA database connection
 echo ""
 echo "2. Testing SCADA database connection (db_scada)..."
-PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "SELECT COUNT(*) FROM tb_site;" > /dev/null 2>&1
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "SELECT COUNT(*) FROM tb_site;" > /dev/null 2>&1
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ SCADA database connection successful${NC}"
     # Show site count
-    SITE_COUNT=$(PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -t -c "SELECT COUNT(*) FROM tb_site WHERE stationcode IS NOT NULL;")
+    SITE_COUNT=$(PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -t -c "SELECT COUNT(*) FROM tb_site WHERE stationcode IS NOT NULL;")
     echo -e "${YELLOW}  Control sites available: $SITE_COUNT${NC}"
 else
     echo -e "${RED}✗ Failed to connect to SCADA database${NC}"
@@ -38,7 +39,7 @@ fi
 # Test TimescaleDB connection
 echo ""
 echo "3. Testing TimescaleDB connection (sensor_data)..."
-PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d sensor_data -c "SELECT version();" > /dev/null 2>&1
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d sensor_data -c "SELECT version();" > /dev/null 2>&1
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ TimescaleDB sensor_data connection successful${NC}"
 else
@@ -48,12 +49,12 @@ fi
 # Test tb_gatelevel_command table
 echo ""
 echo "4. Testing gate command table..."
-PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "\d tb_gatelevel_command" > /dev/null 2>&1
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "\d tb_gatelevel_command" > /dev/null 2>&1
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ tb_gatelevel_command table accessible${NC}"
     # Show recent commands
     echo -e "${YELLOW}Recent gate commands:${NC}"
-    PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "
+    PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "
     SELECT id, gate_name, gate_level, 
            startdatetime AT TIME ZONE 'Asia/Bangkok' as start_time,
            CASE completestatus 
@@ -70,10 +71,10 @@ fi
 # Test AWD schema
 echo ""
 echo "5. Testing AWD schema in munbon_dev..."
-PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -c "SELECT COUNT(*) FROM awd.awd_fields;" > /dev/null 2>&1
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -c "SELECT COUNT(*) FROM awd.awd_fields;" > /dev/null 2>&1
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ AWD schema accessible${NC}"
-    FIELD_COUNT=$(PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -t -c "SELECT COUNT(*) FROM awd.awd_fields;")
+    FIELD_COUNT=$(PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -t -c "SELECT COUNT(*) FROM awd.awd_fields;")
     echo -e "${YELLOW}  AWD fields configured: $FIELD_COUNT${NC}"
 else
     echo -e "${RED}✗ AWD schema not accessible${NC}"

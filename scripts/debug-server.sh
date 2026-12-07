@@ -3,6 +3,7 @@
 # Debug Server Startup Script
 # One-command launch for frontend integration debugging
 
+: "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 set -e
 
 # Colors for output
@@ -40,7 +41,7 @@ check_prerequisites() {
     
     # Check EC2 connectivity
     echo -e "${YELLOW}Testing EC2 database...${NC}"
-    if PGPASSWORD=__ROTATED_DB_PASSWORD__ psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d postgres -c "SELECT 1" > /dev/null 2>&1; then
+    if PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d postgres -c "SELECT 1" > /dev/null 2>&1; then
         echo -e "${GREEN}✅ EC2 database accessible${NC}"
     else
         echo -e "${RED}❌ Cannot connect to EC2 database${NC}"
