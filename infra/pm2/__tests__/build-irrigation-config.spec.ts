@@ -18,7 +18,30 @@ const REQUIRED_ENV: Record<string, string> = {
   JWT_ISSUER: 'munbon-auth',
   JWT_AUDIENCE: 'munbon-scheduler',
   JWT_CLAIM_POLICY_MODE: 'strict',
+  INFLUXDB_TOKEN: '__REDACTED__',
 };
+
+function withEnvs(values: Record<string, string | undefined>, run: () => void): void {
+  const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  try {
+    run();
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+function withEnv(name: string, value: string | undefined, run: () => void): void {
+  withEnvs({ [name]: value }, run);
+}
+
+const NON_LOOPBACK_IPV4 = /\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b/;
 
 describe('build-irrigation-config', () => {
   const saved: Record<string, string | undefined> = {};
@@ -84,6 +107,74 @@ describe('build-irrigation-config', () => {
       } finally {
         process.env.JWT_CLAIM_POLICY_MODE = prev;
       }
+    });
+  });
+
+  describe('S01 required host inputs and InfluxDB token', () => {
+    it.each(['   ', '\t', '\n'])(
+      'rejects a whitespace-only required value (%j) as unset',
+      blank => {
+        withEnv('POSTGRES_URL', blank, () => {
+          expect(() => getIrrigationProcesses()).toThrow(/POSTGRES_URL must be set/);
+        });
+      },
+    );
+
+    it.each([undefined, '', '   '])(
+      'requires INFLUXDB_TOKEN from the host environment (value %j throws)',
+      value => {
+        withEnv('INFLUXDB_TOKEN', value, () => {
+          expect(() => getIrrigationProcesses()).toThrow(/INFLUXDB_TOKEN must be set/);
+        });
+      },
+    );
+
+    it('passes the host INFLUXDB_TOKEN to flow-monitoring unchanged', () => {
+      const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+      expect(flow?.env?.INFLUXDB_TOKEN).toBe(REQUIRED_ENV.INFLUXDB_TOKEN);
+    });
+
+    it('derives awd-control TIMESCALE_HOST and POSTGRES_HOST from the required URLs', () => {
+      withEnvs(
+        {
+          TIMESCALE_URL: 'postgresql://user:<REDACTED>@timescaledb:5432/sensor_data',
+          POSTGRES_URL: 'postgresql://user:<REDACTED>@postgres:5432/munbon_dev',
+        },
+        () => {
+          const awd = getIrrigationProcesses().find(p => p.name === 'awd-control');
+          expect(awd?.env?.TIMESCALE_HOST).toBe('timescaledb');
+          expect(awd?.env?.POSTGRES_HOST).toBe('postgres');
+        },
+      );
+    });
+
+    it.each([
+      ['TIMESCALE_URL', 'postgresql:///sensor_data'],
+      ['TIMESCALE_URL', 'not a url'],
+      ['POSTGRES_URL', 'postgresql:///munbon_dev'],
+      ['POSTGRES_URL', 'not a url'],
+    ] as const)('fails closed when %s (%j) has no host', (name, value) => {
+      withEnv(name, value, () => {
+        expect(() => getIrrigationProcesses()).toThrow(
+          new RegExp(`${name} must be set to a URL with a host`),
+        );
+      });
+    });
+
+    it.each(['TIMESCALE_PASSWORD', 'POSTGRES_PASSWORD'] as const)(
+      'keeps %s fail-closed for a whitespace-only value',
+      key => {
+        withEnv(key, '   ', () => {
+          expect(() => getIrrigationProcesses()).toThrow(new RegExp(`${key} must be set`));
+        });
+      },
+    );
+
+    it('carries no non-loopback IPv4 literal anywhere in a process config', () => {
+      const offenders = getIrrigationProcesses()
+        .filter(p => NON_LOOPBACK_IPV4.test(JSON.stringify(p)))
+        .map(p => p.name);
+      expect(offenders).toEqual([]);
     });
   });
 

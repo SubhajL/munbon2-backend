@@ -3,7 +3,7 @@
 // environment before `pm2 start`; missing values fail the config load, loudly.
 const requiredEnv = (name) => {
   const value = process.env[name];
-  if (!value) {
+  if (!value || value.trim() === '') {
     throw new Error(`${name} must be set in the environment to start this PM2 config (hardcoded default removed)`);
   }
   return value;
