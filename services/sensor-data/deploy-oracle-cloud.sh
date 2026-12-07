@@ -14,13 +14,21 @@ echo "   - RAM: 6 GB"
 echo "   - Ubuntu 22.04"
 echo ""
 echo "3. SSH to instance and setup:"
+echo "   Copy setup-on-oracle.sh to the server, export TIMESCALE_PASSWORD, MSSQL_PASSWORD and INTERNAL_API_KEY, then run: bash setup-on-oracle.sh"
 
 cat > setup-on-oracle.sh << 'EOF'
+#!/bin/bash
+if [ -z "${TIMESCALE_PASSWORD//[[:space:]]/}" ]; then echo "Set TIMESCALE_PASSWORD" >&2; exit 1; fi
+export TIMESCALE_PASSWORD
+if [ -z "${MSSQL_PASSWORD//[[:space:]]/}" ]; then echo "Set MSSQL_PASSWORD" >&2; exit 1; fi
+export MSSQL_PASSWORD
+if [ -z "${INTERNAL_API_KEY//[[:space:]]/}" ]; then echo "Set INTERNAL_API_KEY" >&2; exit 1; fi
+export INTERNAL_API_KEY
 # Update system
 sudo apt update && sudo apt upgrade -y
 
 # Install Node.js 18
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E env -u TIMESCALE_PASSWORD -u MSSQL_PASSWORD -u INTERNAL_API_KEY bash -
 sudo apt-get install -y nodejs
 
 # Install PM2
@@ -34,20 +42,22 @@ cd munbon2-backend/services/sensor-data
 npm install
 
 # Setup environment
-cat > .env << 'ENVFILE'
+umask 077
+rm -f .env
+cat > .env << ENVFILE
 TIMESCALE_HOST=your-timescale-host
 TIMESCALE_PORT=5433
 TIMESCALE_DB=sensor_data
 TIMESCALE_USER=postgres
-TIMESCALE_PASSWORD=your-password
+TIMESCALE_PASSWORD=${TIMESCALE_PASSWORD}
 
 MSSQL_HOST=moonup.hopto.org
 MSSQL_PORT=1433
 MSSQL_DB=db_scada
 MSSQL_USER=sa
-MSSQL_PASSWORD=bangkok1234
+MSSQL_PASSWORD=${MSSQL_PASSWORD}
 
-INTERNAL_API_KEY=munbon-internal-f3b89263126548
+INTERNAL_API_KEY=${INTERNAL_API_KEY}
 PORT=3000
 ENVFILE
 

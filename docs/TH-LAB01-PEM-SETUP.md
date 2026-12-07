@@ -35,8 +35,8 @@ head -1 th-lab01.pem
 ```
 
 Should show either:
-- `-----BEGIN RSA PRIVATE KEY-----` (RSA format - OK)
-- `-----BEGIN OPENSSH PRIVATE KEY-----` (OpenSSH format - OK)
+- A header naming RSA PRIVATE KEY (PKCS#1 format - OK)
+- A header naming OPENSSH PRIVATE KEY (OpenSSH format - OK)
 
 ## Test SSH Connection First
 

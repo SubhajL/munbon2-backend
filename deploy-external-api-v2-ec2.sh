@@ -2,7 +2,8 @@
 
 # Wave 1.11 guard: the old leaked credential was rotated; a real one MUST come
 # from the environment, and the redaction sentinel must never reach a live system.
-: "${DB_PASSWORD:?set DB_PASSWORD in the environment (the old leaked value was rotated)}"
+if [[ -z "${DB_PASSWORD//[[:space:]]/}" ]]; then echo "DB_PASSWORD must be set and non-blank" >&2; exit 1; fi
+if [[ -z "${MSSQL_PASSWORD//[[:space:]]/}" ]]; then echo "MSSQL_PASSWORD must be set and non-blank" >&2; exit 1; fi
 case "$DB_PASSWORD" in *ROTATED_DB_PASSWORD*) echo "refusing to deploy the redaction sentinel as a credential" >&2; exit 1;; esac
 
 
@@ -56,6 +57,8 @@ ssh -i $KEY_PATH $EC2_USER@$EC2_HOST << EOF
   npm install
   
   # Create .env file
+  umask 077
+  rm -f .env
   cat > .env << 'ENVFILE'
 # PostgreSQL for Water Level & Moisture
 DB_HOST=localhost
@@ -69,7 +72,7 @@ MSSQL_SERVER=moonup.hopto.org
 MSSQL_PORT=1433
 MSSQL_DATABASE=db_scada
 MSSQL_USER=sa
-MSSQL_PASSWORD=bangkok1234
+MSSQL_PASSWORD=${MSSQL_PASSWORD}
 
 # Server Port
 PORT=8081
