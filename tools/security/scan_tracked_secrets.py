@@ -14,12 +14,13 @@ import sys
 import time
 from collections import deque
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Iterable
 
 
 MAX_BLOB_SIZE = 16 * 1024 * 1024
 MAX_GIT_OUTPUT = 64 * 1024 * 1024
+_MAX_OPAQUE_FILENAME_BYTES = 4096
 GIT_TIMEOUT_SECONDS = 20.0
 POLICY_PATH = ".github/workflows/secret-scan.yml"
 BASELINE_PATH = ".security/full-tree-baseline.txt"
@@ -105,6 +106,17 @@ LITERAL_CONTINUATION_PATTERN = re.compile(
 )
 AWS_PATTERN = re.compile(r"AKIA[0-9A-Z]{16}")
 PRIVATE_KEY_PATTERN = re.compile(r"BEGIN [A-Z ]*PRIVATE KEY")
+_OPAQUE_PRIVATE_KEY_RUN = re.compile(rb"[A-Z ]+")
+_OPAQUE_SIGNATURES = {
+    ".png": b"\x89PNG\r\n\x1a\n",
+    ".jpg": b"\xff\xd8\xff",
+    ".jpeg": b"\xff\xd8\xff",
+    ".ico": b"\x00\x00\x01\x00",
+    ".xlsx": b"PK\x03\x04",
+    ".xlsm": b"PK\x03\x04",
+    ".docx": b"PK\x03\x04",
+    ".pptx": b"PK\x03\x04",
+}
 SENTINELS = {"REDACTED", "__REDACTED__", "[REDACTED]", "<REDACTED>"}
 PLACEHOLDERS = {
     "password",
@@ -148,20 +160,22 @@ class Entry:
 class Policy:
     """The private literal policy and approved baseline paths."""
 
-    legacy_password: str
+    known_legacy_credential: str
     legacy_host: str
     approved_baseline: frozenset[str]
 
 
 @dataclass(frozen=True, order=True)
 class Finding:
-    """A safe, deterministic finding without source content."""
+    """A finding with optional private path identity."""
 
     file: str
     line: int
     rule: str
     classification: str
     status: str
+    _opaque_origin: str = field(default="", repr=False)
+    _text_origin: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -495,10 +509,9 @@ def _validate_repository(
     if result.returncode != 0:
         raise ScanFailure("INVALID_REPOSITORY")
     try:
-        if candidate_binding is not None:
-            git_root = _absolute_metadata_path(result.stdout)
-        else:
-            git_root = Path(result.stdout.decode("utf-8").strip()).resolve()
+        git_root = _absolute_metadata_path(result.stdout)
+        if candidate_binding is None:
+            git_root = git_root.resolve()
     except (OSError, UnicodeDecodeError, ScanFailure) as exc:
         raise ScanFailure("INVALID_REPOSITORY") from exc
     if git_root != root:
@@ -827,9 +840,9 @@ def _load_policy(
         baseline_bytes = _read_blob(root, baseline_entry.object_id, candidate_binding)
     except ScanFailure as exc:
         raise ScanFailure("INVALID_POLICY") from exc
-    legacy_password, legacy_host = _parse_policy(_decode_policy_bytes(policy_bytes))
+    known_legacy_credential, legacy_host = _parse_policy(_decode_policy_bytes(policy_bytes))
     approved = _parse_baseline(baseline_bytes)
-    return Policy(legacy_password, legacy_host, approved)
+    return Policy(known_legacy_credential, legacy_host, approved)
 
 
 def _read_fd_limited(file_descriptor: int) -> bytes:
@@ -2171,22 +2184,31 @@ def _javascript_duplicate_contexts(text: str) -> dict[int, frozenset[tuple[int, 
     return proofs if multiline_valid else {}
 
 
-def _filename_is_sensitive(path: str, legacy_password: str) -> bool:
+def _filename_is_sensitive(
+    path: str, known_legacy_credential: str, *, opaque: bool = False
+) -> bool:
     """Redact every recognizable credential shape before serializing its path."""
 
-    if legacy_password and legacy_password in path:
+    if known_legacy_credential and known_legacy_credential in path:
         return True
     for view in _literal_views(path):
-        if _fallback_matches(view) or any(
-            pattern.search(view)
-            for pattern in (
-                FILENAME_ASSIGNMENT_PATTERN,
-                ASSIGNMENT_PATTERN,
-                URL_PATTERN,
-                SQL_PASSWORD_PATTERN,
-                CLI_SECRET_PATTERN,
-                AWS_PATTERN,
-                PRIVATE_KEY_PATTERN,
+        if (
+            _fallback_matches(view)
+            or any(
+                pattern.search(view)
+                for pattern in (
+                    FILENAME_ASSIGNMENT_PATTERN,
+                    ASSIGNMENT_PATTERN,
+                    URL_PATTERN,
+                    SQL_PASSWORD_PATTERN,
+                    CLI_SECRET_PATTERN,
+                    AWS_PATTERN,
+                )
+            )
+            or (
+                _opaque_has_private_key(view.encode("utf-8"))
+                if opaque
+                else PRIVATE_KEY_PATTERN.search(view)
             )
         ):
             return True
@@ -2199,14 +2221,20 @@ def _finding(
     rule: str,
     classification: str,
     status: str,
-    legacy_password: str,
+    known_legacy_credential: str,
 ) -> Finding:
     """Construct one finding with filename redaction applied."""
 
-    report_path = (
-        "[redacted-path]" if _filename_is_sensitive(path, legacy_password) else path
+    sensitive = _filename_is_sensitive(path, known_legacy_credential)
+    report_path = "[redacted-path]" if sensitive else path
+    return Finding(
+        report_path,
+        line_number,
+        rule,
+        classification,
+        status,
+        _text_origin=path if sensitive else "",
     )
-    return Finding(report_path, line_number, rule, classification, status)
 
 
 def _uncovered_matches(
@@ -2250,7 +2278,7 @@ def _classify_literal_view(
                     "environment-fallback",
                     classification,
                     status,
-                    policy.legacy_password,
+                    policy.known_legacy_credential,
                 )
             )
 
@@ -2276,7 +2304,7 @@ def _classify_literal_view(
         )
         findings.add(
             _finding(
-                path, line_number, rule, classification, status, policy.legacy_password
+                path, line_number, rule, classification, status, policy.known_legacy_credential
             )
         )
 
@@ -2301,9 +2329,120 @@ def _classify_literal_view(
                     "literal-assignment",
                     classification,
                     status,
-                    policy.legacy_password,
+                    policy.known_legacy_credential,
                 )
             )
+    return findings
+
+
+def _classify_hard_markers(
+    path: str,
+    line: str,
+    line_number: int,
+    policy: Policy,
+    selected_baseline: frozenset[str],
+) -> set[Finding]:
+    """Apply the shared hard-marker rules to one text view."""
+
+    findings: set[Finding] = set()
+    if policy.known_legacy_credential and policy.known_legacy_credential in line:
+        findings.add(
+            _finding(
+                path,
+                line_number,
+                "legacy-password",
+                "credential-candidate",
+                "blocked",
+                policy.known_legacy_credential,
+            )
+        )
+    if policy.legacy_host and policy.legacy_host in line:
+        findings.add(
+            _finding(
+                path,
+                line_number,
+                "legacy-host",
+                "legacy-host",
+                "allowed" if path in selected_baseline else "blocked",
+                policy.known_legacy_credential,
+            )
+        )
+    if AWS_PATTERN.search(line):
+        findings.add(
+            _finding(
+                path,
+                line_number,
+                "aws-access-key",
+                "credential-candidate",
+                "blocked",
+                policy.known_legacy_credential,
+            )
+        )
+    if PRIVATE_KEY_PATTERN.search(line):
+        findings.add(
+            _finding(
+                path,
+                line_number,
+                "private-key",
+                "credential-candidate",
+                "blocked",
+                policy.known_legacy_credential,
+            )
+        )
+    return findings
+
+
+def _opaque_has_private_key(data: bytes) -> bool:
+    """Search disjoint uppercase-and-space runs for the private-key rule."""
+
+    for run in _OPAQUE_PRIVATE_KEY_RUN.finditer(data):
+        start, end = run.span()
+        prefix = data.find(b"BEGIN ", start, end)
+        if prefix != -1 and data.find(b"PRIVATE KEY", prefix + 6, end) != -1:
+            return True
+    return False
+
+
+def _opaque_filename_is_sensitive(path: str, policy: Policy) -> bool:
+    """Apply filename sensitivity rules within the opaque path budget."""
+
+    if (
+        len(path) > _MAX_OPAQUE_FILENAME_BYTES
+        or len(path.encode("utf-8")) > _MAX_OPAQUE_FILENAME_BYTES
+    ):
+        return True
+    if policy.legacy_host and policy.legacy_host in path:
+        return True
+    return _filename_is_sensitive(path, policy.known_legacy_credential, opaque=True)
+
+
+def _classify_opaque_blob(
+    path: str, data: bytes, policy: Policy, selected_baseline: frozenset[str]
+) -> set[Finding]:
+    """Classify a recognized opaque blob without exposing private paths."""
+
+    sensitive = _opaque_filename_is_sensitive(path, policy)
+    report_path = "[redacted-path]" if sensitive else path
+    origin = path if sensitive else ""
+
+    def finding(rule: str, classification: str, status: str) -> Finding:
+        return Finding(report_path, 1, rule, classification, status, origin)
+
+    findings = {finding("opaque-asset", "opaque-asset", "blocked")}
+    if policy.known_legacy_credential and policy.known_legacy_credential.encode("utf-8") in data:
+        findings.add(finding("legacy-password", "credential-candidate", "blocked"))
+    if policy.legacy_host and policy.legacy_host.encode("utf-8") in data:
+        findings.add(
+            finding(
+                "legacy-host",
+                "legacy-host",
+                "allowed" if path in selected_baseline else "blocked",
+            )
+        )
+    if re.compile(AWS_PATTERN.pattern.encode("ascii")).search(data):
+        findings.add(finding("aws-access-key", "credential-candidate", "blocked"))
+    if _opaque_has_private_key(data):
+        findings.add(finding("private-key", "credential-candidate", "blocked"))
     return findings
 
 
@@ -2315,55 +2454,23 @@ def _classify_blob(
 ) -> set[Finding]:
     """Apply the single classifier to one raw blob."""
 
-    text = _decode_scan_bytes(data)
+    try:
+        text = _decode_scan_bytes(data)
+    except ScanFailure as exc:
+        if exc.code != "UNSUPPORTED_ENCODING":
+            raise
+        signature = _OPAQUE_SIGNATURES.get(Path(path).suffix)
+        if signature is None or not data.startswith(signature):
+            raise
+        return _classify_opaque_blob(path, data, policy, selected_baseline)
+
     certified_contexts = _javascript_duplicate_contexts(text)
     findings: set[Finding] = set()
     for line_number, raw_line in enumerate(text.split("\n"), 1):
         line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
-        if policy.legacy_password and policy.legacy_password in line:
-            findings.add(
-                _finding(
-                    path,
-                    line_number,
-                    "legacy-password",
-                    "credential-candidate",
-                    "blocked",
-                    policy.legacy_password,
-                )
-            )
-        if policy.legacy_host and policy.legacy_host in line:
-            findings.add(
-                _finding(
-                    path,
-                    line_number,
-                    "legacy-host",
-                    "legacy-host",
-                    "allowed" if path in selected_baseline else "blocked",
-                    policy.legacy_password,
-                )
-            )
-        if AWS_PATTERN.search(line):
-            findings.add(
-                _finding(
-                    path,
-                    line_number,
-                    "aws-access-key",
-                    "credential-candidate",
-                    "blocked",
-                    policy.legacy_password,
-                )
-            )
-        if PRIVATE_KEY_PATTERN.search(line):
-            findings.add(
-                _finding(
-                    path,
-                    line_number,
-                    "private-key",
-                    "credential-candidate",
-                    "blocked",
-                    policy.legacy_password,
-                )
-            )
+        findings.update(
+            _classify_hard_markers(path, line, line_number, policy, selected_baseline)
+        )
 
         for url_match in URL_PATTERN.finditer(line):
             value = url_match.group("password")
@@ -2377,7 +2484,7 @@ def _classify_blob(
                     "credential-url",
                     classification,
                     status,
-                    policy.legacy_password,
+                    policy.known_legacy_credential,
                 )
             )
 
@@ -2618,7 +2725,38 @@ def _scan_range(
 def _report(findings: Iterable[Finding], error: str | None = None) -> dict[str, object]:
     """Build the exact public report shape."""
 
-    ordered = sorted(set(findings))
+    retained = set(findings)
+    opaque_origins = {
+        finding._opaque_origin for finding in retained if finding._opaque_origin
+    }
+    origins = sorted(opaque_origins)
+    ordinary_placeholder = any(
+        finding.file == "[redacted-path]"
+        and not finding._opaque_origin
+        and finding._text_origin not in opaque_origins
+        for finding in retained
+    )
+    if len(origins) == 1 and not ordinary_placeholder:
+        labels = {origins[0]: "[redacted-path]"}
+    else:
+        labels = {
+            origin: f"./[redacted-path:{index}]"
+            for index, origin in enumerate(origins, 1)
+        }
+    ordered = sorted(
+        {
+            replace(
+                finding,
+                file=labels.get(
+                    finding._opaque_origin or finding._text_origin,
+                    labels.get(finding.file, finding.file),
+                ),
+                _opaque_origin="",
+                _text_origin="",
+            )
+            for finding in retained
+        }
+    )
     finding_records = [
         {
             "file": finding.file,
