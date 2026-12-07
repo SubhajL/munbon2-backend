@@ -1,6 +1,8 @@
 #!/bin/bash
 
 # Direct deployment to EC2 without Docker
+# Required inputs: EC2_HOST and EC2_DB_PASSWORD.
+# ROS_TRANSPORT_STARTUP_TIMEOUT (seconds, default 30) bounds ssh connect, auth and login-profile time.
 set -e
 
 # Colors
@@ -11,9 +13,23 @@ RED='\033[0;31m'
 NC='\033[0m'
 
 # EC2 details
-EC2_HOST="${EC2_HOST:-43.208.201.191}"
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the deployment host}"
 EC2_USER="ubuntu"
 SSH_KEY="$HOME/dev/th-lab01.pem"
+set +ax
+unset ros_deploy_password ROS_TRANSPORT_PASSWORD
+ros_deploy_password="${EC2_DB_PASSWORD:?EC2_DB_PASSWORD: provide the approved credential before deployment}"
+unset EC2_DB_PASSWORD DB_PASSWORD
+if [[ -z "${ros_deploy_password//[[:space:]]/}" ]]; then
+    echo "EC2_DB_PASSWORD must not be empty or whitespace" >&2
+    exit 1
+fi
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd -P)"
+transport="$script_dir/ros_remote_transport.py"
+if ! { [[ -r "$transport" ]] && python3 -I "$transport" --check; }; then
+    echo "ROS deployment requires the adjacent transport helper and Python 3.8 or newer" >&2
+    exit 1
+fi
 
 echo -e "${BLUE}=== DIRECT DEPLOYMENT OF ROS SERVICE TO EC2 ===${NC}"
 
@@ -34,7 +50,7 @@ scp -i "$SSH_KEY" .env.production $EC2_USER@$EC2_HOST:~/ros-service.env
 
 # Step 3: Setup and run on EC2
 echo -e "\n${BLUE}Step 3: Setting up service on EC2...${NC}"
-ssh -i "$SSH_KEY" $EC2_USER@$EC2_HOST << 'EOF'
+ROS_TRANSPORT_PASSWORD="$ros_deploy_password" python3 -I "$transport" "$SSH_KEY" "$EC2_USER@$EC2_HOST" << 'EOF'
 # Stop existing service
 pm2 stop ros-service 2>/dev/null || true
 pm2 delete ros-service 2>/dev/null || true
@@ -69,7 +85,7 @@ module.exports = {
       DB_NAME: 'munbon_dev',
       DB_SCHEMA: 'ros',
       DB_USER: 'postgres',
-      DB_PASSWORD: '__ROTATED_DB_PASSWORD__',
+      DB_PASSWORD: process.env.DB_PASSWORD,
       REDIS_HOST: 'localhost',
       REDIS_PORT: 6379
     },
@@ -83,7 +99,7 @@ PM2EOF
 
 # Start with PM2
 echo "Starting service with PM2..."
-pm2 start ecosystem.config.js
+DB_PASSWORD="$ros_db_password" pm2 start ecosystem.config.js
 
 # Save PM2 config
 pm2 save
