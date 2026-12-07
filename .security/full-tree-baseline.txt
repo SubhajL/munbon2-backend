@@ -164,7 +164,6 @@ services/gravity-optimizer/deploy-geopackage-processor.sh
 services/gravity-optimizer/GEOPACKAGE_PROCESSOR_README.md
 services/gravity-optimizer/upload-geopackages.sh
 services/ros-gis-integration/CLAUDE.md
-services/ros/deploy-direct-to-ec2.sh
 services/ros/deploy-to-ec2-amd64.sh
 services/ros/deploy-to-ec2-simple.sh
 services/ros/deploy-to-ec2.sh
@@ -205,7 +204,6 @@ services/sensor-data/deploy-moisture-http-complete.sh
 services/sensor-data/deploy-moisture-to-new-ec2.sh
 services/sensor-data/deploy-to-ec2.sh
 services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh
-services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2.sh
 services/sensor-data/diagnose-gateway-0001.sh
 services/sensor-data/expert-debugging-strategy.sh
 services/sensor-data/find-gateway-0003-comprehensive.sh
