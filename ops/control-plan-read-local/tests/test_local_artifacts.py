@@ -1336,12 +1336,26 @@ def test_active_github_workflows_exclude_disarmed_legacy_deployers():
         for forbidden in (
             "kubectl apply",
             "docker/build-push-action",
+            "docker/login-action",
+            "docker push",
             "appleboy/ssh-action",
         ):
             assert forbidden not in body, f"{name} must not contain {forbidden}"
 
 
-def test_full_tree_baseline_excludes_deleted_legacy_workflows():
+def test_control_plane_workflow_watches_ci_and_baseline_guard_paths():
+    workflow = (
+        REPO_ROOT / ".github/workflows/control-plane-hardening-tests.yml"
+    ).read_text(encoding="utf-8")
+    for watched in (
+        '- ".github/workflows/**"',
+        '- ".security/full-tree-baseline.txt"',
+        '- "CLAUDE.md"',
+    ):
+        assert workflow.count(watched) == 2
+
+
+def test_full_tree_baseline_has_no_stale_paths_or_active_workflows():
     baseline = {
         line
         for line in (REPO_ROOT / ".security/full-tree-baseline.txt")
@@ -1349,16 +1363,35 @@ def test_full_tree_baseline_excludes_deleted_legacy_workflows():
         .splitlines()
         if line and not line.startswith("#")
     }
-    for removed in (
-        ".github/workflows/deploy-ec2-fixed.yml",
-        ".github/workflows/deploy-simple-ssh.yml",
-        ".github/workflows/deploy-with-proper-decode.yml",
-        ".github/workflows/test-secrets.yml",
-    ):
-        assert removed not in baseline
+    missing = sorted(path for path in baseline if not (REPO_ROOT / path).is_file())
+    assert missing == []
+    active_workflow_entries = sorted(
+        path
+        for path in baseline
+        if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml"))
+    )
+    assert active_workflow_entries == []
 
 
-def test_claude_md_does_not_claim_deleted_build_and_deploy_workflow_is_active():
+def test_claude_md_lists_only_active_ci_workflows():
     claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    assert ".github/workflows/build-and-deploy.yml" not in claude_md
-
+    for active in (
+        "control-plane-hardening-tests.yml",
+        "flow-monitoring-tests.yml",
+        "secret-scan.yml",
+        "sensor-data-cloud-jobs.yml",
+    ):
+        assert active in claude_md
+    for removed in (
+        "build-and-deploy.yml",
+        "deploy-ec2-fixed.yml",
+        "deploy-k3s.yml",
+        "deploy-simple-ssh.yml",
+        "deploy-to-ec2.yml",
+        "deploy-with-proper-decode.yml",
+        "docker-hub-expert.yml",
+        "docker-hub-simple.yml",
+        "docker-simple-test.yml",
+        "test-secrets.yml",
+    ):
+        assert removed not in claude_md
