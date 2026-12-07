@@ -1315,3 +1315,50 @@ def test_all_stages_runbook_records_exact_local_rc_acceptance():
         "still requires a separately authorized passing `LOCAL-RC-1`",
     ):
         assert stale not in body
+
+
+def test_active_github_workflows_exclude_disarmed_legacy_deployers():
+    workflows_dir = REPO_ROOT / ".github/workflows"
+    active_workflows = sorted(
+        p.name
+        for p in workflows_dir.iterdir()
+        if p.is_file() and p.suffix in {".yml", ".yaml"}
+    )
+    assert active_workflows == [
+        "control-plane-hardening-tests.yml",
+        "flow-monitoring-tests.yml",
+        "secret-scan.yml",
+        "sensor-data-cloud-jobs.yml",
+    ]
+
+    for name in active_workflows:
+        body = (workflows_dir / name).read_text(encoding="utf-8")
+        for forbidden in (
+            "kubectl apply",
+            "docker/build-push-action",
+            "appleboy/ssh-action",
+        ):
+            assert forbidden not in body, f"{name} must not contain {forbidden}"
+
+
+def test_full_tree_baseline_excludes_deleted_legacy_workflows():
+    baseline = {
+        line
+        for line in (REPO_ROOT / ".security/full-tree-baseline.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line and not line.startswith("#")
+    }
+    for removed in (
+        ".github/workflows/deploy-ec2-fixed.yml",
+        ".github/workflows/deploy-simple-ssh.yml",
+        ".github/workflows/deploy-with-proper-decode.yml",
+        ".github/workflows/test-secrets.yml",
+    ):
+        assert removed not in baseline
+
+
+def test_claude_md_does_not_claim_deleted_build_and_deploy_workflow_is_active():
+    claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    assert ".github/workflows/build-and-deploy.yml" not in claude_md
+

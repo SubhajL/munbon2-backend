@@ -69,7 +69,7 @@ pm2 start ecosystem.config.js            # run a service's PM2 config
 pm2 start infra/pm2/ecosystem-irrigation.config.js
 docker build -t <svc> services/<svc>     # per-service Dockerfile (not all services have one)
 ```
-CI: `.github/workflows/build-and-deploy.yml` is **manual** (`workflow_dispatch`) — it builds/pushes only changed `services/*` to EC2. Most other workflows are `.disabled`.
+CI: Active `.github/workflows/*.yml` files are test and security gates (`control-plane-hardening-tests.yml`, `flow-monitoring-tests.yml`, `secret-scan.yml`, `sensor-data-cloud-jobs.yml`). Legacy K3s/Docker/SSH deployment workflows have been removed (historical workflows remain `.disabled`).
 
 ### Quality Gates (run before every PR, from the service dir)
 - **Node**: `npx tsc --noEmit && npm run lint && npm test`
