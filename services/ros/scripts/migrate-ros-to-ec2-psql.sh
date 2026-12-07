@@ -18,7 +18,7 @@ LOCAL_DB="munbon_dev"
 LOCAL_USER="postgres"
 
 # EC2 target
-export PGPASSWORD_EC2="__ROTATED_DB_PASSWORD__"
+export PGPASSWORD_EC2="${PGPASSWORD_EC2:?Set PGPASSWORD_EC2 to an approved database password before running this script.}"
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_DB="munbon_dev"
@@ -176,4 +176,4 @@ rm -rf /tmp/ros_migration
 echo -e "\n${GREEN}✅ Migration complete!${NC}"
 echo -e "${BLUE}EC2 Database Connection:${NC}"
 echo -e "psql -h $EC2_HOST -p $EC2_PORT -U $EC2_USER -d $EC2_DB"
-echo -e "Password: $PGPASSWORD_EC2"
+echo -e "Password: [redacted]"

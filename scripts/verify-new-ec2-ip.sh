@@ -1,6 +1,7 @@
 #!/bin/bash
 
 # Verify all services are using the new EC2 IP address
+: "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 NEW_IP="${EC2_HOST:-43.208.201.191}"
 OLD_IP="43.209.12.182"
 
@@ -20,21 +21,22 @@ fi
 echo ""
 echo "2. Testing PostgreSQL connection to new IP..."
 if command -v psql &> /dev/null; then
-    if PGPASSWORD='__ROTATED_DB_PASSWORD__' psql -h $NEW_IP -p 5432 -U postgres -d postgres -c "SELECT version();" > /dev/null 2>&1; then
+    if PGPASSWORD="$EC2_PASSWORD" psql -h $NEW_IP -p 5432 -U postgres -d postgres -c "SELECT version();" > /dev/null 2>&1; then
         echo "✅ PostgreSQL connection successful"
     else
         echo "❌ PostgreSQL connection failed"
     fi
 else
     echo "⚠️  psql not found, using Python to test..."
-    python3 << EOF
+    DB_HOST="$NEW_IP" EC2_PASSWORD="$EC2_PASSWORD" python3 << EOF
+import os
 import psycopg2
 try:
     conn = psycopg2.connect(
-        host='$NEW_IP',
+        host=os.environ['DB_HOST'],
         port=5432,
         user='postgres',
-        password='__ROTATED_DB_PASSWORD__',
+        password=os.environ['EC2_PASSWORD'],
         database='postgres'
     )
     print("✅ PostgreSQL connection successful")

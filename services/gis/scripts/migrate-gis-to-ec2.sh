@@ -13,11 +13,22 @@ LOCAL_DB="munbon_dev"
 EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_PORT="5432"
 EC2_USER="postgres"
-EC2_PASS="__ROTATED_DB_PASSWORD__"  # Update this!
+EC2_PASS="${EC2_DB_PASSWORD:?EC2_DB_PASSWORD: provide the approved credential before migration}"
 EC2_DB="munbon_dev"
 
 SSH_KEY="$HOME/dev/th-lab01.pem"
 DUMP_FILE="gis_schema_$(date +%Y%m%d_%H%M%S).dump"
+
+run_gis_ssh() {
+    { printf '%s\000' "$EC2_PASS" "$EC2_USER" "$EC2_DB" "$DUMP_FILE" && cat; } |
+        ssh -T -i "$SSH_KEY" "ubuntu@$EC2_HOST" 'bash -c '"'"'IFS= read -r -d "" PGPASSWORD || exit 1
+IFS= read -r -d "" EC2_USER || exit 1
+IFS= read -r -d "" EC2_DB || exit 1
+IFS= read -r -d "" DUMP_FILE || exit 1
+[[ -n "$PGPASSWORD" ]] || exit 1
+export PGPASSWORD EC2_USER EC2_DB DUMP_FILE
+exec bash -s'"'"''
+}
 
 echo "Step 1: Checking local data..."
 echo "------------------------------"
@@ -58,25 +69,27 @@ fi
 echo ""
 echo "Step 4: Preparing EC2 database..."
 echo "---------------------------------"
-ssh -i $SSH_KEY ubuntu@$EC2_HOST << EOF
+run_gis_ssh <<'EOF'
     echo "Checking PostGIS extension..."
-    PGPASSWORD='$EC2_PASS' psql -h localhost -U $EC2_USER -d $EC2_DB -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+    psql -h localhost -U "$EC2_USER" -d "$EC2_DB" -c "CREATE EXTENSION IF NOT EXISTS postgis;"
     
     echo "Creating gis schema if not exists..."
-    PGPASSWORD='$EC2_PASS' psql -h localhost -U $EC2_USER -d $EC2_DB -c "CREATE SCHEMA IF NOT EXISTS gis;"
+    psql -h localhost -U "$EC2_USER" -d "$EC2_DB" -c "CREATE SCHEMA IF NOT EXISTS gis;"
 EOF
 
 echo ""
 echo "Step 5: Importing data to EC2..."
 echo "--------------------------------"
 echo "This may take a while for large datasets..."
-ssh -i $SSH_KEY ubuntu@$EC2_HOST "PGPASSWORD='$EC2_PASS' pg_restore -h localhost -U $EC2_USER -d $EC2_DB -n gis --if-exists -c -v /tmp/$DUMP_FILE"
+run_gis_ssh <<'GIS_RESTORE'
+pg_restore -h localhost -U "$EC2_USER" -d "$EC2_DB" -n gis --if-exists -c -v "/tmp/$DUMP_FILE"
+GIS_RESTORE
 
 echo ""
 echo "Step 6: Creating spatial indexes..."
 echo "----------------------------------"
-ssh -i $SSH_KEY ubuntu@$EC2_HOST << EOF
-    PGPASSWORD='$EC2_PASS' psql -h localhost -U $EC2_USER -d $EC2_DB << SQL
+run_gis_ssh <<'EOF'
+    psql -h localhost -U "$EC2_USER" -d "$EC2_DB" << SQL
         -- Spatial indexes for agricultural plots
         CREATE INDEX IF NOT EXISTS idx_agricultural_plots_boundary 
         ON gis.agricultural_plots USING GIST (boundary);
@@ -97,8 +110,8 @@ EOF
 echo ""
 echo "Step 7: Verifying migration..."
 echo "------------------------------"
-ssh -i $SSH_KEY ubuntu@$EC2_HOST << EOF
-    PGPASSWORD='$EC2_PASS' psql -h localhost -U $EC2_USER -d $EC2_DB -c "
+run_gis_ssh <<'EOF'
+    psql -h localhost -U "$EC2_USER" -d "$EC2_DB" -c "
         SELECT 
             'agricultural_plots' as table_name, 
             COUNT(*) as row_count,

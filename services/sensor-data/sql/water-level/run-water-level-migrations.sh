@@ -11,7 +11,7 @@ DB_HOST="${TIMESCALE_HOST:-43.208.201.191}"
 DB_PORT="${TIMESCALE_PORT:-5432}"
 DB_NAME="${TIMESCALE_DB:-sensor_data}"
 DB_USER="${TIMESCALE_USER:-postgres}"
-DB_PASSWORD="${TIMESCALE_PASSWORD:-__ROTATED_DB_PASSWORD__}"
+DB_PASSWORD="${TIMESCALE_PASSWORD:?Set TIMESCALE_PASSWORD to an approved database password before running this script.}"
 
 # Color codes for output
 GREEN='\033[0;32m'
@@ -33,7 +33,7 @@ run_sql() {
     fi
 
     # Try connection string method first
-    if psql "postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=disable" -f "${sql_file}" 2>&1; then
+    if PGPASSWORD="${DB_PASSWORD}" psql "postgresql://${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=disable" -f "${sql_file}" 2>&1; then
         echo -e "${GREEN}✓ Success: ${description}${NC}\n"
         return 0
     else
@@ -51,7 +51,7 @@ run_sql() {
 # Function to run query and return result
 run_query() {
     local query=$1
-    psql "postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=disable" -t -c "${query}" 2>/dev/null
+    PGPASSWORD="${DB_PASSWORD}" psql "postgresql://${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=disable" -t -c "${query}" 2>/dev/null
 }
 
 # Main execution

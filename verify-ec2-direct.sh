@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Direct connection from local to EC2 PostgreSQL
-export PGPASSWORD='__ROTATED_DB_PASSWORD__'
+export PGPASSWORD="${PGPASSWORD:?Set PGPASSWORD to an approved database password before running this script.}"
 
 echo "=== Direct query from local machine to EC2 PostgreSQL ==="
 echo "Host: ${EC2_HOST:-43.208.201.191}"
@@ -12,15 +12,16 @@ echo ""
 # Check if psql is available locally
 if ! command -v psql &> /dev/null; then
     echo "psql not found locally. Using Python instead..."
-    python3 << 'EOF'
+    EC2_HOST="${EC2_HOST:-43.208.201.191}" python3 << 'EOF'
+import os
 import psycopg2
 
 try:
     conn = psycopg2.connect(
-        host='${EC2_HOST:-43.208.201.191}',
+        host=os.environ['EC2_HOST'],
         port=5432,
         user='postgres',
-        password='__ROTATED_DB_PASSWORD__',
+        password=os.environ['PGPASSWORD'],
         database='sensor_data'
     )
     cur = conn.cursor()

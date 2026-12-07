@@ -52,7 +52,6 @@ fix-git-error-128.sh
 fix-github-actions-deployment.sh
 import_direct_ec2.sh
 infra/pm2/build-irrigation-config.ts
-k3s-kubeconfig.yaml
 LAMBDA_CLOUDWATCH_FINDINGS.md
 LAMBDA_EC2_CONNECTIVITY_SOLUTION.md
 LAMBDA_EC2_PROXY_STATUS.md

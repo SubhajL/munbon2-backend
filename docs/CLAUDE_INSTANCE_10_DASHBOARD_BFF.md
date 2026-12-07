@@ -2121,7 +2121,7 @@ Tool result:      1→# EC2 Docker Deployment Environment Variables
      5→POSTGRES_HOST=43.209.22.250
      6→POSTGRES_PORT=5432
      7→POSTGRES_USER=postgres
-     8→POSTGRES_PASSWORD=__ROTATED_DB_PASSWORD__
+     8→POSTGRES_PASSWORD=REDACTED
      9→POSTGRES_DB=munbon_dev
     10→
     11→# Redis Configuration (using Docker container on EC2)
@@ -2137,7 +2137,7 @@ Tool result:      1→# EC2 Docker Deployment Environment Variables
     21→SQS_QUEUE_URL=https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue
     22→
     23→# JWT Secret for authentication
-    24→JWT_SECRET=fZtyKjPf2vdCfqZrHYAioaVKSYzmwlMt
+    24→JWT_SECRET=REDACTED
     25→
     26→# Application Settings
     27→NODE_ENV=production
@@ -2344,7 +2344,7 @@ Tool result:      1→# Dual-Write Test Configuration
      9→EC2_DB_PORT=5432
     10→EC2_DB_NAME=sensor_data
     11→EC2_DB_USER=postgres
-    12→EC2_DB_PASSWORD=__ROTATED_DB_PASSWORD__
+    12→EC2_DB_PASSWORD=REDACTED
     13→
     14→# EC2 Write Configuration
     15→EC2_WRITE_TIMEOUT=5000      # 5 seconds timeout for EC2 writes

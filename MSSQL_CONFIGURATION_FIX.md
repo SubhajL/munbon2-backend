@@ -29,7 +29,7 @@ cd /home/ubuntu/external-api-v2
 nano .env
 
 # Find and update this line with the correct password:
-MSSQL_PASSWORD=P@ssw0rd  # <- Replace with actual password
+MSSQL_PASSWORD=<REDACTED>  # <- Replace with actual password
 
 # Save and restart the service
 pm2 restart external-api-v2
