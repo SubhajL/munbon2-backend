@@ -17,8 +17,11 @@ FILES_TO_UPDATE=(
 )
 
 # Old credentials to remove (found in your files)
-OLD_ACCESS_KEY="AKIARSUGAPRU5GWX5G6I"
-OLD_SECRET_KEY="eKb90hW6hXeuvPbEx7A1FjWEp+7VSVJV5YSXMHbc"
+if [[ ! "${OLD_ACCESS_KEY:-}" =~ ^AKIA[0-9A-Z]{16}$ ]] ||
+   [[ ! "${OLD_SECRET_KEY:-}" =~ ^[A-Za-z0-9/+=]{40}$ ]]; then
+  printf '%s\n' 'Valid legacy AWS values must be supplied explicitly.' >&2
+  exit 1
+fi
 
 for file in "${FILES_TO_UPDATE[@]}"; do
     if [ -f "$file" ]; then
@@ -27,16 +30,16 @@ for file in "${FILES_TO_UPDATE[@]}"; do
         # Replace with environment variable references
         if [[ "$OSTYPE" == "darwin"* ]]; then
             # macOS
-            sed -i '' "s/AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY/AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID/" "$file"
-            sed -i '' "s/AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY/AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY/" "$file"
-            sed -i '' "s/-e AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY/-e AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID/" "$file"
-            sed -i '' "s/-e AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY/-e AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY/" "$file"
+            sed -i '' -f <(printf '%s\n' "s~AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY~AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID~") "$file"
+            sed -i '' -f <(printf '%s\n' "s~AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY~AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY~") "$file"
+            sed -i '' -f <(printf '%s\n' "s~-e AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY~-e AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID~") "$file"
+            sed -i '' -f <(printf '%s\n' "s~-e AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY~-e AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY~") "$file"
         else
             # Linux
-            sed -i "s/AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY/AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID/" "$file"
-            sed -i "s/AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY/AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY/" "$file"
-            sed -i "s/-e AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY/-e AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID/" "$file"
-            sed -i "s/-e AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY/-e AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY/" "$file"
+            sed -i -f <(printf '%s\n' "s~AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY~AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID~") "$file"
+            sed -i -f <(printf '%s\n' "s~AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY~AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY~") "$file"
+            sed -i -f <(printf '%s\n' "s~-e AWS_ACCESS_KEY_ID=$OLD_ACCESS_KEY~-e AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID~") "$file"
+            sed -i -f <(printf '%s\n' "s~-e AWS_SECRET_ACCESS_KEY=$OLD_SECRET_KEY~-e AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY~") "$file"
         fi
         
         echo "✅ Removed hardcoded credentials from $file"

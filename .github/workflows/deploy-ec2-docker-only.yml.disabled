@@ -136,8 +136,9 @@ jobs:
           
           # Create .env file for EC2
           cat > .env << 'EOF'
-          AWS_ACCESS_KEY_ID=AKIARSUGAPRU5GWX5G6I
-          AWS_SECRET_ACCESS_KEY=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
+          # Approved AWS credentials are required before re-enabling this workflow.
+          AWS_ACCESS_KEY_ID=
+          AWS_SECRET_ACCESS_KEY=
           SQS_QUEUE_URL=https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue
           JWT_SECRET=fZtyKjPf2vdCfqZrHYAioaVKSYzmwlMt
           DOCKER_HUB_USERNAME=${{ secrets.DOCKER_HUB_USERNAME }}
