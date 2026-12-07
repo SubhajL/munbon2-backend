@@ -21,7 +21,7 @@ Should connect to MSSQL SCADA:
 - Host: moonup.hopto.org
 - Database: db_scada
 - User: sa
-- Password: P@ssw0rd
+- Password: <REDACTED>
 - Table: dbo.tb_aos
 
 ## Functions to Update
@@ -71,7 +71,7 @@ aws lambda update-function-configuration \
     MSSQL_HOST='moonup.hopto.org',
     MSSQL_DATABASE='db_scada',
     MSSQL_USER='sa',
-    MSSQL_PASSWORD='P@ssw0rd',
+    MSSQL_PASSWORD='<REDACTED>',
     DB_HOST='43.208.201.191',
     DB_PORT='5432',
     DB_NAME='sensor_data',

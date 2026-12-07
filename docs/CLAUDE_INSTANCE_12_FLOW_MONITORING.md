@@ -1687,7 +1687,7 @@ drwxr-xr-x@ 46 subhajlimanond  staff   1472 Aug 20 17:17 ..
      8→      TIMESCALE_PORT: '5432',
      9→      TIMESCALE_DB: 'sensor_data',
     10→      TIMESCALE_USER: 'postgres',
-    11→      TIMESCALE_PASSWORD: 'P@ssw0rd12... [truncated]
+    11→      TIMESCALE_PASSWORD: '[REDACTED]',
 
 **Assistant:** Let me use the local database connection instead:
 
