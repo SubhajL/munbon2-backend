@@ -25,6 +25,13 @@ check_port() {
 # 1. Check prerequisites
 echo -e "\n${YELLOW}1. Checking Docker services...${NC}"
 
+for required_var in INTERNAL_API_KEY TIMESCALE_PASSWORD; do
+    if [[ -z "${!required_var//[[:space:]]/}" ]]; then
+        echo -e "${RED}${required_var} must be set and non-blank${NC}" >&2
+        exit 1
+    fi
+done
+
 # Start databases if not running
 docker-compose up -d postgres timescaledb redis mongodb influxdb
 

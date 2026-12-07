@@ -25,7 +25,9 @@ module.exports = {
       cwd: '/Users/subhajlimanond/dev/munbon2-backend/services/sensor-data',
       env: {
         PORT: 3000,
-        INTERNAL_API_KEY: 'munbon-internal-f3b89263126548'
+        INTERNAL_API_KEY: process.env.INTERNAL_API_KEY,
+        TIMESCALE_PASSWORD: process.env.TIMESCALE_PASSWORD,
+        MSSQL_PASSWORD: process.env.MSSQL_PASSWORD
       }
     },
     {

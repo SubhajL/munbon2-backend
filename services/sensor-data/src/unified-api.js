@@ -7,10 +7,17 @@ const app = express();
 app.use(express.json());
 app.use(cors());
 
+const requiredEnv = (name) => {
+  const value = process.env[name];
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`${name} must be set`);
+  }
+  return value;
+};
+
 // Internal API key for Lambda authentication
-const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || 'munbon-internal-f3b89263126548';
+const INTERNAL_API_KEY = requiredEnv('INTERNAL_API_KEY');
 console.log('Starting Unified API...');
-console.log('Internal API Key:', INTERNAL_API_KEY);
 
 // TimescaleDB connection (sensor data)
 const timescaleDB = new Pool({
@@ -18,7 +25,7 @@ const timescaleDB = new Pool({
   port: process.env.TIMESCALE_PORT || 5433,
   database: process.env.TIMESCALE_DB || 'sensor_data',
   user: process.env.TIMESCALE_USER || 'postgres',
-  password: process.env.TIMESCALE_PASSWORD || 'postgres'
+  password: requiredEnv('TIMESCALE_PASSWORD')
 });
 
 // MSSQL connection (SCADA data) - Update these with your actual SCADA DB details
@@ -26,7 +33,7 @@ const mssqlConfig = {
   server: process.env.MSSQL_HOST || 'localhost',
   database: process.env.MSSQL_DB || 'SCADA_DB',
   user: process.env.MSSQL_USER || 'sa',
-  password: process.env.MSSQL_PASSWORD || 'your_password',
+  password: process.env.MSSQL_PASSWORD,
   options: {
     encrypt: false,
     trustServerCertificate: true,
@@ -473,7 +480,6 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Unified API running on port ${PORT}`);
-  console.log(`Internal API Key: ${INTERNAL_API_KEY}`);
   console.log('Ready to receive requests from Lambda via Cloudflare tunnel');
 });
 
