@@ -840,7 +840,9 @@ def _load_policy(
         baseline_bytes = _read_blob(root, baseline_entry.object_id, candidate_binding)
     except ScanFailure as exc:
         raise ScanFailure("INVALID_POLICY") from exc
-    known_legacy_credential, legacy_host = _parse_policy(_decode_policy_bytes(policy_bytes))
+    known_legacy_credential, legacy_host = _parse_policy(
+        _decode_policy_bytes(policy_bytes)
+    )
     approved = _parse_baseline(baseline_bytes)
     return Policy(known_legacy_credential, legacy_host, approved)
 
@@ -2304,7 +2306,12 @@ def _classify_literal_view(
         )
         findings.add(
             _finding(
-                path, line_number, rule, classification, status, policy.known_legacy_credential
+                path,
+                line_number,
+                rule,
+                classification,
+                status,
+                policy.known_legacy_credential,
             )
         )
 
@@ -2429,7 +2436,10 @@ def _classify_opaque_blob(
         return Finding(report_path, 1, rule, classification, status, origin)
 
     findings = {finding("opaque-asset", "opaque-asset", "blocked")}
-    if policy.known_legacy_credential and policy.known_legacy_credential.encode("utf-8") in data:
+    if (
+        policy.known_legacy_credential
+        and policy.known_legacy_credential.encode("utf-8") in data
+    ):
         findings.add(finding("legacy-password", "credential-candidate", "blocked"))
     if policy.legacy_host and policy.legacy_host.encode("utf-8") in data:
         findings.add(

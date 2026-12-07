@@ -187,7 +187,7 @@ def repo(tmp_path: Path) -> Repository:
 
 
 def test_literal_credential_is_blocked_without_echoing_value(repo: Repository):
-    repo.put("config.py", '\npassword' ' = "' + CANARY + '"\n')
+    repo.put("config.py", "\npassword" ' = "' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -197,11 +197,11 @@ def test_literal_credential_is_blocked_without_echoing_value(repo: Repository):
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = os.environ["DB_PASSWORD"]\n',
-        'password' ' = os.getenv("DB_PASSWORD")\n',
-        'password' ' = os.environ.get("DB_PASSWORD")\n',
+        "password" ' = os.environ["DB_PASSWORD"]\n',
+        "password" ' = os.getenv("DB_PASSWORD")\n',
+        "password" ' = os.environ.get("DB_PASSWORD")\n',
         "DB_PASSWORD" "=${DB_PASSWORD}\n",
-        'DB_PASSWORD' '="$DB_PASSWORD"\n',
+        "DB_PASSWORD" '="$DB_PASSWORD"\n',
         "const password = process.env.DB_PASSWORD;\n",
     ],
 )
@@ -221,7 +221,7 @@ def test_environment_only_configuration_has_no_literal_fallback(
 def test_redaction_sentinel_is_not_misreported_as_live_secret(
     repo: Repository, sentinel: str
 ):
-    repo.put("bootstrap.py", f'password' f' = "{sentinel}"\n')
+    repo.put("bootstrap.py", f"password" f' = "{sentinel}"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 0
@@ -237,7 +237,7 @@ def test_redaction_sentinel_is_not_misreported_as_live_secret(
 def test_nonlocal_bootstrap_default_requires_disposition(
     repo: Repository, literal: str
 ):
-    repo.put("scripts/test-remote.sh", f'PGPASSWORD' f'="{literal}" remote-client\n')
+    repo.put("scripts/test-remote.sh", f"PGPASSWORD" f'="{literal}" remote-client\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -247,12 +247,12 @@ def test_nonlocal_bootstrap_default_requires_disposition(
 def test_explicit_test_placeholder_is_classified_but_unknown_test_secret_blocks(
     repo: Repository,
 ):
-    repo.put("tests/unit/test_config.py", 'password' ' = "test-password"\n')
+    repo.put("tests/unit/test_config.py", "password" ' = "test-password"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 0
     assert any(f["classification"] == "test-placeholder" for f in report["findings"])
-    repo.put("tests/unit/test_config.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("tests/unit/test_config.py", "password" ' = "' + CANARY + '"\n')
     code, report = repo.scan()
     assert code == 1
     assert has(report, "literal-assignment", "tests/unit/test_config.py")
@@ -261,14 +261,14 @@ def test_explicit_test_placeholder_is_classified_but_unknown_test_secret_blocks(
 @pytest.mark.parametrize(
     "template",
     [
-        'password' ': "{}"\n',
+        "password" ': "{}"\n',
         '{{"api_key' '": "{}"}}\n',
-        'const access_token' ' = "{}";\n',
+        "const access_token" ' = "{}";\n',
         "PGPASSWORD" "={} client\n",
         "CREATE ROLE fixture PASSWORD" " '{}';\n",
         "client --password" " '{}'\n",
         "client -" "P '{}'\n",
-        'DB_PASSWORD' '="{}"\n',
+        "DB_PASSWORD" '="{}"\n',
     ],
 )
 def test_secret_assignment_forms_share_policy(repo: Repository, template: str):
@@ -282,12 +282,12 @@ def test_secret_assignment_forms_share_policy(repo: Repository, template: str):
 @pytest.mark.parametrize(
     "template",
     [
-        'password' ' = os.getenv("DB_PASSWORD", "{}")\n',
-        'password' ' = os.environ.get("DB_PASSWORD", "{}")\n',
+        "password" ' = os.getenv("DB_PASSWORD", "{}")\n',
+        "password" ' = os.environ.get("DB_PASSWORD", "{}")\n',
         "DB_PASSWORD" "=${{DB_PASSWORD" ":-{}}}\n",
         "DB_PASSWORD" "=${{DB_PASSWORD-{}}}\n",
-        'const password' ' = process.env.DB_PASSWORD || "{}";\n',
-        'const password' ' = process.env.DB_PASSWORD ?? "{}";\n',
+        "const password" ' = process.env.DB_PASSWORD || "{}";\n',
+        "const password" ' = process.env.DB_PASSWORD ?? "{}";\n',
     ],
 )
 def test_literal_environment_fallback_is_blocked(repo: Repository, template: str):
@@ -321,7 +321,7 @@ def test_environment_url_and_redacted_url_are_allowed(repo: Repository):
 
 
 def test_diff_and_full_tree_checks_share_one_scanner_policy(repo: Repository):
-    repo.put("shared.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("shared.py", "password" ' = "' + CANARY + '"\n')
     head = repo.commit()
     records = []
     for mode, selectors in [
@@ -342,7 +342,7 @@ def test_diff_and_full_tree_checks_share_one_scanner_policy(repo: Repository):
 def test_newline_binary_rename_and_range_cases_cannot_hide_findings(
     repo: Repository, payload: str
 ):
-    content = 'password' ' = "' + CANARY + '"'
+    content = "password" ' = "' + CANARY + '"'
     if payload == "nul":
         content = "\0" + content + "\0"
     if payload == "crlf":
@@ -380,20 +380,20 @@ def test_newline_binary_rename_and_range_cases_cannot_hide_findings(
 
 
 def test_index_candidate_and_commit_select_distinct_bytes(repo: Repository):
-    repo.put("config.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("config.py", "password" ' = "' + CANARY + '"\n')
     head = repo.commit()
     repo.put("config.py", "password" " = os.environ['DB_PASSWORD']\n")
     assert repo.scan()[0] == 0
     assert repo.scan("index")[0] == 1
     assert repo.scan("tree", ref=head)[0] == 1
     repo.git("add", "config.py")
-    repo.put("config.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("config.py", "password" ' = "' + CANARY + '"\n')
     assert repo.scan("index")[0] == 0
     assert repo.scan()[0] == 1
 
 
 def test_tracked_deletion_is_not_a_read_error(repo: Repository):
-    repo.put("deleted.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("deleted.py", "password" ' = "' + CANARY + '"\n')
     repo.commit()
     (repo.path / "deleted.py").unlink()
     assert repo.scan()[0] == 0
@@ -403,14 +403,14 @@ def test_tracked_deletion_is_not_a_read_error(repo: Repository):
 def test_untracked_and_ignored_operator_files_are_not_inputs(repo: Repository):
     repo.put(".gitignore", "private/\n")
     repo.commit()
-    repo.put("private/operator.py", 'password' ' = "' + CANARY + '"\n')
-    repo.put("untracked.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("private/operator.py", "password" ' = "' + CANARY + '"\n')
+    repo.put("untracked.py", "password" ' = "' + CANARY + '"\n')
     assert repo.scan()[0] == 0
 
 
 def test_tracked_ignored_file_is_still_scanned(repo: Repository):
     repo.put(".gitignore", "ignored.py\n")
-    repo.put("ignored.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("ignored.py", "password" ' = "' + CANARY + '"\n')
     repo.git("add", "-f", "ignored.py")
     repo.commit()
     code, report = repo.scan()
@@ -426,7 +426,7 @@ def test_unsupported_entries_never_follow_operator_paths(repo: Repository, entry
     head = repo.commit()
     outside = repo.path.parent / "operator"
     outside.mkdir()
-    (outside / "config.py").write_text('password' ' = "' + CANARY + '"\n')
+    (outside / "config.py").write_text("password" ' = "' + CANARY + '"\n')
     if entry == "file-symlink":
         p = repo.path / "nested/config.py"
         p.unlink()
@@ -468,7 +468,7 @@ def test_unsupported_encoding_and_oversize_fail_closed(
 
 def test_unusual_filenames_are_lossless_and_control_safe(repo: Repository):
     path = 'odd name\nwith\ttab "and quote".py'
-    repo.put(path, 'password' ' = "' + CANARY + '"\n')
+    repo.put(path, "password" ' = "' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -477,7 +477,7 @@ def test_unusual_filenames_are_lossless_and_control_safe(repo: Repository):
 
 def test_report_and_test_logs_contain_no_secret_value(repo: Repository):
     path = "password" "=" + CANARY + ".txt"
-    repo.put(path, 'password' ' = "' + CANARY + '"\n')
+    repo.put(path, "password" ' = "' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -536,7 +536,7 @@ def test_empty_range_is_clean_but_reverse_or_divergent_range_is_error(repo: Repo
 
 def test_merge_side_commit_with_deleted_secret_is_scanned(repo: Repository):
     repo.git("checkout", "-qb", "side")
-    repo.put("temporary.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("temporary.py", "password" ' = "' + CANARY + '"\n')
     repo.commit()
     (repo.path / "temporary.py").unlink()
     repo.commit()
@@ -552,7 +552,7 @@ def test_merge_side_commit_with_deleted_secret_is_scanned(repo: Repository):
 
 
 def test_range_does_not_scan_unchanged_unrelated_blobs(repo: Repository):
-    repo.put("old.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("old.py", "password" ' = "' + CANARY + '"\n')
     base = repo.commit()
     repo.put("new.txt", "safe\n")
     head = repo.commit()
@@ -561,7 +561,7 @@ def test_range_does_not_scan_unchanged_unrelated_blobs(repo: Repository):
 
 
 def test_baseline_cannot_expand_to_accept_a_credential(repo: Repository):
-    repo.put("new.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("new.py", "password" ' = "' + CANARY + '"\n')
     repo.put(BASELINE_PATH, BASELINE + "new.py\n")
     head = repo.commit()
     for mode, selectors in [
@@ -585,7 +585,7 @@ def test_baseline_carrier_only_waives_host_not_credentials(repo: Repository):
     code, report = repo.scan()
     assert code == 1
     assert has(report, "legacy-password", "legacy.txt")
-    repo.put("legacy.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("legacy.txt", "password" '="' + CANARY + '"\n')
     assert repo.scan()[0] == 1
 
 
@@ -661,7 +661,7 @@ def test_inherited_git_environment_cannot_redirect_inputs(
     repo: Repository, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     other = Repository(tmp_path / "other")
-    repo.put("source.py", 'password' ' = "' + CANARY + '"\n')
+    repo.put("source.py", "password" ' = "' + CANARY + '"\n')
     repo.commit()
     monkeypatch.setenv("GIT_DIR", str(other.path / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(other.path))
@@ -707,7 +707,8 @@ def test_adjacent_quoted_legacy_ip_policy_matches_real_grammar(
 def test_allowed_fallback_cannot_hide_another_literal_on_same_line(repo: Repository):
     repo.put(
         "config.py",
-        'password = os.getenv("DB_PASSWORD", "REDACTED"); api_key' ' = "' + CANARY + '"\n',
+        'password = os.getenv("DB_PASSWORD", "REDACTED"); api_key'
+        ' = "' + CANARY + '"\n',
     )
     repo.commit()
     code, report = repo.scan()
@@ -720,7 +721,7 @@ def test_allowed_fallback_cannot_hide_another_literal_on_same_line(repo: Reposit
 @pytest.mark.parametrize(
     "independent",
     [
-        'api_key' ' = "{value}"',
+        "api_key" ' = "{value}"',
         "CREATE ROLE fixture PASSWORD" " '{value}'",
         "client --password" " '{value}'",
         "client -" "P '{value}'",
@@ -730,7 +731,7 @@ def test_allowed_fallback_cannot_hide_another_literal_on_same_line(repo: Reposit
 def test_fallback_deduplication_preserves_independent_same_line_rules(
     repo: Repository, independent: str, order: str
 ):
-    fallback = 'password' ' = os.getenv("DB_PASSWORD", "REDACTED")'
+    fallback = "password" ' = os.getenv("DB_PASSWORD", "REDACTED")'
     literal = independent.format(value=CANARY)
     pieces = [literal, fallback] if order == "before" else [fallback, literal]
     repo.put("config.txt", "; ".join(pieces) + "\n")
@@ -747,8 +748,10 @@ def test_multiple_fallback_spans_do_not_shift_or_hide_remaining_literal(
     repo.put(
         "config.txt",
         'password = os.getenv("DB_PASSWORD", "REDACTED"); '
-        'api_key' ' = "' + CANARY + '"; '
-        'token' ' = process.env.ACCESS_TOKEN || "__REDACTED__"\n',
+        "api_key"
+        ' = "' + CANARY + '"; '
+        "token"
+        ' = process.env.ACCESS_TOKEN || "__REDACTED__"\n',
     )
     repo.commit()
     code, report = repo.scan()
@@ -834,7 +837,7 @@ def test_nonsecret_container_assignment_cannot_hide_secret_field(
 def test_quoted_credential_assignment_filename_is_redacted_without_leaking(
     repo: Repository, key: str
 ):
-    repo.put(key + "=" + CANARY + ".txt", 'password' '="' + CANARY + '"\n')
+    repo.put(key + "=" + CANARY + ".txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -884,9 +887,9 @@ def test_hardening_braced_environment_reference_with_suffix_is_not_env_only(
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = process.env.DB_PASSWORD || api_key' ' = "{value}"\n',
-        'password' ': process.env.DB_PASSWORD ?? token' ': "{value}"\n',
-        'password' ' = process.env.DB_PASSWORD || (api_key' ' = "{value}")\n',
+        "password" " = process.env.DB_PASSWORD || api_key" ' = "{value}"\n',
+        "password" ": process.env.DB_PASSWORD ?? token" ': "{value}"\n',
+        "password" " = process.env.DB_PASSWORD || (api_key" ' = "{value}")\n',
     ],
     ids=["assignment", "property", "parenthesized"],
 )
@@ -904,10 +907,10 @@ def test_hardening_variable_default_cannot_consume_independent_assignment(
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = "" + "{value}"\n',
-        'password' '=""{value}\n',
-        'client --password' ' "${DB_PASSWORD}"{value}\n',
-        'client --password' ' ""{value}\n',
+        "password" ' = "" + "{value}"\n',
+        "password" '=""{value}\n',
+        "client --password" ' "${DB_PASSWORD}"{value}\n',
+        "client --password" ' ""{value}\n',
         "ALTER ROLE fixture PASSWORD" " '' || '{value}';\n",
     ],
     ids=["empty-python", "empty-shell", "env-cli", "empty-cli", "empty-sql"],
@@ -932,9 +935,9 @@ def test_hardening_review_composed_empty_or_env_prefix_blocks_all_modes(
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = ""\n',
+        "password" ' = ""\n',
         "client --password" " ''\n",
-        'client --password' ' "${DB_PASSWORD}"\n',
+        "client --password" ' "${DB_PASSWORD}"\n',
         "ALTER ROLE fixture PASSWORD '';\n",
     ],
     ids=["assignment", "cli-empty", "cli-env", "sql-empty"],
@@ -954,11 +957,11 @@ def test_hardening_review_nonsecret_key_fallback_filename_is_redacted(
     repo: Repository, kind: str
 ):
     names = {
-        "javascript": 'config=process.env.DB_PASSWORD' '||"' + CANARY + '".txt',
+        "javascript": "config=process.env.DB_PASSWORD" '||"' + CANARY + '".txt',
         "python": 'config=os.getenv("DB_PASSWORD' '","' + CANARY + '").txt',
         "shell": "config=${DB_PASSWORD" ":-" + CANARY + "}.txt",
     }
-    repo.put(names[kind], 'password' '="' + CANARY + '"\n')
+    repo.put(names[kind], "password" '="' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -969,9 +972,9 @@ def test_hardening_review_nonsecret_key_fallback_filename_is_redacted(
 @pytest.mark.parametrize(
     "prefix",
     [
-        'password' '=""',
-        'password' '="REDACTED"',
-        'client --password' ' "${DB_PASSWORD}"',
+        "password" '=""',
+        "password" '="REDACTED"',
+        "client --password" ' "${DB_PASSWORD}"',
         "password" "=",
         "client --password" " ",
     ],
@@ -1004,15 +1007,15 @@ def test_hardening_masked_fallback_suffix_cannot_hide_original_composition(
 HARDENING_FALLBACKS = [
     "password" ": process.env.DB_PASSWORD || '{value}',\n",
     '"api_key' '": process.env.API_KEY ?? "{value}",\n',
-    'password' ' = os.getenv("DB_PASSWORD") or "{value}"\n',
-    'password' ' = os.environ.get("DB_PASSWORD") or "{value}"\n',
-    'password' ' = os.environ["DB_PASSWORD"] or "{value}"\n',
-    'const password' ' = process.env.DB_PASSWORD || "{value}";\n',
-    'password' ' = os.getenv("DB_PASSWORD", "{value}")\n',
-    'password' ' = os.environ.get("DB_PASSWORD", "{value}")\n',
+    "password" ' = os.getenv("DB_PASSWORD") or "{value}"\n',
+    "password" ' = os.environ.get("DB_PASSWORD") or "{value}"\n',
+    "password" ' = os.environ["DB_PASSWORD"] or "{value}"\n',
+    "const password" ' = process.env.DB_PASSWORD || "{value}";\n',
+    "password" ' = os.getenv("DB_PASSWORD", "{value}")\n',
+    "password" ' = os.environ.get("DB_PASSWORD", "{value}")\n',
     "DB_PASSWORD" "=${DB_PASSWORD" ":-{value}}\n",
     "DB_PASSWORD" ": ${DB_PASSWORD" ":-{value}}\n",
-    'password' ' = "${DB_PASSWORD' ':-{value}}"\n',
+    "password" ' = "${DB_PASSWORD' ':-{value}}"\n',
     'config = {"password' '": process.env.DB_PASSWORD || "{value}"}\n',
 ]
 HARDENING_FALLBACK_IDS = [
@@ -1074,18 +1077,18 @@ def test_hardening_fallback_forms_share_literal_and_sentinel_policy(
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = os.getenv("DB_PASSWORD", "")\n',
-        'password' ' = os.getenv("DB_PASSWORD", None)\n',
-        'password' ' = os.getenv("DB_PASSWORD", fallback_value)\n',
-        'password' ' = os.environ.get("DB_PASSWORD", "")\n',
-        'password' ' = os.environ.get("DB_PASSWORD", None)\n',
-        'password' ' = os.environ.get("DB_PASSWORD", fallback_value)\n',
-        'password' ': process.env.DB_PASSWORD || ""\n',
+        "password" ' = os.getenv("DB_PASSWORD", "")\n',
+        "password" ' = os.getenv("DB_PASSWORD", None)\n',
+        "password" ' = os.getenv("DB_PASSWORD", fallback_value)\n',
+        "password" ' = os.environ.get("DB_PASSWORD", "")\n',
+        "password" ' = os.environ.get("DB_PASSWORD", None)\n',
+        "password" ' = os.environ.get("DB_PASSWORD", fallback_value)\n',
+        "password" ': process.env.DB_PASSWORD || ""\n',
         "password" ": process.env.DB_PASSWORD ?? fallbackValue\n",
         "DB_PASSWORD" "=${DB_PASSWORD" ":-}\n",
-        'DB_PASSWORD' '="${DB_PASSWORD' ':-}"\n',
+        "DB_PASSWORD" '="${DB_PASSWORD' ':-}"\n',
         "DB_PASSWORD" ": ${DB_PASSWORD" ":-}\n",
-        'password' ' = os.getenv("DB_PASSWORD") or ""\n',
+        "password" ' = os.getenv("DB_PASSWORD") or ""\n',
     ],
     ids=[
         "getenv-empty",
@@ -1115,16 +1118,16 @@ def test_hardening_empty_and_variable_defaults_are_not_literal_secrets(
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = os.getenv("DB_PASSWORD", "")',
+        "password" ' = os.getenv("DB_PASSWORD", "")',
         "DB_PASSWORD" "=${DB_PASSWORD" ":-}",
-        'password' ': process.env.DB_PASSWORD || ""',
+        "password" ': process.env.DB_PASSWORD || ""',
     ],
     ids=["python", "shell", "js"],
 )
 def test_hardening_empty_default_does_not_mask_independent_literal(
     repo: Repository, source: str
 ):
-    repo.put("config.txt", source + '; api_key' ' = "' + CANARY + '"\n')
+    repo.put("config.txt", source + "; api_key" ' = "' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -1134,14 +1137,14 @@ def test_hardening_empty_default_does_not_mask_independent_literal(
 @pytest.mark.parametrize(
     "source",
     [
-        'password' ' = "REDACTED" + "{value}"\n',
-        'password' ' = "REDACTED" "{value}"\n',
-        'password' ': process.env.DB_PASSWORD || ("REDACTED" + "{value}"),\n',
-        'password' ' = os.getenv("DB_PASSWORD") or ("REDACTED" + "{value}")\n',
+        "password" ' = "REDACTED" + "{value}"\n',
+        "password" ' = "REDACTED" "{value}"\n',
+        "password" ': process.env.DB_PASSWORD || ("REDACTED" + "{value}"),\n',
+        "password" ' = os.getenv("DB_PASSWORD") or ("REDACTED" + "{value}")\n',
         "DB_PASSWORD" "=${DB_PASSWORD" ":-REDACTED}/{value}\n",
-        'DB_PASSWORD' '="${DB_PASSWORD' ':-REDACTED}"{value}\n',
-        'password' '="REDACTED"{value}\n',
-        'password' ' = os.getenv("DB_PASSWORD", "REDACTED") if flag else "{value}"\n',
+        "DB_PASSWORD" '="${DB_PASSWORD' ':-REDACTED}"{value}\n',
+        "password" '="REDACTED"{value}\n',
+        "password" ' = os.getenv("DB_PASSWORD", "REDACTED") if flag else "{value}"\n',
     ],
     ids=[
         "literal-concat",
@@ -1224,7 +1227,7 @@ def test_hardening_subscript_and_escaped_keys_follow_literal_policy(
 
 
 def test_hardening_quote_view_never_removes_original_blocked_value(repo: Repository):
-    repo.put("config.txt", 'password' ' = "REDACTED\\"' + CANARY + '"\n')
+    repo.put("config.txt", "password" ' = "REDACTED\\"' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -1305,9 +1308,9 @@ def test_hardening_only_exact_sentinels_and_placeholders_are_allowed(
     repo: Repository, value: str, form: str
 ):
     source = (
-        'password' ' = "' + value + '"\n'
+        "password" ' = "' + value + '"\n'
         if form == "assignment"
-        else 'password' ' = os.getenv("DB_PASSWORD", "' + value + '")\n'
+        else "password" ' = os.getenv("DB_PASSWORD", "' + value + '")\n'
     )
     repo.put("tests/unit/test_config.py", source)
     repo.commit()
@@ -1328,7 +1331,7 @@ def test_hardening_sensitive_filename_shapes_are_redacted(repo: Repository, kind
         "escaped-key": '\\"password\\"=' + CANARY + ".txt",
         "subscript": 'config["password' '"]=' + CANARY + ".txt",
     }
-    repo.put(names[kind], 'password' '="' + CANARY + '"\n')
+    repo.put(names[kind], "password" '="' + CANARY + '"\n')
     repo.commit()
     code, report = repo.scan()
     assert code == 1
@@ -1340,7 +1343,7 @@ def test_hardening_sensitive_filename_shapes_are_redacted(repo: Repository, kind
     "expression,classification,status",
     [
         (
-            'password' '=process.env.DB_PASSWORD||"REDACTED"',
+            "password" '=process.env.DB_PASSWORD||"REDACTED"',
             "redaction-sentinel",
             "allowed",
         ),
@@ -1349,15 +1352,15 @@ def test_hardening_sensitive_filename_shapes_are_redacted(repo: Repository, kind
             "redaction-sentinel",
             "allowed",
         ),
-        ('password' '=process.env.DB_PASSWORD||""', None, None),
+        ("password" '=process.env.DB_PASSWORD||""', None, None),
         ("password" "=process.env.DB_PASSWORD??fallbackValue", None, None),
         (
-            'password' '=process.env.DB_PASSWORD||"{value}"',
+            "password" '=process.env.DB_PASSWORD||"{value}"',
             "credential-candidate",
             "blocked",
         ),
         (
-            'password' ' = process.env.DB_PASSWORD || "REDACTED"',
+            "password" ' = process.env.DB_PASSWORD || "REDACTED"',
             "redaction-sentinel",
             "allowed",
         ),
@@ -1411,7 +1414,7 @@ def test_hardening_closing_paren_terminal_delimiters_keep_one_allowed_fallback(
 ):
     repo.put(
         "config.txt",
-        'configure(password' '=process.env.DB_PASSWORD||"REDACTED")' + tail + "\n",
+        "configure(password" '=process.env.DB_PASSWORD||"REDACTED")' + tail + "\n",
     )
     head = repo.commit()
     selectors = (
@@ -1439,10 +1442,10 @@ def test_hardening_closing_paren_terminal_delimiters_keep_one_allowed_fallback(
 @pytest.mark.parametrize(
     "independent,classification,status",
     [
-        ('api_key' '="REDACTED"', "redaction-sentinel", "allowed"),
+        ("api_key" '="REDACTED"', "redaction-sentinel", "allowed"),
         ("client --password" " 'REDACTED'", "redaction-sentinel", "allowed"),
         ("ALTER ROLE fixture PASSWORD" " 'REDACTED'", "redaction-sentinel", "allowed"),
-        ('api_key' '="{value}"', "credential-candidate", "blocked"),
+        ("api_key" '="{value}"', "credential-candidate", "blocked"),
     ],
     ids=["allowed-assignment", "allowed-cli", "allowed-sql", "blocked-assignment"],
 )
@@ -1454,7 +1457,7 @@ def test_hardening_closing_paren_keeps_independent_same_line_finding(
     classification: str,
     status: str,
 ):
-    fallback = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED")'
+    fallback = "configure(password" '=process.env.DB_PASSWORD||"REDACTED")'
     literal = independent.replace("{value}", CANARY)
     pieces = [literal, fallback] if order == "before" else [fallback, literal]
     repo.put("config.txt", "; ".join(pieces) + ";\n")
@@ -1519,7 +1522,8 @@ def test_hardening_closing_paren_does_not_allow_composition_or_ambiguous_suffix(
 ):
     repo.put(
         "config.txt",
-        'configure(password' '=process.env.DB_PASSWORD||"REDACTED"'
+        "configure(password"
+        '=process.env.DB_PASSWORD||"REDACTED"'
         + suffix.replace("{value}", CANARY)
         + "\n",
     )
@@ -1541,9 +1545,9 @@ def test_hardening_closing_paren_does_not_allow_composition_or_ambiguous_suffix(
     "prefix",
     [
         "password" "=",
-        'password' '=""',
-        'password' '="REDACTED"',
-        'client --password' ' "${DB_PASSWORD}"',
+        "password" '=""',
+        "password" '="REDACTED"',
+        "client --password" ' "${DB_PASSWORD}"',
         "client --password" " ",
     ],
     ids=[
@@ -1576,7 +1580,7 @@ def test_hardening_closing_paren_cannot_hide_enclosing_original_prefix(
 
 
 def test_hardening_closing_paren_keeps_raw_view_and_python_env_call(repo: Repository):
-    repo.put("config.txt", 'password' '=os.getenv("DB_PASSWORD")\n')
+    repo.put("config.txt", "password" '=os.getenv("DB_PASSWORD")\n')
     repo.commit()
     assert repo.scan() == (0, {"status": "clean", "findings": [], "errors": []})
     repo.put(
@@ -1592,8 +1596,8 @@ def test_hardening_closing_paren_keeps_raw_view_and_python_env_call(repo: Reposi
 @pytest.mark.parametrize(
     "source",
     [
-        'password' '=os.getenv("DB_PASSWORD")or"REDACTED");\n',
-        'x[password' '=process.env.DB_PASSWORD||"REDACTED"];\n',
+        "password" '=os.getenv("DB_PASSWORD")or"REDACTED");\n',
+        "x[password" '=process.env.DB_PASSWORD||"REDACTED"];\n',
     ],
     ids=["python-or", "closing-bracket"],
 )
@@ -1621,14 +1625,13 @@ def test_hardening_closing_paren_does_not_extend_other_fallbacks_or_closers(
 def test_hardening_closing_paren_preserves_multiline_enclosing_credentials(
     repo: Repository, mode: str, kind: str
 ):
-    expression = 'String(password' '=process.env.DB_PASSWORD||"REDACTED")'
+    expression = "String(password" '=process.env.DB_PASSWORD||"REDACTED")'
     lines = {
         "comma-operator": "  (" + expression + ', "' + CANARY + '");\n',
         "next-line-plus": "  " + expression + '\n  + "' + CANARY + '";\n',
         "template-brace": "`prefix ${" + expression + "}suffix-" + CANARY + "`;\n",
-        "template-semicolon": '`prefix\nconfigure(password' '=process.env.DB_PASSWORD||"REDACTED");\nsuffix-'
-        + CANARY
-        + "`;\n",
+        "template-semicolon": "`prefix\nconfigure(password"
+        '=process.env.DB_PASSWORD||"REDACTED");\nsuffix-' + CANARY + "`;\n",
     }
     repo.put("config.txt", "const api_key" " =\n" + lines[kind])
     head = repo.commit()
@@ -1658,7 +1661,7 @@ def test_hardening_closing_paren_preserves_multiline_enclosing_credentials(
         ('api_key="REDACTED"; {call}; note="{value}";\n', 1),
         ('api_key=REDACTED; {call}; note="{value}";\n', 1),
         ("api_key" ":\n  {call}; {value}\n", 2),
-        ('const api_key' ' =\n{call};\n"{value}";\n', 2),
+        ("const api_key" ' =\n{call};\n"{value}";\n', 2),
         ('{call}\n + "{value}";\n', 1),
         ('x="$(printf %s ";\n{call};\ny="{value})";\n', 2),
         ('note="""\n{call};\n{value}"""\n', 2),
@@ -1699,7 +1702,7 @@ def test_hardening_closing_paren_preserves_multiline_enclosing_credentials(
 def test_hardening_lexical_certificate_never_clears_unsupported_context(
     repo: Repository, mode: str, source: str, target_line: int
 ):
-    fallback = 'password' '=process.env.DB_PASSWORD||"REDACTED"'
+    fallback = "password" '=process.env.DB_PASSWORD||"REDACTED"'
     source = (
         source.replace("{call}", "configure(" + fallback + ")")
         .replace("{fallback}", fallback)
@@ -1733,11 +1736,8 @@ def test_hardening_lexical_certificate_rejects_non_ascii_line_boundaries(
 ):
     repo.put(
         "config.txt",
-        'configure(password' '=process.env.DB_PASSWORD||"REDACTED");'
-        + separator
-        + '"'
-        + CANARY
-        + '";\n',
+        "configure(password"
+        '=process.env.DB_PASSWORD||"REDACTED");' + separator + '"' + CANARY + '";\n',
     )
     head = repo.commit()
     selectors = (
@@ -1799,7 +1799,7 @@ def test_hardening_lexical_certificate_rejects_non_ascii_line_boundaries(
 def test_hardening_lexical_certificate_preserves_exact_supported_findings(
     repo: Repository, mode: str, source: str, expected: list[tuple[int, str]]
 ):
-    call = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED")'
+    call = "configure(password" '=process.env.DB_PASSWORD||"REDACTED")'
     repo.put("config.txt", source.replace("{call}", call))
     head = repo.commit()
     selectors = (
@@ -1832,11 +1832,12 @@ def test_hardening_lexical_certificate_preserves_exact_supported_findings(
 def test_hardening_lexical_certificate_preserves_independent_blocked_line(
     repo: Repository, mode: str, secret_first: bool
 ):
-    probe_source = 'api_key' '="' + CANARY + '";'
-    call = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED");'
+    probe_source = "api_key" '="' + CANARY + '";'
+    call = "configure(password" '=process.env.DB_PASSWORD||"REDACTED");'
     repo.put(
         "config.txt",
-        "\n".join([probe_source, call] if secret_first else [call, probe_source]) + "\n",
+        "\n".join([probe_source, call] if secret_first else [call, probe_source])
+        + "\n",
     )
     head = repo.commit()
     selectors = (
@@ -1884,7 +1885,7 @@ def test_hardening_lexical_certificate_preserves_independent_blocked_line(
 def test_hardening_lexical_certificate_requires_actual_literal_owner(
     repo: Repository, mode: str, order: str, other: str
 ):
-    call = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED")'
+    call = "configure(password" '=process.env.DB_PASSWORD||"REDACTED")'
     other = other.replace("{value}", CANARY)
     parts = [other, call] if order == "before" else [call, other]
     repo.put("config.txt", "; ".join(parts) + ";\n")
@@ -1912,7 +1913,7 @@ def test_hardening_lexical_certificate_requires_actual_literal_owner(
 def test_hardening_lexical_certificate_review_malformed_keys_revoke_all_proofs(
     repo: Repository, mode: str, separator: str, multiline: bool
 ):
-    valid = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED");\n'
+    valid = "configure(password" '=process.env.DB_PASSWORD||"REDACTED");\n'
     malformed = (
         "configure(password" + separator + 'process.env.DB_PASSWORD||"REDACTED");\n'
     )
@@ -1942,7 +1943,7 @@ def test_hardening_lexical_certificate_review_malformed_keys_revoke_all_proofs(
 def test_hardening_lexical_certificate_review_multiline_other_is_single_veto(
     repo: Repository, mode: str, other_first: bool, other: str
 ):
-    call = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED");'
+    call = "configure(password" '=process.env.DB_PASSWORD||"REDACTED");'
     repo.put(
         "config.txt", "\n".join([other, call] if other_first else [call, other]) + "\n"
     )
@@ -1992,11 +1993,11 @@ def test_hardening_lexical_certificate_review_multiline_other_is_single_veto(
             [(1, "literal-assignment"), (2, "environment-fallback")],
         ),
         (
-            'configure(password' '=process.env.DB_PASSWORD||"[REDACTED]");\n',
+            "configure(password" '=process.env.DB_PASSWORD||"[REDACTED]");\n',
             [(1, "environment-fallback")],
         ),
         (
-            'configure(password' '=process.env.DB_PASSWORD||"<REDACTED>");\n',
+            "configure(password" '=process.env.DB_PASSWORD||"<REDACTED>");\n',
             [(1, "environment-fallback")],
         ),
         ("{call}}\n", [(1, "environment-fallback")]),
@@ -2016,7 +2017,7 @@ def test_hardening_lexical_certificate_review_multiline_other_is_single_veto(
 def test_hardening_lexical_certificate_review_supported_branches_remain_exact(
     repo: Repository, mode: str, source: str, expected: list[tuple[int, str]]
 ):
-    call = 'configure(password' '=process.env.DB_PASSWORD||"REDACTED")'
+    call = "configure(password" '=process.env.DB_PASSWORD||"REDACTED")'
     repo.put("config.txt", source.replace("{call}", call))
     head = repo.commit()
     selectors = (
@@ -2130,7 +2131,7 @@ def test_input_hardening_native_full_ids_preserve_all_selectors(
     tmp_path: Path, object_format: str, mode: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     head = repo.commit()
     selectors = (
         {"ref": head}
@@ -2151,7 +2152,7 @@ def test_input_hardening_candidate_refuses_flagged_index_entries(
     repo: Repository, flags: str, nested: bool, present: bool
 ):
     name = "nested/config.txt" if nested else "config.txt"
-    repo.put(name, 'password' '="' + CANARY + '"\n')
+    repo.put(name, "password" '="' + CANARY + '"\n')
     repo.commit()
     if flags in {"skip", "both"}:
         repo.git("update-index", "--skip-worktree", name)
@@ -2171,7 +2172,7 @@ def test_input_hardening_candidate_refuses_flagged_index_entries(
 def test_input_hardening_flagged_index_and_tree_still_scan_raw_blobs(
     repo: Repository, flags: str, mode: str
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     head = repo.commit()
     if flags in {"skip", "both"}:
         repo.git("update-index", "--skip-worktree", "config.txt")
@@ -2185,7 +2186,7 @@ def test_input_hardening_flagged_index_and_tree_still_scan_raw_blobs(
 
 def test_input_hardening_sparse_checkout_is_not_a_clean_candidate(repo: Repository):
     repo.put("visible/ordinary.txt", "ordinary text\n")
-    repo.put("hidden/config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("hidden/config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     repo.git("sparse-checkout", "init", "--cone")
     repo.git("sparse-checkout", "set", "visible")
@@ -2198,7 +2199,7 @@ def test_input_hardening_sparse_checkout_is_not_a_clean_candidate(repo: Reposito
 
 
 def test_input_hardening_real_unflagged_deletion_remains_omitted(repo: Repository):
-    repo.put("nested/config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("nested/config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     (repo.path / "nested/config.txt").unlink()
     (repo.path / "nested").rmdir()
@@ -2266,7 +2267,7 @@ def test_input_hardening_platform_cannot_follow_operator_shaped_links(
     repo.commit()
     outside = repo.path.parent / "synthetic-outside"
     outside.mkdir()
-    (outside / "config.txt").write_text('password' '="' + CANARY + '"\n')
+    (outside / "config.txt").write_text("password" '="' + CANARY + '"\n')
     (repo.path / "nested/config.txt").unlink()
     if entry == "leaf":
         (repo.path / "nested/config.txt").symlink_to(outside / "config.txt")
@@ -2298,7 +2299,7 @@ def test_input_hardening_candidate_requires_platform_even_for_regular_files(
 def test_input_hardening_immutable_modes_do_not_need_candidate_primitives(
     repo: Repository, setup: str, mode: str
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     head = repo.commit()
     selectors = (
         {"ref": head}
@@ -2347,7 +2348,7 @@ def test_input_hardening_grafts_cannot_hide_intermediate_credentials(
     repo: Repository, symlink: bool
 ):
     base = repo.base
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     (repo.path / "config.txt").unlink()
     repo.commit()
@@ -2429,7 +2430,7 @@ def _repair_scan(
 def test_review_repair_index_flag_mutation_cannot_omit_credential(
     repo: Repository, flags: str, restore: bool
 ):
-    content = 'password' '="' + CANARY + '"\n'
+    content = "password" '="' + CANARY + '"\n'
     repo.put("config.txt", content)
     repo.commit()
     setup = (
@@ -2474,7 +2475,7 @@ def test_review_repair_index_same_semantics_aba_is_not_quiescent(repo: Repositor
 def test_review_repair_worktree_capture_cannot_mix_moving_states(
     repo: Repository, mutation: str
 ):
-    probe_source = 'password' '="' + CANARY + '"\n'
+    probe_source = "password" '="' + CANARY + '"\n'
     ordinary = "x" * (len(probe_source) - 1) + "\n"
     repo.put("nested/a.txt", ordinary)
     repo.put("nested/b.txt", probe_source if mutation == "rotate" else ordinary)
@@ -2511,7 +2512,7 @@ def test_review_repair_worktree_capture_cannot_mix_moving_states(
 def test_review_repair_unchanged_deletion_and_split_index_controls(
     repo: Repository, split: bool
 ):
-    repo.put("nested/config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("nested/config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     if split:
         repo.git("update-index", "--split-index")
@@ -2523,7 +2524,7 @@ def test_review_repair_unchanged_deletion_and_split_index_controls(
 def test_review_repair_linked_worktree_uses_its_own_index(
     repo: Repository, tmp_path: Path
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     linked = tmp_path / "linked"
     repo.git("worktree", "add", "-q", "-b", "synthetic-linked", str(linked))
@@ -2533,7 +2534,7 @@ def test_review_repair_linked_worktree_uses_its_own_index(
 
 def _repair_intermediate(repo: Repository) -> tuple[str, str]:
     base = repo.base
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     (repo.path / "config.txt").unlink()
     return base, repo.commit()
@@ -2569,7 +2570,7 @@ def test_review_repair_transient_base_graft_cannot_exclude_side_history(
 ):
     base = repo.base
     repo.git("checkout", "-qb", "side", repo.policy)
-    repo.put("temporary.py", 'password' '="' + CANARY + '"\n')
+    repo.put("temporary.py", "password" '="' + CANARY + '"\n')
     repo.commit()
     (repo.path / "temporary.py").unlink()
     side = repo.commit()
@@ -2624,7 +2625,7 @@ def test_review_repair_embedded_newline_repository_path(tmp_path: Path, mode: st
     repo = Repository(tmp_path / "repo\nembedded")
     base, head = _repair_intermediate(repo)
     if mode != "range":
-        repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+        repo.put("config.txt", "password" '="' + CANARY + '"\n')
         head = repo.commit()
     selectors = (
         {"base": base, "head": head}
@@ -2928,7 +2929,7 @@ def _all_gaps_mutation(function: str, target: str, replacement: str) -> str:
 
 
 def _all_gaps_linked(repo: Repository, tmp_path: Path):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     head = repo.commit()
     linked, alternate = tmp_path / "linked", tmp_path / "alternate"
     repo.git("worktree", "add", "-q", "-b", "original-route", str(linked), head)
@@ -3037,7 +3038,7 @@ def test_all_gaps_parent_before_absence_detects_create_remove_aba(
 
 
 def test_all_gaps_admin_ancestor_swap_aba(repo: Repository, tmp_path: Path):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     container = tmp_path / "original-container"
     container.mkdir()
@@ -3077,7 +3078,7 @@ def test_all_gaps_admin_ancestor_swap_aba(repo: Repository, tmp_path: Path):
 def test_all_gaps_early_candidate_binding(
     repo: Repository, tmp_path: Path, mutant: bool
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     marker = tmp_path / "binding-observations"
     marker.write_text("[]")
@@ -3124,7 +3125,7 @@ def test_all_gaps_early_candidate_binding(
 def test_all_gaps_late_flag_delete_restore_is_fully_reached(
     repo: Repository, tmp_path: Path, flags: str
 ):
-    content = 'password' '="' + CANARY + '"\n'
+    content = "password" '="' + CANARY + '"\n'
     repo.put("config.txt", content)
     repo.commit()
     marker = tmp_path / "late-phases"
@@ -3382,7 +3383,7 @@ def test_all_gaps_carrier_layout_controls(
     tmp_path: Path, object_format: str, linked: bool, absolute: bool, terminator: bytes
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     head = repo.commit()
     if linked:
         root = tmp_path / "linked space\nembedded"
@@ -3442,7 +3443,7 @@ def test_all_gaps_gitfile_wrong_prefix_is_invalid(repo: Repository, tmp_path: Pa
 def test_all_gaps_canonical_alias_and_relative_root_controls(
     repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     alias = tmp_path / "alias"
     alias.symlink_to(repo.path, target_is_directory=True)
@@ -3926,7 +3927,7 @@ def test_r4_configured_top_level_cannot_be_overridden_by_binding(
     tmp_path: Path, object_format: str, configuration: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     assert repo.scan()[0] == 1
     elsewhere = tmp_path / "elsewhere"
@@ -3960,7 +3961,7 @@ def test_r4_configured_worktree_semantics_match_native_git(
     tmp_path: Path, object_format: str, case: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     root = repo.path
     if case.startswith("linked"):
@@ -4099,7 +4100,7 @@ def test_r4_final_close_failure_is_not_success_and_cleanup_continues(
 def test_r4_middle_metadata_component_cannot_be_lexically_collapsed(
     repo: Repository, tmp_path: Path, component: str, mutant: bool
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     (repo.path / ".git").rename(tmp_path / "admin")
     (tmp_path / "anchor").symlink_to(tmp_path, target_is_directory=True)
@@ -4232,7 +4233,7 @@ def test_config_coherence_native_setup_ignores_included_core_settings(
     tmp_path: Path, object_format: str, key: str, mask_direct: bool
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -4261,7 +4262,7 @@ def test_config_coherence_local_extension_value_cannot_mask_common_activation(
     tmp_path: Path, object_format: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     linked = tmp_path / "linked"
     repo.git("worktree", "add", "-q", "-b", "linked", str(linked))
@@ -4289,7 +4290,7 @@ def test_config_coherence_probes_cannot_combine_two_invalid_states(
     from types import SimpleNamespace
 
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     root = repo.path
     if local:
@@ -4341,7 +4342,7 @@ def test_config_coherence_worktree_path_does_not_expand_tilde(
     tmp_path: Path, object_format: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     repo.git("config", "core.worktree", "~/" + os.path.relpath(repo.path, Path.home()))
     _input_expected_error(repo.scan("index"), "INVALID_REPOSITORY")
@@ -4352,7 +4353,7 @@ def test_config_coherence_worktree_path_does_not_expand_tilde(
 def test_config_coherence_trailing_worktree_whitespace_is_not_stripped(
     repo: Repository, tmp_path: Path, mutant: bool
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     elsewhere = Path(str(repo.path) + " ")
     elsewhere.mkdir()
@@ -4453,7 +4454,7 @@ def test_config_coherence_linked_relative_worktree_uses_private_gitdir(
     tmp_path: Path, object_format: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     linked = tmp_path / "linked"
     repo.git("worktree", "add", "-q", "-b", "linked", str(linked))
@@ -4509,7 +4510,7 @@ def test_config_coherence_local_bare_overlay_both_directions(
     from types import SimpleNamespace
 
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     linked = tmp_path / "linked"
     repo.git("worktree", "add", "-q", "-b", "linked", str(linked))
@@ -4635,7 +4636,7 @@ def test_config_coherence_first_git_has_both_carriers_pinned(
     from types import SimpleNamespace
 
     repo = Repository(tmp_path / "repo")
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     root = repo.path
     if layout == "linked":
@@ -4664,7 +4665,7 @@ def test_config_coherence_first_git_pin_mutation_is_detected(
 ):
     from types import SimpleNamespace
 
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     root = repo.path
     if layout == "linked":
@@ -4692,7 +4693,7 @@ def test_first_git_linked_absence_uses_private_config_parent(
 ):
     from types import SimpleNamespace
 
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     linked = tmp_path / "linked"
     repo.git("worktree", "add", "-q", "-b", "linked", str(linked))
@@ -4720,7 +4721,7 @@ def test_first_git_pin_ignores_same_named_ancestor(tmp_path: Path):
     parent = tmp_path / "config"
     parent.mkdir()
     repo = Repository(parent / "repo")
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     marker = tmp_path / "same-name.json"
     marker.write_text("{}")
@@ -4737,7 +4738,7 @@ def test_candidate_configured_worktree_alias_aba_rejects_wrong_native_root(
 ):
     import tempfile
 
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -4816,7 +4817,7 @@ def test_candidate_configured_worktree_stable_aliases_remain_supported(
     tmp_path: Path, object_format: str, case: str
 ):
     repo = Repository(tmp_path / "repo", object_format=object_format)
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     root = repo.path
     if case == "linked-relative":
@@ -4868,7 +4869,7 @@ def test_candidate_configured_worktree_symlink_loop_is_controlled(
 def test_candidate_configured_alias_witness_precedes_semantic_git(
     repo: Repository, tmp_path: Path
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     alias = tmp_path / "configured-root"
     alias.symlink_to(repo.path, target_is_directory=True)
@@ -4902,7 +4903,7 @@ def test_candidate_configured_alias_witness_precedes_semantic_git(
 def test_candidate_configured_alias_target_recheck_has_unique_oracle(
     repo: Repository, tmp_path: Path, mutant: str
 ):
-    repo.put("config.txt", 'password' '="' + CANARY + '"\n')
+    repo.put("config.txt", "password" '="' + CANARY + '"\n')
     repo.commit()
     alias = tmp_path / "configured-root"
     alias.symlink_to(repo.path, target_is_directory=True)
@@ -4973,7 +4974,7 @@ def test_opaque_contract_reports_binary_and_text_in_every_mode(
 ):
     for path, header in OPAQUE_FIXTURE_HEADERS.items():
         repo.put(path, header + b"\xff\xfe")
-    assignment = ''.join(('pass', 'word')) + '="' + CANARY + '"\n'
+    assignment = "".join(("pass", "word")) + '="' + CANARY + '"\n'
     repo.put("control.txt", assignment)
     head = repo.commit()
     selectors = {
@@ -5022,7 +5023,7 @@ def test_opaque_contract_retains_fail_closed_errors(
 
 def test_opaque_contract_decodes_text_before_matching_signature(repo: Repository):
     ico = OPAQUE_FIXTURE_HEADERS["favicon.ico"]
-    value = b'\n' + b''.join((b'pass', b'word')) + b'="' + CANARY.encode() + b'"\n'
+    value = b"\n" + b"".join((b"pass", b"word")) + b'="' + CANARY.encode() + b'"\n'
     repo.put("favicon.ico", ico + value)
     repo.commit()
     code, report = repo.scan()
@@ -5099,9 +5100,7 @@ def test_opaque_review_redacts_policy_host_in_filename(repo: Repository):
 
 
 @pytest.mark.parametrize("mode", ["candidate", "index", "tree", "range"])
-def test_opaque_review_preserves_distinct_redacted_assets(
-    repo: Repository, mode: str
-):
+def test_opaque_review_preserves_distinct_redacted_assets(repo: Repository, mode: str):
     payload = OPAQUE_FIXTURE_HEADERS["image.png"] + b"\xff"
     repo.put("first-" + LEGACY_FIXTURE_VALUE + ".png", payload)
     repo.put("second-" + LEGACY_FIXTURE_VALUE + ".png", payload)
@@ -5120,9 +5119,7 @@ def test_opaque_review_preserves_distinct_redacted_assets(
 
 def test_opaque_review_preserves_marker_when_text_also_redacted(repo: Repository):
     payload = (
-        OPAQUE_FIXTURE_HEADERS["image.png"]
-        + b"\xff\n"
-        + LEGACY_FIXTURE_VALUE.encode()
+        OPAQUE_FIXTURE_HEADERS["image.png"] + b"\xff\n" + LEGACY_FIXTURE_VALUE.encode()
     )
     repo.put("image-" + LEGACY_FIXTURE_VALUE + ".png", payload)
     repo.put("text-" + LEGACY_FIXTURE_VALUE + ".txt", LEGACY_FIXTURE_VALUE)
@@ -5248,7 +5245,12 @@ def test_s01_review_reports_one_safe_label_for_a_private_path():
     private_path = "fixtures/private-label.png"
     findings = [
         module.Finding(
-            "[redacted-path]", 1, "opaque-asset", "opaque-asset", "blocked", private_path
+            "[redacted-path]",
+            1,
+            "opaque-asset",
+            "opaque-asset",
+            "blocked",
+            private_path,
         ),
         module.Finding(private_path, 2, "legacy-host", "legacy-host", "allowed"),
         module.Finding("notes.txt", 3, "legacy-host", "legacy-host", "allowed"),
@@ -5397,5 +5399,7 @@ def test_s01_review_matches_opaque_markers_without_decoding_bytes():
 
     assert findings == {
         module.Finding("image.png", 1, "opaque-asset", "opaque-asset", "blocked"),
-        module.Finding("image.png", 1, "aws-access-key", "credential-candidate", "blocked"),
+        module.Finding(
+            "image.png", 1, "aws-access-key", "credential-candidate", "blocked"
+        ),
     }
