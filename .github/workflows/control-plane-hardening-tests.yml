@@ -55,7 +55,9 @@ on:
       - "infra/pm2/**"
       - "infra/monitoring/**"
       - "scripts/check-machine-boundary-contracts.sh"
-      - ".github/workflows/control-plane-hardening-tests.yml"
+      - ".github/workflows/**"
+      - ".security/full-tree-baseline.txt"
+      - "CLAUDE.md"
   push:
     branches: [main]
     paths:
@@ -77,7 +79,9 @@ on:
       - "infra/pm2/**"
       - "infra/monitoring/**"
       - "scripts/check-machine-boundary-contracts.sh"
-      - ".github/workflows/control-plane-hardening-tests.yml"
+      - ".github/workflows/**"
+      - ".security/full-tree-baseline.txt"
+      - "CLAUDE.md"
 
 permissions:
   contents: read
