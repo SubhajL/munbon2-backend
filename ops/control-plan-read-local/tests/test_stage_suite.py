@@ -12232,3 +12232,128 @@ def test_rc_finalize_interrupt_preserves_preflight_without_verdict(
     assert caught.value is interrupt
     assert preflight_path.read_text() == '{"preserve": true}\n'
     assert list(context.evidence_root.iterdir()) == []
+
+
+IRRIGATION_LOCAL_URL = "postgresql://munbon_local:REDACTED@127.0.0.1:5432/munbon_local"
+
+
+def _irrigation_builder_required_names() -> set[str]:
+    builder_source = (
+        MODULE_PATH.parents[2] / "infra/pm2/build-irrigation-config.ts"
+    ).read_text(encoding="utf-8")
+    names = set(
+        re.findall(
+            r"(?:requiredEnv|requiredUrlHost)\(\s*['\"`]([A-Z0-9_]+)['\"`]\s*\)",
+            builder_source,
+        )
+    )
+    assert {
+        "POSTGRES_URL",
+        "TIMESCALE_URL",
+        "POSTGRES_PASSWORD",
+        "TIMESCALE_PASSWORD",
+        "INFLUXDB_TOKEN",
+    } <= names
+    return names
+
+
+def _irrigation_env_files() -> dict[str, dict[str, str]]:
+    return {
+        "flow": {
+            "POSTGRES_URL": IRRIGATION_LOCAL_URL,
+            "TIMESCALE_URL": IRRIGATION_LOCAL_URL,
+            "INFLUXDB_URL": "http://127.0.0.1:8086",
+            "INFLUXDB_TOKEN": "__REDACTED__",
+        },
+        "scheduler": {
+            "POSTGRES_URL": IRRIGATION_LOCAL_URL,
+            "JWT_SECRET_KEY": "REDACTED",
+            "JWT_ISSUER": "munbon-auth",
+            "JWT_AUDIENCE": "munbon-services",
+            "JWT_CLAIM_POLICY_MODE": "strict",
+        },
+        "bff": {"POSTGRES_URL": IRRIGATION_LOCAL_URL},
+        "local-secrets": {"DB_PASSWORD": "[REDACTED]"},
+    }
+
+
+def test_irrigation_preflight_environment_supplies_every_required_builder_value():
+    files = _irrigation_env_files()
+
+    env = stage_suite._irrigation_preflight_environment(
+        files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
+    )
+
+    required = _irrigation_builder_required_names()
+    missing = sorted(name for name in required if not env.get(name, "").strip())
+    assert "INFLUXDB_TOKEN" in required
+    assert missing == []
+    assert env["INFLUXDB_TOKEN"] == files["flow"]["INFLUXDB_TOKEN"]
+
+
+@pytest.mark.parametrize(
+    ("source", "key"),
+    [
+        ("flow", "INFLUXDB_TOKEN"),
+        ("flow", "TIMESCALE_URL"),
+        ("bff", "POSTGRES_URL"),
+        ("local-secrets", "DB_PASSWORD"),
+    ],
+)
+def test_irrigation_preflight_environment_fails_closed_on_missing_runtime_key(
+    source, key
+):
+    files = _irrigation_env_files()
+    del files[source][key]
+
+    with pytest.raises(stage_suite.StageGateError) as caught:
+        stage_suite._irrigation_preflight_environment(
+            files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
+        )
+
+    assert str(caught.value) == "runtime_env_invalid"
+
+
+def test_monitoring_preflight_passes_every_required_builder_value_to_repository_preflight(
+    tmp_path, monkeypatch
+):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    for name, values in _irrigation_env_files().items():
+        (runtime / f"{name}.env").write_text(
+            "".join(f"{key}={value}\n" for key, value in values.items()),
+            encoding="utf-8",
+        )
+    required = _irrigation_builder_required_names()
+    for name in required:
+        monkeypatch.delenv(name, raising=False)
+    context = stage_suite.StageContext(
+        release_sha="8" * 40,
+        frontend_sha="9" * 40,
+        repo_root=MODULE_PATH.parents[2],
+        harness_root=tmp_path / "harness",
+        evidence_root=tmp_path / "evidence",
+        runtime_env_dir=runtime,
+    )
+    captured: dict[str, str] = {}
+
+    def fake_run_checked(label, argv, **kwargs):
+        if label != "repository_preflight":
+            return ""
+        captured.update(kwargs["env"])
+        return json.dumps(
+            {
+                "approved": True,
+                "commit": "8" * 40,
+                "latestMigration": "synthetic",
+                "processNames": [],
+                "commandGates": {},
+            }
+        )
+
+    monkeypatch.setattr(stage_suite, "_run_checked", fake_run_checked)
+
+    stage_suite._monitoring_preflight(context)
+
+    missing = sorted(name for name in required if not captured.get(name, "").strip())
+    assert missing == []

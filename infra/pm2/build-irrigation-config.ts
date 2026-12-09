@@ -38,12 +38,26 @@ const LOGS_DIR = path.join(REPO_ROOT, 'logs');
 // before building this config; a missing value fails the build, loudly.
 export function requiredEnv(name: string): string {
   const value = process.env[name];
-  if (!value) {
+  if (!value || value.trim() === '') {
     throw new Error(
       `${name} must be set in the environment to build the PM2 config (hardcoded default removed)`,
     );
   }
   return value;
+}
+
+export function requiredUrlHost(name: string): string {
+  const value = requiredEnv(name);
+  let hostname = '';
+  try {
+    hostname = new URL(value).hostname;
+  } catch {
+    hostname = '';
+  }
+  if (hostname === '') {
+    throw new Error(`${name} must be set to a URL with a host to build the PM2 config`);
+  }
+  return hostname;
 }
 
 function optionalHostEnv(names: readonly string[]): Record<string, string> {
@@ -101,7 +115,7 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         KAFKA_TOPIC_ANALYTICS: 'flow-analytics',
         KAFKA_CONSUMER_GROUP: 'flow-monitoring-consumer',
         INFLUXDB_URL: 'http://localhost:8086',
-        INFLUXDB_TOKEN: 'your-influxdb-token-here',
+        INFLUXDB_TOKEN: requiredEnv('INFLUXDB_TOKEN'),
         INFLUXDB_ORG: 'munbon',
         INFLUXDB_BUCKET: 'flow_monitoring',
         // PR 4.4a-2: load the committed commandable=false engineering-prior
@@ -216,14 +230,14 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         LOG_LEVEL: 'info',
         POSTGRES_URL: requiredEnv('POSTGRES_URL'),
         TIMESCALE_URL: requiredEnv('TIMESCALE_URL'),
-        TIMESCALE_HOST: '43.208.201.191',
+        TIMESCALE_HOST: requiredUrlHost('TIMESCALE_URL'),
         TIMESCALE_PORT: '5432',
         TIMESCALE_USER: 'postgres',
         TIMESCALE_PASSWORD: requiredEnv('TIMESCALE_PASSWORD'),
         TIMESCALE_DB: 'sensor_data',
         REDIS_URL: 'redis://localhost:6379/6',
         KAFKA_BROKERS: 'localhost:9092',
-        POSTGRES_HOST: '43.208.201.191',
+        POSTGRES_HOST: requiredUrlHost('POSTGRES_URL'),
         POSTGRES_PORT: '5432',
         POSTGRES_DB: 'munbon_dev',
         POSTGRES_USER: 'postgres',

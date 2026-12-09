@@ -51,7 +51,6 @@ EXTERNAL_API_V2_FINAL_SOLUTION.md
 fix-git-error-128.sh
 fix-github-actions-deployment.sh
 import_direct_ec2.sh
-infra/pm2/build-irrigation-config.ts
 LAMBDA_CLOUDWATCH_FINDINGS.md
 LAMBDA_EC2_CONNECTIVITY_SOLUTION.md
 LAMBDA_EC2_PROXY_STATUS.md

@@ -39,6 +39,25 @@ class StageGateError(RuntimeError):
     """A local stage gate failed with a fixed safe code."""
 
 
+def _irrigation_preflight_environment(
+    scheduler_env: dict[str, str],
+    bff_env: dict[str, str],
+    flow_env: dict[str, str],
+    secrets: dict[str, str],
+) -> dict[str, str]:
+    try:
+        return {
+            **scheduler_env,
+            "GIS_DATABASE_URL": bff_env["POSTGRES_URL"],
+            "TIMESCALE_URL": flow_env["TIMESCALE_URL"],
+            "POSTGRES_PASSWORD": secrets["DB_PASSWORD"],
+            "TIMESCALE_PASSWORD": secrets["DB_PASSWORD"],
+            "INFLUXDB_TOKEN": flow_env["INFLUXDB_TOKEN"],
+        }
+    except KeyError:
+        raise StageGateError("runtime_env_invalid") from None
+
+
 PROCESS_NAMES = (
     "flow-monitoring",
     "scheduler",
@@ -2313,11 +2332,7 @@ def _monitoring_preflight(context: StageContext) -> dict:
     secrets = _load_env_file(context.runtime_env_dir / "local-secrets.env")
     preflight_env = {
         **os.environ,
-        **scheduler_env,
-        "GIS_DATABASE_URL": bff_env["POSTGRES_URL"],
-        "TIMESCALE_URL": flow_env["TIMESCALE_URL"],
-        "POSTGRES_PASSWORD": secrets["DB_PASSWORD"],
-        "TIMESCALE_PASSWORD": secrets["DB_PASSWORD"],
+        **_irrigation_preflight_environment(scheduler_env, bff_env, flow_env, secrets),
     }
     output = _run_checked(
         "repository_preflight",
