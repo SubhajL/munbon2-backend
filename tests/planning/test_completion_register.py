@@ -527,3 +527,23 @@ def test_ros_historical_pass_cites_retained_test_log():
         assert (
             "`external:munbon-plan-audit-20261031-111230/ros-roster-source.log`" in refs
         )
+
+
+def test_register_reflects_december_2026_deliveries_and_owner_gate_receipts():
+    body = REGISTER.read_text(encoding="utf-8")
+    records = load_completion_register(body)
+
+    assert "Status snapshot: 2026-12-09, Asia/Bangkok." in body
+    assert "5781a9e2" in body
+    assert "PR #203" in records["P01"]["Disposition"]
+    assert records["S01"]["Source"] == "source-partial"
+    assert records["S01"]["Family"] == "source"
+    assert records["S01"]["Evidence"] == "EV-S01"
+    assert "PR #209" in records["O-CI"]["Disposition"]
+    assert (
+        "`SubhajL/munbon2-backend:main` enforced" in records["O-PROT-1"]["Disposition"]
+    )
+    assert "HTTP 403" in records["O-PROT-1"]["Disposition"]
+    assert "offline" in records["E1"]["Disposition"].lower()
+    assert "suspended" in records["O-SEC"]["Disposition"].lower()
+    assert "## 2026-12-07 Codebase audit addendum" in body
