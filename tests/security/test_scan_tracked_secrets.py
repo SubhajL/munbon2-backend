@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,9 +21,11 @@ KEY_MARKER = "BEGIN " + "RSA PRIVATE KEY"
 # a full credential-shaped assignment in this test file.
 LEGACY_FIXTURE_VALUE = "legacy-" + "fixture-password"
 LEGACY_HOST = "192.0.2.74"
-POLICY_PATH = ".github/workflows/secret-scan.yml"
+POLICY_PATH = ".security/legacy-literal-digests.json"
+POLICY_SCHEMA = "munbon-legacy-literal-digests/v1"
+LEGACY_DIGEST_DOMAIN = b"munbon-legacy-literal/v1\x00"
 BASELINE_PATH = ".security/full-tree-baseline.txt"
-BASELINE = f"# synthetic approved carriers\nlegacy.txt\n{POLICY_PATH}\n"
+BASELINE = "# synthetic approved carriers\nlegacy.txt\n"
 RULES = {
     "legacy-password",
     "legacy-host",
@@ -48,19 +51,35 @@ ERRORS = {
 }
 
 
-def policy_text() -> str:
-    return (
-        "jobs:\n"
-        "  scan-diff:\n"
-        "    run: |\n"
-        "      pw='legacy-''fixture-password'\n"
-        "      ip='192\\.0\\.2\\.74'\n"
-        '      hard="($pw|$ip|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY)"\n'
-        "  full-tree-baseline:\n"
-        "    run: |\n"
-        "      pw='legacy-''fixture-password'\n"
-        "      ip='192.0.2.74'\n"
+def legacy_entry(rule: str, alphabet: str, value: str) -> dict[str, object]:
+    raw = value.encode("utf-8")
+    return {
+        "rule": rule,
+        "alphabet": alphabet,
+        "length": len(raw),
+        "sha256": hashlib.sha256(LEGACY_DIGEST_DOMAIN + raw).hexdigest(),
+    }
+
+
+def policy_text(
+    credential: str = LEGACY_FIXTURE_VALUE,
+    credential_alphabet: str = "visible-ascii",
+    host: str = LEGACY_HOST,
+) -> str:
+    return json.dumps(
+        {
+            "schema": POLICY_SCHEMA,
+            "literals": [
+                legacy_entry("legacy-password", credential_alphabet, credential),
+                legacy_entry("legacy-host", "ipv4", host),
+            ],
+        }
     )
+
+
+def synthetic_policy(module, credential: str = LEGACY_FIXTURE_VALUE):
+    credentials, host = module._parse_legacy_digests(policy_text(credential))
+    return module.Policy(credentials, host, frozenset())
 
 
 class Repository:
@@ -620,7 +639,7 @@ def test_malformed_baseline_is_error(repo: Repository, baseline: str):
 
 
 def test_legacy_policy_is_pinned_private_and_not_executed(repo: Repository):
-    repo.put(POLICY_PATH, "pw='weakened'\n")
+    repo.put(POLICY_PATH, '{"schema": "weakened"}\n')
     repo.put("new.txt", LEGACY_FIXTURE_VALUE + "\n")
     repo.commit()
     code, report = repo.scan()
@@ -687,21 +706,6 @@ def test_unmerged_index_is_not_silently_scanned(repo: Repository):
     code, report = repo.scan("index")
     assert code == 2
     assert "UNSUPPORTED_ENTRY" in report["errors"]
-
-
-def test_adjacent_quoted_legacy_ip_policy_matches_real_grammar(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    original = policy_text()
-    adjacent = original.replace(
-        "ip='192\\.0\\.2\\.74'", "ip='192\\.0''\\.2\\.74'"
-    ).replace("ip='192.0.2.74'", "ip='192.0''.2.74'")
-    assert adjacent != original
-    monkeypatch.setattr(sys.modules[__name__], "policy_text", lambda: adjacent)
-    repo = Repository(tmp_path / "repo")
-    code, report = repo.scan("range", base=repo.base, head=repo.base)
-    assert code == 0
-    assert report == {"status": "clean", "findings": [], "errors": []}
 
 
 def test_allowed_fallback_cannot_hide_another_literal_on_same_line(repo: Repository):
@@ -2906,7 +2910,7 @@ def test_review_repair_git_deadline_survives_pipe_eof(repo: Repository, tmp_path
     }
 
 
-# S01-ALL-GAPS-1: original tests above are an immutable byte-for-byte prefix.
+# S01-ALL-GAPS-1 contracts (tests above were amended only for the E1 digest policy).
 def _all_gaps_module():
     import importlib.util
 
@@ -5133,9 +5137,9 @@ def test_opaque_review_preserves_marker_when_text_also_redacted(repo: Repository
     assert has(report, "legacy-password", "[redacted-path]")
 
 
-def test_opaque_review_matches_utf8_policy_marker_in_raw_bytes(repo: Repository):
+def test_utf8_alphabet_literal_matches_opaque_bytes(repo: Repository):
     accented = "fixtur\u00e9-password"
-    repo.put(POLICY_PATH, policy_text().replace("fixture-password", accented))
+    repo.put(POLICY_PATH, policy_text("legacy-" + accented, "utf8"))
     repo.policy = repo.commit()
     (repo.path / POLICY_PATH).unlink()
     payload = (
@@ -5171,7 +5175,7 @@ def test_opaque_filename_avoids_backtracking_private_key_pattern(
 
     monkeypatch.setattr(module, "PRIVATE_KEY_PATTERN", TextMarkerOnly())
     payload = OPAQUE_FIXTURE_HEADERS["image.png"] + b"\xff"
-    policy = module.Policy("", "", frozenset())
+    policy = synthetic_policy(module)
 
     findings = module._classify_blob(asset_name, payload, policy, frozenset())
 
@@ -5190,7 +5194,7 @@ def test_opaque_filename_safely_redacts_paths_over_its_byte_budget(size: int):
     asset_name = directory * directory_count + "a" * remainder + name
     assert len(asset_name.encode()) == size
     payload = OPAQUE_FIXTURE_HEADERS["image.png"] + b"\xff"
-    policy = module.Policy("", "", frozenset())
+    policy = synthetic_policy(module)
 
     findings = module._classify_blob(asset_name, payload, policy, frozenset())
 
@@ -5300,8 +5304,9 @@ def test_s01_review_groups_text_and_opaque_with_the_same_private_path(
 ):
     module = _all_gaps_module()
     private_path = "fixtures/private-label.png"
+    label_policy = synthetic_policy(module, "private-label")
     text = module._finding(
-        private_path, 2, "legacy-host", "legacy-host", "allowed", "private-label"
+        private_path, 2, "legacy-host", "legacy-host", "allowed", label_policy
     )
     opaque = module.Finding(
         "[redacted-path]", 1, "opaque-asset", "opaque-asset", "blocked", private_path
@@ -5319,7 +5324,7 @@ def test_s01_review_groups_text_and_opaque_with_the_same_private_path(
                 "legacy-host",
                 "legacy-host",
                 "allowed",
-                "private-label",
+                label_policy,
             )
         )
         expected.append(("[redacted-path]", 3, "legacy-host", "legacy-host", "allowed"))
@@ -5354,6 +5359,7 @@ def test_s01_review_groups_text_and_opaque_with_the_same_private_path(
 
 def test_s01_review_preserves_text_only_redaction_and_deduplication():
     module = _all_gaps_module()
+    label_policy = synthetic_policy(module, "private-label")
     findings = [
         module._finding(
             f"fixtures/{name}-private-label.txt",
@@ -5361,7 +5367,7 @@ def test_s01_review_preserves_text_only_redaction_and_deduplication():
             "legacy-host",
             "legacy-host",
             "allowed",
-            "private-label",
+            label_policy,
         )
         for name in ("first", "second")
     ]
@@ -5393,7 +5399,7 @@ def test_s01_review_matches_opaque_markers_without_decoding_bytes():
     payload = OpaqueBytes(
         OPAQUE_FIXTURE_HEADERS["image.png"] + b"\xff" + AWS_CANARY.encode()
     )
-    policy = module.Policy("", "", frozenset())
+    policy = synthetic_policy(module)
 
     findings = module._classify_opaque_blob("image.png", payload, policy, frozenset())
 
@@ -5403,3 +5409,399 @@ def test_s01_review_matches_opaque_markers_without_decoding_bytes():
             "image.png", 1, "aws-access-key", "credential-candidate", "blocked"
         ),
     }
+
+
+# S01-E1: the legacy policy is a domain-separated digest file at --policy-ref.
+GENERATOR = ROOT / "tools/security/legacy_literal_digests.py"
+LEGACY_RULES = {"legacy-password", "legacy-host"}
+
+
+def _tree_scan(repo: Repository, head: str, policy: str | None = None):
+    return invoke(repo.path, policy or repo.policy, "tree", ref=head)
+
+
+def _no_legacy_rows(report: dict) -> bool:
+    return not any(f["rule"] in LEGACY_RULES for f in report["findings"])
+
+
+def test_digest_policy_blocks_legacy_literals_by_hash(repo: Repository):
+    repo.put("new.txt", f"host {LEGACY_HOST}\ncredential {LEGACY_FIXTURE_VALUE}\n")
+    repo.put("legacy.txt", f"host {LEGACY_HOST}\n")
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    assert code == 1
+    assert has(report, "legacy-host", "new.txt", 1)
+    assert has(report, "legacy-password", "new.txt", 2)
+    assert has(report, "legacy-host", "legacy.txt", 1, "allowed")
+
+
+SUBSTRING_CASES = {
+    "host-line-start": (f"{LEGACY_HOST} is the old host\n", "legacy-host"),
+    "host-line-end": (f"old host {LEGACY_HOST}\n", "legacy-host"),
+    "host-inside-longer-run": ("1" + LEGACY_HOST + "9\n", "legacy-host"),
+    "host-in-url": (f"http://{LEGACY_HOST}:8080/x\n", "legacy-host"),
+    "host-on-crlf-line": (f"{LEGACY_HOST}\r\n", "legacy-host"),
+    "host-twice": (f"{LEGACY_HOST} {LEGACY_HOST}\n", "legacy-host"),
+    "credential-inside-longer-run": (
+        "x" + LEGACY_FIXTURE_VALUE + "y\n",
+        "legacy-password",
+    ),
+    "host-split-by-newline": (LEGACY_HOST[:4] + "\n" + LEGACY_HOST[4:] + "\n", None),
+    "host-one-character-changed": (LEGACY_HOST[:-1] + "5\n", None),
+    "host-truncated": (LEGACY_HOST[:-1] + "\n", None),
+    "credential-truncated": (LEGACY_FIXTURE_VALUE[:-1] + "\n", None),
+    # Runs up to 4096 bytes take the memoized path; longer runs are scanned uncached.
+    "credential-ends-a-4096-byte-run": (
+        "x" * (4096 - len(LEGACY_FIXTURE_VALUE)) + LEGACY_FIXTURE_VALUE + "\n",
+        "legacy-password",
+    ),
+    "credential-ends-a-4097-byte-run": (
+        "x" * (4097 - len(LEGACY_FIXTURE_VALUE)) + LEGACY_FIXTURE_VALUE + "\n",
+        "legacy-password",
+    ),
+    "credential-in-the-middle-of-a-5023-byte-run": (
+        "x" * 2500 + LEGACY_FIXTURE_VALUE + "y" * 2500 + "\n",
+        "legacy-password",
+    ),
+    "credential-at-the-start-of-a-5023-byte-run": (
+        LEGACY_FIXTURE_VALUE + "y" * 5000 + "\n",
+        "legacy-password",
+    ),
+    "host-after-4096-digits": ("1" * 4096 + LEGACY_HOST + "\n", "legacy-host"),
+    # The credential group sees this same run first; results must not be shared.
+    "host-in-a-run-the-credential-group-also-checks": (
+        "1" * (len(LEGACY_FIXTURE_VALUE) - len(LEGACY_HOST)) + LEGACY_HOST + "\n",
+        "legacy-host",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(SUBSTRING_CASES))
+def test_digest_match_preserves_substring_semantics(repo: Repository, case: str):
+    content, rule = SUBSTRING_CASES[case]
+    repo.put("case.txt", content)
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    if rule is None:
+        assert code == 0
+        assert _no_legacy_rows(report)
+    else:
+        assert code == 1
+        assert has(report, rule, "case.txt")
+
+
+def test_digest_match_redacts_a_path_named_with_the_credential(repo: Repository):
+    repo.put(f"dir/{LEGACY_FIXTURE_VALUE}.txt", f"{LEGACY_HOST}\n")
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    assert code == 1
+    assert has(report, "legacy-host", "[redacted-path]")
+
+
+def test_text_path_carrying_the_legacy_host_is_redacted(repo: Repository):
+    repo.put(f"hosts/{LEGACY_HOST}.txt", AWS_CANARY + "\n")
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    assert code == 1
+    assert has(report, "aws-access-key", "[redacted-path]")
+    assert LEGACY_HOST not in json.dumps(report)
+
+
+def _mutated_policy(mutate) -> str:
+    document = json.loads(policy_text())
+    mutate(document)
+    return json.dumps(document)
+
+
+def _duplicate_key_policy() -> str:
+    literals = json.dumps(json.loads(policy_text())["literals"])
+    return '{"schema": "%s", "schema": "%s", "literals": %s}' % (
+        POLICY_SCHEMA,
+        POLICY_SCHEMA,
+        literals,
+    )
+
+
+def _nan_length_policy() -> str:
+    text = policy_text()
+    length = '"length": %d' % len(LEGACY_FIXTURE_VALUE)
+    assert length in text
+    return text.replace(length, '"length": NaN', 1)
+
+
+MALFORMED_POLICIES = {
+    "not-json": lambda: "{",
+    "trailing-data": lambda: policy_text() + "x",
+    "top-level-list": lambda: "[]",
+    "extra-top-level-key": lambda: _mutated_policy(lambda d: d.update(extra=1)),
+    "missing-schema": lambda: _mutated_policy(lambda d: d.pop("schema")),
+    "wrong-schema": lambda: _mutated_policy(lambda d: d.update(schema="v0")),
+    "empty-literals": lambda: _mutated_policy(lambda d: d.update(literals=[])),
+    "literals-not-list": lambda: _mutated_policy(lambda d: d.update(literals={})),
+    "entry-extra-key": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(note="x")
+    ),
+    "entry-missing-key": lambda: _mutated_policy(
+        lambda d: d["literals"][0].pop("alphabet")
+    ),
+    "length-bool": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(length=True)
+    ),
+    "length-string": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(length="23")
+    ),
+    "length-below-minimum": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(length=3)
+    ),
+    "length-above-maximum": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(length=257)
+    ),
+    "nan-length": _nan_length_policy,
+    "digest-uppercase": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(sha256=d["literals"][0]["sha256"].upper())
+    ),
+    "digest-short": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(sha256="0" * 63)
+    ),
+    "unknown-alphabet": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(alphabet="latin1")
+    ),
+    "unknown-rule": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(rule="aws-access-key")
+    ),
+    "two-hosts": lambda: _mutated_policy(
+        lambda d: d["literals"].append({**d["literals"][1], "sha256": "0" * 64})
+    ),
+    "no-credential": lambda: _mutated_policy(
+        lambda d: d.update(literals=d["literals"][1:])
+    ),
+    "no-host": lambda: _mutated_policy(lambda d: d.update(literals=d["literals"][:1])),
+    "host-relabelled-as-credential": lambda: _mutated_policy(
+        lambda d: d["literals"][1].update(rule="legacy-password")
+    ),
+    "length-float": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(length=float(len(LEGACY_FIXTURE_VALUE)))
+    ),
+    "digest-long": lambda: _mutated_policy(
+        lambda d: d["literals"][0].update(sha256=d["literals"][0]["sha256"] + "00")
+    ),
+    "host-not-ipv4": lambda: _mutated_policy(
+        lambda d: d["literals"][1].update(alphabet="alnum")
+    ),
+    "duplicate-digest": lambda: _mutated_policy(
+        lambda d: d["literals"].append(dict(d["literals"][0]))
+    ),
+    "duplicate-key": _duplicate_key_policy,
+    "oversized": lambda: _mutated_policy(
+        lambda d: d["literals"].extend(
+            {**d["literals"][0], "sha256": f"{index:064x}"} for index in range(60)
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("malformed", list(MALFORMED_POLICIES))
+def test_malformed_digest_policy_is_invalid(repo: Repository, malformed: str):
+    control_code, control = _tree_scan(repo, repo.base)
+    assert control_code == 0, control
+    repo.put(POLICY_PATH, MALFORMED_POLICIES[malformed]())
+    bad_policy = repo.commit()
+    code, report = _tree_scan(repo, bad_policy, bad_policy)
+    assert code == 2
+    assert report["errors"] == ["INVALID_POLICY"]
+
+
+def test_digest_policy_is_read_only_from_policy_ref(repo: Repository):
+    repo.put(
+        POLICY_PATH,
+        _mutated_policy(lambda d: d.update(literals=d["literals"][1:])),
+    )
+    repo.put("new.txt", LEGACY_FIXTURE_VALUE + "\n")
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    assert code == 1
+    assert has(report, "legacy-password", "new.txt")
+    code, report = _tree_scan(repo, head, head)
+    assert code == 2
+    assert report["errors"] == ["INVALID_POLICY"]
+
+
+def test_digest_policy_and_reports_carry_no_literal(repo: Repository):
+    repo.put(POLICY_PATH, policy_text())
+    repo.put("carrier.txt", f"{LEGACY_HOST}\n{LEGACY_FIXTURE_VALUE}\n")
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    policy_bytes = (repo.path / POLICY_PATH).read_bytes()
+    assert code == 1
+    assert has(report, "legacy-password", "carrier.txt", 2)
+    assert not any(f["file"] == POLICY_PATH for f in report["findings"])
+    assert LEGACY_FIXTURE_VALUE.encode() not in policy_bytes
+    assert LEGACY_HOST.encode() not in policy_bytes
+
+
+GENERATOR_LITERALS = (
+    ("legacy-host", "192.0.2.74", "ipv4"),
+    ("legacy-password", "Alnum1234Value", "alnum"),
+    ("legacy-password", "punct-ed!value", "visible-ascii"),
+    ("legacy-password", "accénted-value", "utf8"),
+)
+
+
+def _literal_records(items) -> bytes:
+    return b"".join(
+        rule.encode() + b"\0" + value.encode("utf-8") + b"\0" for rule, value in items
+    )
+
+
+def _generate(stdin: bytes, *argv: str) -> subprocess.CompletedProcess:
+    if not GENERATOR.is_file():
+        pytest.fail(
+            "generator CLI does not exist (expected behavior RED)", pytrace=False
+        )
+    return subprocess.run(
+        [sys.executable, "-I", "-B", str(GENERATOR), *argv],
+        input=stdin,
+        capture_output=True,
+        timeout=30,
+    )
+
+
+def test_generator_round_trip_and_alphabet_selection(repo: Repository):
+    result = _generate(_literal_records((r, v) for r, v, _ in GENERATOR_LITERALS))
+    expected = sorted(
+        (legacy_entry(r, a, v) for r, v, a in GENERATOR_LITERALS),
+        key=lambda entry: (entry["rule"], entry["sha256"]),
+    )
+    document = {"literals": expected, "schema": POLICY_SCHEMA}
+    canonical = (json.dumps(document, sort_keys=True, indent=2) + "\n").encode()
+    assert result.returncode == 0
+    assert result.stderr == b""
+    assert result.stdout == canonical
+    repo.put(POLICY_PATH, result.stdout)
+    policy = repo.commit()
+    for index, (_, value, _) in enumerate(GENERATOR_LITERALS):
+        repo.put(f"carrier-{index}.txt", value + "\n")
+    head = repo.commit()
+    code, report = _tree_scan(repo, head, policy)
+    assert code == 1
+    assert [
+        has(report, rule, f"carrier-{index}.txt")
+        for index, (rule, _, _) in enumerate(GENERATOR_LITERALS)
+    ] == [True] * len(GENERATOR_LITERALS)
+
+
+VALID_HOST_RECORD = (("legacy-host", "192.0.2.74"),)
+INVALID_GENERATOR_INPUTS = {
+    "newline-in-literal": _literal_records(
+        VALID_HOST_RECORD + (("legacy-password", "line\nbreak-value"),)
+    ),
+    "carriage-return-in-literal": _literal_records(
+        VALID_HOST_RECORD + (("legacy-password", "cr\rbreak-value"),)
+    ),
+    "empty-literal": _literal_records(VALID_HOST_RECORD + (("legacy-password", ""),)),
+    "unterminated-record": _literal_records(VALID_HOST_RECORD)
+    + b"legacy-password\0unterminated-value",
+    "trailing-rule-without-literal": _literal_records(
+        VALID_HOST_RECORD + (("legacy-password", "synth-value"),)
+    )
+    + b"legacy-password",
+    "trailing-rule-with-separator-but-no-literal": _literal_records(
+        VALID_HOST_RECORD + (("legacy-password", "synth-value"),)
+    )
+    + b"legacy-password\0",
+    "unknown-rule": _literal_records(
+        VALID_HOST_RECORD + (("aws-access-key", "synthetic-unknown-rule"),)
+    ),
+    "two-hosts": _literal_records(
+        VALID_HOST_RECORD
+        + (("legacy-host", "192.0.2.75"), ("legacy-password", "synthetic-value"))
+    ),
+    "no-credential": _literal_records(VALID_HOST_RECORD),
+    "host-not-ipv4": _literal_records(
+        (("legacy-host", "host.example.invalid"), ("legacy-password", "synth-value"))
+    ),
+    "duplicate-record": _literal_records(
+        VALID_HOST_RECORD
+        + (("legacy-password", "synth-value"), ("legacy-password", "synth-value"))
+    ),
+    "below-minimum-length": _literal_records(
+        VALID_HOST_RECORD + (("legacy-password", "abc"),)
+    ),
+    "not-utf8": _literal_records(VALID_HOST_RECORD)
+    + b"legacy-password\0\xff\xfesynthetic\0",
+}
+
+
+@pytest.mark.parametrize("case", list(INVALID_GENERATOR_INPUTS))
+def test_generator_rejects_invalid_input_without_echoing_it(case: str):
+    result = _generate(INVALID_GENERATOR_INPUTS[case])
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert result.stderr == b"invalid literal input\n"
+
+
+def test_generator_refuses_literals_through_argv():
+    valid = _literal_records((r, v) for r, v, _ in GENERATOR_LITERALS)
+    result = _generate(valid, "synthetic-argv-value")
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert result.stderr == b"invalid literal input\n"
+
+
+# Tripwire: a policy change is regenerated with the generator and re-pinned here.
+REPOSITORY_POLICY_SHA256 = (
+    "e1078a00609c0c892d88801464bee5e5566fe0be31e23f992d35d9041d9c105c"
+)
+
+
+def test_repository_digest_policy_is_well_formed():
+    path = ROOT / POLICY_PATH
+    assert path.is_file(), "repository digest policy is missing"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == REPOSITORY_POLICY_SHA256, (
+        "the committed legacy policy changed: regenerate it with "
+        "tools/security/legacy_literal_digests.py (literals on stdin only) and "
+        "update REPOSITORY_POLICY_SHA256 in the same PR"
+    )
+    text = path.read_text(encoding="utf-8")
+    module = _all_gaps_module()
+    credentials, host = module._parse_legacy_digests(text)
+    literals = json.loads(text)["literals"]
+    assert {entry["rule"] for entry in literals} == LEGACY_RULES
+    assert [e["alphabet"] for e in literals if e["rule"] == "legacy-host"] == ["ipv4"]
+    assert (len(host.groups), len(credentials.groups) >= 1) == (1, True)
+
+
+def test_opaque_long_run_still_carries_the_credential(repo: Repository):
+    payload = (
+        OPAQUE_FIXTURE_HEADERS["image.png"]
+        + b"\xff"
+        + b"x" * 5000
+        + LEGACY_FIXTURE_VALUE.encode()
+        + b"\xff"
+    )
+    repo.put("long-run.png", payload)
+    head = repo.commit()
+    code, report = _tree_scan(repo, head)
+    assert code == 1
+    assert has(report, "opaque-asset", "long-run.png")
+    assert has(report, "legacy-password", "long-run.png")
+
+
+def test_legacy_match_memoizes_only_runs_up_to_4096_bytes():
+    module = _all_gaps_module()
+    credentials, _ = module._parse_legacy_digests(policy_text())
+    module._legacy_run_match.cache_clear()
+    module._legacy_match(b"x" * 4097, credentials)
+    after_long_run = module._legacy_run_match.cache_info().currsize
+    module._legacy_match(b"x" * 4096, credentials)
+    after_short_run = module._legacy_run_match.cache_info().currsize
+    assert (after_long_run, after_short_run) == (0, 1)
+
+
+def test_run_results_are_not_shared_between_groups_of_equal_shape():
+    module = _all_gaps_module()
+    credentials, host = module._parse_legacy_digests(policy_text("9876543210", "ipv4"))
+    module._legacy_run_match.cache_clear()
+    line = LEGACY_HOST.encode()
+    found = (module._legacy_match(line, credentials), module._legacy_match(line, host))
+    assert found == (False, True)

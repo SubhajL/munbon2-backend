@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import time
 from collections import deque
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+import functools
 from typing import Iterable
 
 
@@ -22,7 +24,7 @@ MAX_BLOB_SIZE = 16 * 1024 * 1024
 MAX_GIT_OUTPUT = 64 * 1024 * 1024
 _MAX_OPAQUE_FILENAME_BYTES = 4096
 GIT_TIMEOUT_SECONDS = 20.0
-POLICY_PATH = ".github/workflows/secret-scan.yml"
+POLICY_PATH = ".security/legacy-literal-digests.json"
 BASELINE_PATH = ".security/full-tree-baseline.txt"
 VALID_MODES = {"100644", "100755"}
 SECRET_NAME_SUFFIX = (
@@ -156,12 +158,44 @@ class Entry:
     flagged: bool = False
 
 
+LEGACY_DIGEST_DOMAIN = b"munbon-legacy-literal/v1\x00"
+LEGACY_POLICY_SCHEMA = "munbon-legacy-literal-digests/v1"
+LEGACY_ALPHABETS = {
+    "ipv4": rb"[0-9.]",
+    "alnum": rb"[0-9A-Za-z]",
+    "visible-ascii": rb"[!-~]",
+    "utf8": rb"[^\r\n]",
+}
+_LEGACY_RULES = ("legacy-password", "legacy-host")
+_LEGACY_POLICY_MAX_BYTES = 4096
+_LEGACY_LENGTHS = range(4, 257)
+_LEGACY_DIGEST_HEX = re.compile(r"[0-9a-f]{64}")
+_LEGACY_SEED = hashlib.sha256(LEGACY_DIGEST_DOMAIN)
+_LEGACY_MEMO_RUN_LIMIT = 4096
+
+
+@dataclass(frozen=True)
+class LegacyLiteralGroup:
+    """Digests of private literals sharing one alphabet and byte length."""
+
+    length: int
+    candidates: re.Pattern[bytes]
+    digests: frozenset[bytes]
+
+
+@dataclass(frozen=True)
+class LegacyMatcher:
+    """Private literals held only as domain-separated digests."""
+
+    groups: tuple[LegacyLiteralGroup, ...]
+
+
 @dataclass(frozen=True)
 class Policy:
     """The private literal policy and approved baseline paths."""
 
-    known_legacy_credential: str
-    legacy_host: str
+    legacy_credentials: LegacyMatcher
+    legacy_host: LegacyMatcher
     approved_baseline: frozenset[str]
 
 
@@ -732,45 +766,122 @@ def _decode_policy_bytes(data: bytes) -> str:
     return text
 
 
-def _parse_quoted_assignment(line: str, name: str) -> str:
-    """Join inert adjacent single-quoted assignment segments, never evaluate."""
+def _legacy_digest(literal: bytes) -> bytes:
+    """Hash one private literal exactly as the window matcher hashes a window."""
 
-    match = re.fullmatch(re.escape(name) + r"=((?:'[^'\r\n]*')+)", line)
-    if match is None:
+    return hashlib.sha256(LEGACY_DIGEST_DOMAIN + literal).digest()
+
+
+def _legacy_windows_match(group: LegacyLiteralGroup, text: bytes) -> bool:
+    length, digests, fresh = group.length, group.digests, _LEGACY_SEED.copy
+    for start in range(len(text) - length + 1):
+        window = fresh()
+        window.update(text[start : start + length])
+        if window.digest() in digests:
+            return True
+    return False
+
+
+_legacy_run_match = functools.lru_cache(maxsize=1 << 16)(_legacy_windows_match)
+
+
+def _legacy_match(data: bytes, matcher: LegacyMatcher) -> bool:
+    """Report whether any private literal occurs in data as a substring."""
+
+    for group in matcher.groups:
+        for run in group.candidates.finditer(data):
+            text = run.group()
+            if (
+                _legacy_run_match(group, text)
+                if len(text) <= _LEGACY_MEMO_RUN_LIMIT
+                else _legacy_windows_match(group, text)
+            ):
+                return True
+    return False
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    document: dict[str, object] = {}
+    for key, value in pairs:
+        if key in document:
+            raise ScanFailure("INVALID_POLICY")
+        document[key] = value
+    return document
+
+
+def _reject_json_constant(_value: str) -> object:
+    raise ScanFailure("INVALID_POLICY")
+
+
+def _legacy_matcher(groups: dict[tuple[str, int], set[bytes]]) -> LegacyMatcher:
+    return LegacyMatcher(
+        tuple(
+            LegacyLiteralGroup(
+                length,
+                re.compile(LEGACY_ALPHABETS[alphabet] + b"{%d,}" % length),
+                frozenset(digests),
+            )
+            for (alphabet, length), digests in sorted(groups.items())
+        )
+    )
+
+
+def _parse_legacy_digests(text: str) -> tuple[LegacyMatcher, LegacyMatcher]:
+    """Parse the strict digest policy; errors never depend on policy values."""
+
+    if len(text.encode("utf-8")) > _LEGACY_POLICY_MAX_BYTES:
         raise ScanFailure("INVALID_POLICY")
-    value = "".join(re.findall(r"'([^'\r\n]*)'", match.group(1)))
-    if not value:
-        raise ScanFailure("INVALID_POLICY")
-    return value
-
-
-def _parse_policy(text: str) -> tuple[str, str]:
-    """Parse the approved inert legacy grammar and nothing else."""
-
-    passwords: list[str] = []
-    hosts: list[str] = []
-    hard_lines: list[str] = []
-    for raw_line in text.split("\n"):
-        line = raw_line.rstrip("\r").strip()
-        if "pw=" in line:
-            passwords.append(_parse_quoted_assignment(line, "pw"))
-        if "ip=" in line:
-            hosts.append(_parse_quoted_assignment(line, "ip"))
-        if "hard=" in line:
-            hard_lines.append(line)
-
-    expected_hard = 'hard="($pw|$ip|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY)"'
+    try:
+        document = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except (ValueError, RecursionError) as exc:
+        raise ScanFailure("INVALID_POLICY") from exc
     if (
-        len(passwords) != 2
-        or len(set(passwords)) != 1
-        or len(hosts) != 2
-        or not hosts[1]
-        or hosts[0] != re.escape(hosts[1])
-        or len(hard_lines) != 1
-        or hard_lines[0] != expected_hard
+        not isinstance(document, dict)
+        or set(document) != {"schema", "literals"}
+        or document["schema"] != LEGACY_POLICY_SCHEMA
+        or not isinstance(document["literals"], list)
     ):
         raise ScanFailure("INVALID_POLICY")
-    return passwords[0], hosts[1]
+    grouped: dict[str, dict[tuple[str, int], set[bytes]]] = {
+        rule: {} for rule in _LEGACY_RULES
+    }
+    seen: set[str] = set()
+    for entry in document["literals"]:
+        if not isinstance(entry, dict) or set(entry) != {
+            "rule",
+            "alphabet",
+            "length",
+            "sha256",
+        }:
+            raise ScanFailure("INVALID_POLICY")
+        rule, alphabet = entry["rule"], entry["alphabet"]
+        length, digest = entry["length"], entry["sha256"]
+        if not (
+            isinstance(rule, str)
+            and rule in grouped
+            and isinstance(alphabet, str)
+            and alphabet in LEGACY_ALPHABETS
+            and type(length) is int
+            and length in _LEGACY_LENGTHS
+            and isinstance(digest, str)
+            and _LEGACY_DIGEST_HEX.fullmatch(digest)
+            and digest not in seen
+        ):
+            raise ScanFailure("INVALID_POLICY")
+        seen.add(digest)
+        grouped[rule].setdefault((alphabet, length), set()).add(bytes.fromhex(digest))
+    credentials, hosts = grouped["legacy-password"], grouped["legacy-host"]
+    if (
+        not credentials
+        or sum(len(digests) for digests in hosts.values()) != 1
+        or {alphabet for alphabet, _ in hosts} != {"ipv4"}
+    ):
+        raise ScanFailure("INVALID_POLICY")
+    return _legacy_matcher(credentials), _legacy_matcher(hosts)
 
 
 def _parse_baseline(data: bytes) -> frozenset[str]:
@@ -840,11 +951,11 @@ def _load_policy(
         baseline_bytes = _read_blob(root, baseline_entry.object_id, candidate_binding)
     except ScanFailure as exc:
         raise ScanFailure("INVALID_POLICY") from exc
-    known_legacy_credential, legacy_host = _parse_policy(
+    legacy_credentials, legacy_host = _parse_legacy_digests(
         _decode_policy_bytes(policy_bytes)
     )
     approved = _parse_baseline(baseline_bytes)
-    return Policy(known_legacy_credential, legacy_host, approved)
+    return Policy(legacy_credentials, legacy_host, approved)
 
 
 def _read_fd_limited(file_descriptor: int) -> bytes:
@@ -2186,12 +2297,13 @@ def _javascript_duplicate_contexts(text: str) -> dict[int, frozenset[tuple[int, 
     return proofs if multiline_valid else {}
 
 
-def _filename_is_sensitive(
-    path: str, known_legacy_credential: str, *, opaque: bool = False
-) -> bool:
+def _filename_is_sensitive(path: str, policy: Policy, *, opaque: bool = False) -> bool:
     """Redact every recognizable credential shape before serializing its path."""
 
-    if known_legacy_credential and known_legacy_credential in path:
+    encoded = path.encode("utf-8")
+    if _legacy_match(encoded, policy.legacy_credentials) or _legacy_match(
+        encoded, policy.legacy_host
+    ):
         return True
     for view in _literal_views(path):
         if (
@@ -2223,11 +2335,11 @@ def _finding(
     rule: str,
     classification: str,
     status: str,
-    known_legacy_credential: str,
+    policy: Policy,
 ) -> Finding:
     """Construct one finding with filename redaction applied."""
 
-    sensitive = _filename_is_sensitive(path, known_legacy_credential)
+    sensitive = _filename_is_sensitive(path, policy)
     report_path = "[redacted-path]" if sensitive else path
     return Finding(
         report_path,
@@ -2280,7 +2392,7 @@ def _classify_literal_view(
                     "environment-fallback",
                     classification,
                     status,
-                    policy.known_legacy_credential,
+                    policy,
                 )
             )
 
@@ -2311,7 +2423,7 @@ def _classify_literal_view(
                 rule,
                 classification,
                 status,
-                policy.known_legacy_credential,
+                policy,
             )
         )
 
@@ -2336,7 +2448,7 @@ def _classify_literal_view(
                     "literal-assignment",
                     classification,
                     status,
-                    policy.known_legacy_credential,
+                    policy,
                 )
             )
     return findings
@@ -2352,7 +2464,8 @@ def _classify_hard_markers(
     """Apply the shared hard-marker rules to one text view."""
 
     findings: set[Finding] = set()
-    if policy.known_legacy_credential and policy.known_legacy_credential in line:
+    encoded = line.encode("utf-8")
+    if _legacy_match(encoded, policy.legacy_credentials):
         findings.add(
             _finding(
                 path,
@@ -2360,10 +2473,10 @@ def _classify_hard_markers(
                 "legacy-password",
                 "credential-candidate",
                 "blocked",
-                policy.known_legacy_credential,
+                policy,
             )
         )
-    if policy.legacy_host and policy.legacy_host in line:
+    if _legacy_match(encoded, policy.legacy_host):
         findings.add(
             _finding(
                 path,
@@ -2371,7 +2484,7 @@ def _classify_hard_markers(
                 "legacy-host",
                 "legacy-host",
                 "allowed" if path in selected_baseline else "blocked",
-                policy.known_legacy_credential,
+                policy,
             )
         )
     if AWS_PATTERN.search(line):
@@ -2382,7 +2495,7 @@ def _classify_hard_markers(
                 "aws-access-key",
                 "credential-candidate",
                 "blocked",
-                policy.known_legacy_credential,
+                policy,
             )
         )
     if PRIVATE_KEY_PATTERN.search(line):
@@ -2393,7 +2506,7 @@ def _classify_hard_markers(
                 "private-key",
                 "credential-candidate",
                 "blocked",
-                policy.known_legacy_credential,
+                policy,
             )
         )
     return findings
@@ -2418,9 +2531,7 @@ def _opaque_filename_is_sensitive(path: str, policy: Policy) -> bool:
         or len(path.encode("utf-8")) > _MAX_OPAQUE_FILENAME_BYTES
     ):
         return True
-    if policy.legacy_host and policy.legacy_host in path:
-        return True
-    return _filename_is_sensitive(path, policy.known_legacy_credential, opaque=True)
+    return _filename_is_sensitive(path, policy, opaque=True)
 
 
 def _classify_opaque_blob(
@@ -2436,12 +2547,9 @@ def _classify_opaque_blob(
         return Finding(report_path, 1, rule, classification, status, origin)
 
     findings = {finding("opaque-asset", "opaque-asset", "blocked")}
-    if (
-        policy.known_legacy_credential
-        and policy.known_legacy_credential.encode("utf-8") in data
-    ):
+    if _legacy_match(data, policy.legacy_credentials):
         findings.add(finding("legacy-password", "credential-candidate", "blocked"))
-    if policy.legacy_host and policy.legacy_host.encode("utf-8") in data:
+    if _legacy_match(data, policy.legacy_host):
         findings.add(
             finding(
                 "legacy-host",
@@ -2494,7 +2602,7 @@ def _classify_blob(
                     "credential-url",
                     classification,
                     status,
-                    policy.known_legacy_credential,
+                    policy,
                 )
             )
 
