@@ -1,0 +1,17 @@
+{
+  "literals": [
+    {
+      "alphabet": "ipv4",
+      "length": 14,
+      "rule": "legacy-host",
+      "sha256": "0c06e392e90637f8694045fc013c7b2a3446714577e861a9a3faaf368eec4c49"
+    },
+    {
+      "alphabet": "visible-ascii",
+      "length": 12,
+      "rule": "legacy-password",
+      "sha256": "1e97c10d30858c9e430e4743d7b36f52144df0a60f673d18a82fbada29b19cc8"
+    }
+  ],
+  "schema": "munbon-legacy-literal-digests/v1"
+}
