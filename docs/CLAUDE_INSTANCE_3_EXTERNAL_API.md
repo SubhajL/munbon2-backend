@@ -9266,7 +9266,7 @@ Perfect! I can see the data API Lambda functions. Let me check one of the prod f
 
 ### User
 Tool result: {
-    "EXTERNAL_API_KEYS": "rid-ms-prod-1234567890abcdef,rid-ms-dev-abcdef1234567890,tmd-weather-123abc456def789,test-key-123",
+    "EXTERNAL_API_KEYS": "<EXTERNAL_API_KEYS>",
     "DB_PORT": "5432",
     "DB_USER": "postgres",
     "STAGE": "prod",

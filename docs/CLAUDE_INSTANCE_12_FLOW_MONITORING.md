@@ -11846,7 +11846,7 @@ Tool result: ./test-direct-connection.sh:    PGPASSWORD='REDACTED' psql -h 43.20
 ./complete-verification.sql:-- Host: 43.209.12.182, Port: 5432, User: postgres, Password: REDACTED
 ./verify-ec2-direct.sh:    psql -h 43.209.12.182 -p 5432 -U postgres -d sensor_data << 'SQL'
 ./services/ros/scripts/migrate-ros-to-ec2-psql.sh:EC2_HOST="43.209.12.182"
-./services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="43.209.12.182",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="rid-ms-prod-1234567890abcdef,rid-ms-dev-abcdef1234567890,tmd-weather-123abc456def789,test-key-123",STAGE="'$STAGE'"}' \
+./services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="43.209.12.182",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="<EXTERNAL_API_KEYS>",STAGE="'$STAGE'"}' \
 
 ### Assistant
 Now I can check the EC2 database with the correct password:

@@ -15064,7 +15064,7 @@ Let me check if there's another password configuration:
 Tool result: ./test-direct-connection.sh:    PGPASSWORD='REDACTED' psql -h 43.209.12.182 -p 5432 -U postgres -d munbon_dev -c "SELECT 'gis.canal_network' as table_name, COUNT(*) FROM gis.canal_network;"
 ./test-direct-connection.sh:    PGPASSWORD='REDACTED' psql -h 43.209.12.182 -p 5432 -U postgres -d sensor_data -c "SELECT 'public.sensor_readings' as table_name, COUNT(*) FROM public.sensor_readings;"
 ./services/ros/scripts/import-ros-final.sh:echo "EC2 Connection: postgresql://postgres:PASSWORD@43.209.12.182:5432/munbon_dev"
-./services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="43.209.12.182",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="rid-ms-prod-1234567890abcdef,rid-ms-dev-abcdef1234567890,tmd-weather-123abc456def789,test-key-123",STAGE="'$STAGE'"}' \
+./services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="43.209.12.182",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="<EXTERNAL_API_KEYS>",STAGE="'$STAGE'"}' \
 ./services/awd-control/docs/testing-water-level-control.md:PGPASSWORD=REDACTED psql -h 43.209.12.182 -U postgres -d db_scada -c "\dt"
 ./services/awd-control/docs/testing-water-level-control.md:PGPASSWORD=REDACTED psql -h 43.209.12.182 -U postgres -d db_scada -c "\d tb_gatelevel_command"
 ./services/awd-control/docs/testing-water-level-control.md:PGPASSWORD=REDACTED psql -h 43.209.12.182 -U postgres -d db_scada -c "
