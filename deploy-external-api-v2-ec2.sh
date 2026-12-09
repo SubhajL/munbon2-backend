@@ -4,6 +4,9 @@
 # from the environment, and the redaction sentinel must never reach a live system.
 if [[ -z "${DB_PASSWORD//[[:space:]]/}" ]]; then echo "DB_PASSWORD must be set and non-blank" >&2; exit 1; fi
 if [[ -z "${MSSQL_PASSWORD//[[:space:]]/}" ]]; then echo "MSSQL_PASSWORD must be set and non-blank" >&2; exit 1; fi
+api_key_char='[0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._~+/=-]'
+api_key_list_pattern="^${api_key_char}+(,${api_key_char}+)*\$"
+if [[ ! "$EXTERNAL_API_KEYS" =~ $api_key_list_pattern ]]; then echo "EXTERNAL_API_KEYS must be comma-separated keys using only A-Z a-z 0-9 . _ ~ + / = -" >&2; exit 1; fi
 case "$DB_PASSWORD" in *ROTATED_DB_PASSWORD*) echo "refusing to deploy the redaction sentinel as a credential" >&2; exit 1;; esac
 
 
@@ -47,7 +50,7 @@ ssh -i $KEY_PATH $EC2_USER@$EC2_HOST "mkdir -p $REMOTE_APP_DIR/src"
 echo ""
 echo "📤 Copying files..."
 scp -i $KEY_PATH services/external-api/package.json $EC2_USER@$EC2_HOST:$REMOTE_APP_DIR/
-scp -i $KEY_PATH services/external-api/src/external-api-v2-ec2-multi-db.js $EC2_USER@$EC2_HOST:$REMOTE_APP_DIR/src/
+scp -i $KEY_PATH services/external-api/src/external-api-v2-ec2-multi-db.js services/external-api/src/external-api-keys.js $EC2_USER@$EC2_HOST:$REMOTE_APP_DIR/src/
 
 # Step 4: Install dependencies and start service
 echo ""
@@ -73,6 +76,9 @@ MSSQL_PORT=1433
 MSSQL_DATABASE=db_scada
 MSSQL_USER=sa
 MSSQL_PASSWORD=${MSSQL_PASSWORD}
+
+# API keys accepted in the X-API-Key header
+EXTERNAL_API_KEYS=${EXTERNAL_API_KEYS}
 
 # Server Port
 PORT=8081
@@ -103,10 +109,7 @@ echo ""
 echo "Base URL: http://$EC2_HOST:8081/api/v1"
 echo ""
 echo "Required Header: X-API-Key"
-echo "Valid API Keys:"
-echo "  - rid-ms-prod-key1 (RID Main System)"
-echo "  - tmd-weather-key2 (Thai Meteorological Department)"
-echo "  - university-key3 (University Research)"
+echo "Valid API Keys: the EXTERNAL_API_KEYS list provided to this deploy"
 echo ""
 echo "💾 Database Sources:"
 echo "  - Water Level & Moisture: TimescaleDB (PostgreSQL)"

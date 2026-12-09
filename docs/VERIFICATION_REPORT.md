@@ -115,7 +115,7 @@ curl -X POST https://[api-id].execute-api.ap-southeast-1.amazonaws.com/dev/api/v
 ```bash
 # Query data from Lambda exposure endpoint  
 curl -X GET https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1/water-level/latest \
-  -H 'X-API-Key: rid-ms-prod-1234567890abcdef'
+  -H 'X-API-Key: <EXTERNAL_API_KEY>'
 ```
 
 ### Check EC2 Services:

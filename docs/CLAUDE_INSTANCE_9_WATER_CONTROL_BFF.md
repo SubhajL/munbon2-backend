@@ -19718,7 +19718,7 @@ It seems the password authentication is failing. Let me check our recent scripts
 
 ### User
 Tool result: /Users/subhajlimanond/dev/munbon2-backend/services/ros/scripts/import-ros-final.sh:echo "EC2 Connection: postgresql://postgres:PASSWORD@${EC2_HOST:-43.208.201.191}:5432/munbon_dev"
-/Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="${EC2_HOST:-43.208.201.191}",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="rid-ms-prod-1234567890abcdef,rid-ms-dev-abcdef1234567890,tmd-weather-123abc456def789,test-key-123",STAGE="'$STAGE'"}' \
+/Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="${EC2_HOST:-<EC2_HOST>}",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="<EXTERNAL_API_KEYS>",STAGE="'$STAGE'"}' \
 /Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:PGPASSWORD=REDACTED psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -c "SELECT version();" > /dev/null 2>&1
 /Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:PGPASSWORD=REDACTED psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "SELECT COUNT(*) FROM tb_site;" > /dev/null 2>&1
 /Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:    SITE_COUNT=$(PGPASSWORD=REDACTED psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -t -c "SELECT COUNT(*) FROM tb_site WHERE stationcode IS NOT NULL;")

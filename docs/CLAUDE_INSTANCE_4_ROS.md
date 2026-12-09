@@ -2929,7 +2929,7 @@ Tool result: /Users/subhajlimanond/dev/munbon2-backend/csv_exports/import_to_ec2
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/src/config/dual-write.config.ts:    password: process.env.EC2_DB_PASSWORD || 'postgres',
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/src/config/dual-write.config.ts:  if (!process.env.EC2_DB_PASSWORD) {
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/src/config/dual-write.config.ts:    errors.push('EC2_DB_PASSWORD is not set');
-/Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="43.209.12.182",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="rid-ms-prod-1234567890abcdef,rid-ms-dev-abcdef1234567890,tmd-weather-123abc456def789,test-key-123",STAGE="'$STAGE'"}' \
+/Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="43.209.12.182",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="<EXTERNAL_API_KEYS>",STAGE="'$STAGE'"}' \
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/.env.ec2:EC2_DB_PASSWORD=REDACTED
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/.env.dual-write:EC2_DB_PASSWORD=REDACTED
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/ENABLE_DUAL_WRITE.md:EC2_DB_PASSWORD=REDACTED
