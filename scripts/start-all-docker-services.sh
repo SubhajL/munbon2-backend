@@ -3,9 +3,9 @@
 # Start all backend services using Docker Compose
 # Connects to EC2 PostgreSQL database at <EC2_HOST>:5432
 
+set -e
 EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 : "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
-set -e
 
 # Colors
 GREEN='\033[0;32m'

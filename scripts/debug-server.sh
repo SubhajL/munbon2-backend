@@ -3,9 +3,9 @@
 # Debug Server Startup Script
 # One-command launch for frontend integration debugging
 
+set -e
 EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 : "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
-set -e
 
 # Colors for output
 GREEN='\033[0;32m'
