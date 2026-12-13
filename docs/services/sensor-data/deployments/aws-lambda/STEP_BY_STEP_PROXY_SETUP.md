@@ -171,10 +171,10 @@ npm run build
 
 ### 4.1 Update environment variables
 ```bash
-# Update Lambda environment
-./update-lambda-env.sh dev
-
-# Or manually in serverless-data-api.yml:
+# Export the rotated EXTERNAL_API_KEYS before `serverless deploy`: when it is unset,
+# serverless-data-api.yml falls back to a compromised key list.
+# Set the proxy environment in serverless-data-api.yml
+# (update-lambda-env-ec2.sh configures the EC2-database variant and would replace these variables):
 environment:
   INTERNAL_API_URL: https://abc123def456.cfargotunnel.com
   INTERNAL_API_KEY: munbon-internal-abc123def456

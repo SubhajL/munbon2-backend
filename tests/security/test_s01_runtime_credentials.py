@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 UNIFIED_API = ROOT / "services/sensor-data/src/unified-api.js"
 SENSOR_ECOSYSTEM = ROOT / "services/sensor-data/ecosystem.config.js"
 EXTERNAL_API = ROOT / "services/external-api/src/external-api-v2-ec2-multi-db.js"
+EXTERNAL_API_SINGLE_DB = ROOT / "services/external-api/src/external-api-v2-ec2.js"
+EXTERNAL_API_SOURCES = (EXTERNAL_API, EXTERNAL_API_SINGLE_DB)
+EXTERNAL_API_KEYS_MODULE = ROOT / "services/external-api/src/external-api-keys.js"
 EXTERNAL_DEPLOYER = ROOT / "deploy-external-api-v2-ec2.sh"
 FREE_TIER = ROOT / "services/sensor-data/deploy-ec2-free.sh"
 ORACLE = ROOT / "services/sensor-data/deploy-oracle-cloud.sh"
@@ -34,11 +37,49 @@ RUNTIME_INPUTS = {
     "TIMESCALE_PASSWORD": "REDACTED",
     "MSSQL_PASSWORD": "[REDACTED]",
 }
+# The last two keys span every character the key alphabet allows.
+SYNTHETIC_API_KEYS = (
+    "s01-syn-key-a",
+    "s01-syn-key-b",
+    "S01.Syn_Key~3+/=",
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+)
+SYNTHETIC_KEY_LIST = ",".join(SYNTHETIC_API_KEYS)
+REJECTED_API_KEYS = (
+    None,
+    "",
+    "s01-syn-key-c",
+    SYNTHETIC_KEY_LIST,
+    "constructor",
+    "toString",
+    "__proto__",
+    "hasOwnProperty",
+)
+MALFORMED_KEY_LISTS = (
+    None,
+    "",
+    "   ",
+    ",",
+    "s01-syn-key-a,",
+    "s01-syn-key-a,,s01-syn-key-b",
+    "s01-syn-key-a, s01-syn-key-b",
+    " s01-syn-key-a",
+    "s01-syn key-a",
+    # dotenv would cut an unquoted value at "#" or strip surrounding quotes.
+    "s01-syn-key-a#x,s01-syn-key-b",
+    '"s01-syn-key-a"',
+    "'s01-syn-key-a'",
+    "`s01-syn-key-a`",
+    # Non-ASCII: a C-locale [:space:] check would pass a no-break space.
+    "s01-syn-kéy-a",
+    "s01-syn-key-a ",
+)
 
 NODE_STUBS = {
     "express": """
 function express() {
-  const app = { use() {}, get() {}, post() {}, put() {}, delete() {},
+  const app = { use() {}, post() {}, put() {}, delete() {},
+    get(...handlers) { (globalThis.__s01Routes = globalThis.__s01Routes || []).push(handlers); },
     listen(...args) { const done = args.find(a => typeof a === 'function'); if (done) done(); return { close() {} }; } };
   return app;
 }
@@ -83,15 +124,40 @@ def _stub_modules(root: Path) -> None:
         (package / "index.js").write_text(source, encoding="utf-8")
 
 
+AUTH_PROBE = """
+require(process.argv[1]);
+const auth = (globalThis.__s01Routes || []).flat().find(
+  (handler) => typeof handler === 'function' && handler.name === 'authenticateApiKey');
+if (!auth) { console.error('authenticateApiKey is not registered on any route'); process.exit(3); }
+const API_KEY_HEADER = 'x-api-key';
+const outcomes = JSON.parse(process.argv[2]).map((probe) => {
+  const outcome = { probe, status: null, next: false };
+  const res = { status(code) { outcome.status = code; return res; }, json() { return res; } };
+  auth({ headers: probe === null ? {} : { [API_KEY_HEADER]: probe } }, res, () => { outcome.next = true; });
+  return outcome;
+});
+process.stdout.write('\\n' + JSON.stringify(outcomes) + '\\n');
+process.exit(0);
+"""
+
+
 def _load(
-    source: Path, tmp_path: Path, env: dict[str, str]
+    source: Path,
+    tmp_path: Path,
+    env: dict[str, str],
+    *,
+    script: str = "require(process.argv[1])",
+    args: tuple[str, ...] = (),
+    siblings: bool = False,
 ) -> subprocess.CompletedProcess:
     _stub_modules(tmp_path)
     target = tmp_path / "src" / source.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
+    for file in sorted(source.parent.iterdir()) if siblings else (source,):
+        if file.is_file():
+            shutil.copyfile(file, target.parent / file.name)
     return subprocess.run(
-        [_node(), "-e", "require(process.argv[1])", str(target)],
+        [_node(), "-e", script, str(target), *args],
         cwd=tmp_path,
         env={"PATH": "/usr/bin:/bin", **env},
         capture_output=True,
@@ -160,23 +226,70 @@ def test_pm2_launchers_take_unified_api_inputs_only_from_the_environment(
     assert json.loads(result.stdout) == []
 
 
+def _external_env(
+    mssql_credential: str | None = RUNTIME_INPUTS["MSSQL_PASSWORD"],
+    api_keys: str | None = SYNTHETIC_KEY_LIST,
+) -> dict[str, str]:
+    optional = (("MSSQL_PASSWORD", mssql_credential), ("EXTERNAL_API_KEYS", api_keys))
+    return dict(
+        [("DB_PASSWORD", "<REDACTED>")]
+        + [(name, value) for name, value in optional if value is not None]
+    )
+
+
 class TestExternalApi:
     def test_loads_when_the_mssql_password_is_provided(self, tmp_path):
-        env = {
-            "DB_PASSWORD": "<REDACTED>",
-            "MSSQL_PASSWORD": RUNTIME_INPUTS["MSSQL_PASSWORD"],
-        }
-        result = _load(EXTERNAL_API, tmp_path, env)
+        result = _load(EXTERNAL_API, tmp_path, _external_env(), siblings=True)
         assert result.returncode == 0
 
     @pytest.mark.parametrize("value", [None, "", "   "])
     def test_fails_closed_without_the_mssql_password(self, tmp_path, value):
-        env = {"DB_PASSWORD": "<REDACTED>"}
-        if value is not None:
-            env["MSSQL_PASSWORD"] = value
-        result = _load(EXTERNAL_API, tmp_path, env)
+        env = _external_env(mssql_credential=value)
+        result = _load(EXTERNAL_API, tmp_path, env, siblings=True)
         assert result.returncode != 0
         assert re.search(r"^Error: .*\bMSSQL_PASSWORD\b", result.stderr, re.M)
+
+
+def _probe_api_keys(
+    source: Path, tmp_path: Path, probes: tuple[str | None, ...]
+) -> list[dict]:
+    result = _load(
+        source,
+        tmp_path,
+        _external_env(),
+        script=AUTH_PROBE,
+        args=(json.dumps(probes),),
+        siblings=True,
+    )
+    if result.returncode != 0:
+        pytest.fail(f"auth probe exited {result.returncode}: {result.stderr[-400:]}")
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+@pytest.mark.parametrize("source", EXTERNAL_API_SOURCES, ids=lambda p: p.stem)
+class TestExternalApiKeys:
+    def test_authenticates_each_configured_key(self, tmp_path, source):
+        outcomes = _probe_api_keys(source, tmp_path, SYNTHETIC_API_KEYS)
+        assert outcomes == [
+            {"probe": key, "status": None, "next": True} for key in SYNTHETIC_API_KEYS
+        ]
+
+    def test_rejects_unconfigured_keys_and_inherited_property_names(
+        self, tmp_path, source
+    ):
+        outcomes = _probe_api_keys(source, tmp_path, REJECTED_API_KEYS)
+        assert outcomes == [
+            {"probe": key, "status": 401, "next": False} for key in REJECTED_API_KEYS
+        ]
+
+    @pytest.mark.parametrize("value", MALFORMED_KEY_LISTS)
+    def test_fails_at_load_without_a_well_formed_key_list(
+        self, tmp_path, source, value
+    ):
+        env = _external_env(api_keys=value)
+        result = _load(source, tmp_path, env, siblings=True)
+        assert result.returncode != 0
+        assert re.search(r"^Error: .*\bEXTERNAL_API_KEYS\b", result.stderr, re.M)
 
 
 RECORDER = """#!{python} -I
@@ -233,8 +346,84 @@ class TestExternalApiDeployer:
             "EC2_HOST": "example.invalid",
             "DB_PASSWORD": "<REDACTED>",
             "MSSQL_PASSWORD": RUNTIME_INPUTS["MSSQL_PASSWORD"],
+            "EXTERNAL_API_KEYS": SYNTHETIC_KEY_LIST,
         }
         return work, env, log
+
+    def _deploy(self, work: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["/bin/bash", EXTERNAL_DEPLOYER.name],
+            cwd=work,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    @pytest.mark.parametrize("value", MALFORMED_KEY_LISTS)
+    def test_refuses_to_deploy_without_a_well_formed_key_list(self, tmp_path, value):
+        work, env, log = self._world(tmp_path)
+        if value is None:
+            del env["EXTERNAL_API_KEYS"]
+        else:
+            env["EXTERNAL_API_KEYS"] = value
+        result = self._deploy(work, env)
+        assert result.returncode != 0
+        assert [r["name"] for r in _records(log) if r["name"] in ("ssh", "scp")] == []
+        assert "EXTERNAL_API_KEYS" in result.stderr
+
+    def test_writes_the_key_list_into_the_remote_env_file_over_ssh_stdin_only(
+        self, tmp_path
+    ):
+        work, env, log = self._world(tmp_path)
+        result = self._deploy(work, env)
+        records = _records(log)
+        env_file = next(
+            record["stdin"]
+            .split("cat > .env << 'ENVFILE'\n", 1)[1]
+            .split("\nENVFILE")[0]
+            for record in records
+            if record["name"] == "ssh" and "cat > .env" in record["stdin"]
+        )
+        env_file_lines = [
+            line
+            for line in env_file.splitlines()
+            if line.startswith("EXTERNAL_API_KEYS=")
+        ]
+        assert result.returncode == 0
+        assert env_file_lines == [f"EXTERNAL_API_KEYS={SYNTHETIC_KEY_LIST}"]
+        assert not any(
+            key in result.stdout + result.stderr for key in SYNTHETIC_API_KEYS
+        )
+        assert not any(
+            key in arg
+            for record in records
+            for arg in record["argv"]
+            for key in SYNTHETIC_API_KEYS
+        )
+
+    def test_copies_the_key_module_to_the_service_directory(self, tmp_path):
+        work, env, log = self._world(tmp_path)
+        result = self._deploy(work, env)
+        copies = {}
+        for record in _records(log):
+            if record["name"] != "scp":
+                continue
+            argv = record["argv"]
+            operands = [
+                arg
+                for index, arg in enumerate(argv)
+                if not arg.startswith("-") and (index == 0 or argv[index - 1] != "-i")
+            ]
+            *sources, destination = operands
+            copies.update((source, destination) for source in sources)
+        service_destination = copies.get(str(EXTERNAL_API.relative_to(ROOT)))
+        assert result.returncode == 0
+        assert service_destination is not None
+        assert copies.get(str(EXTERNAL_API_KEYS_MODULE.relative_to(ROOT))) == (
+            service_destination
+        )
 
     @pytest.mark.parametrize("name", ["MSSQL_PASSWORD", "DB_PASSWORD"])
     @pytest.mark.parametrize("value", [None, "", "   "])

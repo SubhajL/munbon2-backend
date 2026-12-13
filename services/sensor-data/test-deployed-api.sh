@@ -7,8 +7,8 @@ API_GATEWAY_ID="26ikiexzlc"
 STAGE="dev"
 BASE_URL="https://${API_GATEWAY_ID}.execute-api.ap-southeast-1.amazonaws.com/${STAGE}/api/v1/public"
 
-# Test API Keys (replace with actual keys from environment)
-API_KEY="rid-ms-prod-1234567890abcdef"  # Replace with actual key
+API_KEY="${EXTERNAL_API_KEY:?provide one key from the Lambda EXTERNAL_API_KEYS list}"
+case "$API_KEY" in *[!0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._~+/=-]*) echo "EXTERNAL_API_KEY must be one key using only A-Z a-z 0-9 . _ ~ + / = -" >&2; exit 1;; esac
 
 # Get today's date in Buddhist calendar
 YEAR_CE=$(date +%Y)
@@ -32,8 +32,8 @@ test_endpoint() {
     
     # Make request with timing
     start_time=$(date +%s.%N)
-    response=$(curl -s -w "\nHTTP_STATUS:%{http_code}\nTIME_TOTAL:%{time_total}" \
-        -H "X-API-Key: $API_KEY" \
+    response=$(printf 'X-API-Key: %s\n' "$API_KEY" | curl -s -w "\nHTTP_STATUS:%{http_code}\nTIME_TOTAL:%{time_total}" \
+        -H @- \
         "$BASE_URL$endpoint")
     end_time=$(date +%s.%N)
     
@@ -95,7 +95,7 @@ echo "Full API documentation available at:"
 echo "$BASE_URL/../../../ (when Swagger UI is configured)"
 echo ""
 echo "To use in production:"
-echo "1. Replace test API key with production keys"
+echo "1. Export EXTERNAL_API_KEY with a production key"
 echo "2. Configure database connection in Lambda environment"
 echo "3. Set up monitoring with CloudWatch"
 echo "4. Configure custom domain (optional)"

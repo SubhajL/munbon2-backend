@@ -109,19 +109,19 @@ SELECT * FROM moisture_readings ORDER BY time DESC LIMIT 5;
 ### Get Latest Water Level Data:
 ```bash
 curl -X GET https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1/water-level/latest \
-  -H 'X-API-Key: rid-ms-prod-1234567890abcdef'
+  -H 'X-API-Key: <EXTERNAL_API_KEY>'
 ```
 
 ### Get Water Level by Device:
 ```bash
 curl -X GET https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1/water-level/device/WL-TEST-001 \
-  -H 'X-API-Key: rid-ms-prod-1234567890abcdef'
+  -H 'X-API-Key: <EXTERNAL_API_KEY>'
 ```
 
 ### Get Moisture Data:
 ```bash
 curl -X GET https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1/moisture/latest \
-  -H 'X-API-Key: rid-ms-prod-1234567890abcdef'
+  -H 'X-API-Key: <EXTERNAL_API_KEY>'
 ```
 
 ## 5. Troubleshooting

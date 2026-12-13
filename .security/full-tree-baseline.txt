@@ -201,7 +201,6 @@ services/sensor-data/deploy-moisture-fix.sh
 services/sensor-data/deploy-moisture-http-complete.sh
 services/sensor-data/deploy-moisture-to-new-ec2.sh
 services/sensor-data/deploy-to-ec2.sh
-services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh
 services/sensor-data/diagnose-gateway-0001.sh
 services/sensor-data/expert-debugging-strategy.sh
 services/sensor-data/find-gateway-0003-comprehensive.sh

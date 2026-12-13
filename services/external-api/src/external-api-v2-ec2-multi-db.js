@@ -3,6 +3,7 @@ const { Pool } = require('pg');
 const sql = require('mssql');
 const moment = require('moment');
 require('dotenv').config();
+const { requireExternalApiKeys } = require('./external-api-keys');
 
 const app = express();
 
@@ -34,12 +35,7 @@ const mssqlConfig = {
   }
 };
 
-// Valid API Keys (matching External API V2.0 spec)
-const VALID_API_KEYS = {
-  'rid-ms-prod-key1': 'RID Main System',
-  'tmd-weather-key2': 'Thai Meteorological Department',
-  'university-key3': 'University Research'
-};
+const VALID_API_KEYS = requireExternalApiKeys(process.env.EXTERNAL_API_KEYS);
 
 // Active water level sensors (updated based on actual data)
 const ACTIVE_WATER_LEVEL_SENSORS = [
@@ -52,11 +48,10 @@ const ACTIVE_WATER_LEVEL_SENSORS = [
 const authenticateApiKey = (req, res, next) => {
   const apiKey = req.headers['x-api-key'];
   
-  if (!apiKey || !VALID_API_KEYS[apiKey]) {
+  if (!VALID_API_KEYS.has(apiKey)) {
     return res.status(401).json({ error: 'Invalid API key' });
   }
   
-  req.apiKeyOwner = VALID_API_KEYS[apiKey];
   next();
 };
 
