@@ -3841,6 +3841,197 @@ def test_all_gaps_unrelated_watched_namespace_churn_fails_closed(repo: Repositor
     _input_expected_error(_repair_scan(repo, setup), "UNSUPPORTED_ENTRY")
 
 
+# S01-S7-0: directories two or more levels above the repository's folders are
+# compared by identity only; the repository's folders and their parents keep the
+# full timestamped check.
+def test_all_gaps_grandparent_namespace_churn_is_tolerated(repo: Repository):
+    setup = (
+        "original=m._load_policy\n"
+        "def interleave(root,*args,**kwargs):\n"
+        "    policy=original(root,*args,**kwargs)\n"
+        "    p=root.parent.parent/(root.parent.name+'-grandparent-sibling')\n"
+        "    p.mkdir();p.rmdir()\n"
+        "    return policy\n"
+        "m._load_policy=interleave\n"
+    )
+    assert _repair_scan(repo, setup) == (
+        0,
+        {"status": "clean", "findings": [], "errors": []},
+    )
+
+
+def test_all_gaps_replaced_grandparent_still_fails_closed(tmp_path: Path):
+    middle = tmp_path / "outer" / "middle"
+    middle.mkdir(parents=True)
+    repo = Repository(middle / "repo")
+    alternate = tmp_path / "outer-alternate"
+    shutil.copytree(tmp_path / "outer", alternate, symlinks=True)
+    marker = tmp_path / "swap-reached"
+    marker.write_text("0")
+    setup = (
+        "original=m._git_command\n"
+        f"outer=pathlib.Path({str(tmp_path / 'outer')!r})\n"
+        f"alternate=pathlib.Path({str(alternate)!r})\n"
+        f"saved=pathlib.Path({str(tmp_path / 'outer-saved')!r})\n"
+        "def interleave(root,args,**kwargs):\n"
+        "    if 'ls-files' in args and not saved.exists():\n"
+        "        outer.rename(saved);alternate.rename(outer)\n"
+        f"        pathlib.Path({str(marker)!r}).write_text('1')\n"
+        "    return original(root,args,**kwargs)\n"
+        "m._git_command=interleave\n"
+    )
+    result = _repair_scan(repo, setup)
+    assert marker.read_text() == "1"
+    _input_expected_error(result, "UNSUPPORTED_ENTRY")
+
+
+def test_all_gaps_directory_reached_from_the_worktree_stays_strict(
+    repo: Repository, tmp_path: Path
+):
+    (repo.path / ".git").rename(tmp_path / "admin")
+    (repo.path / "nested").mkdir()
+    (repo.path / ".git").write_text("gitdir: nested/../../admin\n")
+    assert repo.scan()[1]["errors"] == []
+    setup = (
+        "original=m._load_policy\n"
+        "def interleave(root,*args,**kwargs):\n"
+        "    policy=original(root,*args,**kwargs)\n"
+        "    p=root/'nested'/'unrelated-nested-entry'\n"
+        "    p.mkdir();p.rmdir()\n"
+        "    return policy\n"
+        "m._load_policy=interleave\n"
+    )
+    _input_expected_error(_repair_scan(repo, setup), "UNSUPPORTED_ENTRY")
+
+
+def test_all_gaps_common_directory_parent_churn_still_fails_closed(
+    repo: Repository, tmp_path: Path
+):
+    linked, _ = _all_gaps_linked(repo, tmp_path)
+    setup = (
+        "original=m._load_policy\n"
+        "def interleave(root,*args,**kwargs):\n"
+        "    policy=original(root,*args,**kwargs)\n"
+        f"    p=pathlib.Path({str(repo.path)!r})/'unrelated-main-worktree-sibling'\n"
+        "    p.mkdir();p.rmdir()\n"
+        "    return policy\n"
+        "m._load_policy=interleave\n"
+    )
+    _input_expected_error(_repair_scan(linked, setup), "UNSUPPORTED_ENTRY")
+
+
+def test_all_gaps_grandparent_mode_change_still_fails_closed(tmp_path: Path):
+    middle = tmp_path / "outer" / "middle"
+    middle.mkdir(parents=True)
+    outer = tmp_path / "outer"
+    orig_mode = outer.stat().st_mode & 0o777
+    new_mode = 0o700 if orig_mode != 0o700 else 0o755
+    repo = Repository(middle / "repo")
+    setup = (
+        "original=m._load_policy\n"
+        f"outer=pathlib.Path({str(outer)!r})\n"
+        "def interleave(root,*args,**kwargs):\n"
+        "    policy=original(root,*args,**kwargs)\n"
+        f"    os.chmod(outer, {new_mode})\n"
+        "    return policy\n"
+        "m._load_policy=interleave\n"
+    )
+    try:
+        _input_expected_error(_repair_scan(repo, setup), "UNSUPPORTED_ENTRY")
+    finally:
+        outer.chmod(orig_mode)
+
+
+def test_all_gaps_standalone_index_pin_relaxes_grandparent(tmp_path: Path):
+    middle = tmp_path / "outer" / "middle"
+    middle.mkdir(parents=True)
+    repo = Repository(middle / "repo")
+    module = _all_gaps_module()
+    index_path = repo.path / ".git" / "index"
+    pin = module._pin_candidate_index(index_path)
+    try:
+        grandparent_sibling = middle / "unrelated-grandparent-sibling"
+        grandparent_sibling.mkdir()
+        grandparent_sibling.rmdir()
+        module._verify_candidate_routing(pin.owner)
+        module._verify_candidate_index(index_path, pin)
+
+        parent_sibling = repo.path / "unrelated-parent-sibling"
+        parent_sibling.mkdir()
+        parent_sibling.rmdir()
+        with pytest.raises(module.ScanFailure) as exc_info:
+            module._verify_candidate_routing(pin.owner)
+        assert exc_info.value.code == "UNSUPPORTED_ENTRY"
+    finally:
+        pin.close()
+
+
+def test_all_gaps_linked_grandparent_revisit_tolerates_churn(tmp_path: Path):
+    from types import SimpleNamespace
+
+    outer = tmp_path / "outer"
+    middle = outer / "middle"
+    middle.mkdir(parents=True)
+    main_repo = Repository(middle / "repo")
+    linked_path = middle / "linked"
+    main_repo.git(
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "linked-grandparent",
+        str(linked_path),
+        main_repo.base,
+    )
+    linked = SimpleNamespace(path=linked_path, policy=main_repo.policy)
+    setup = (
+        "original_read=m._candidate_read_carrier;churned=False\n"
+        f"outer=pathlib.Path({str(outer)!r})\n"
+        "def interleave(carrier,*,gitfile):\n"
+        "    global churned\n"
+        "    result=original_read(carrier,gitfile=gitfile)\n"
+        "    if gitfile and not churned:\n"
+        "        churned=True\n"
+        "        p=outer/'unrelated-revisit-sibling'\n"
+        "        p.mkdir();p.rmdir()\n"
+        "    return result\n"
+        "m._candidate_read_carrier=interleave\n"
+    )
+    assert _repair_scan(linked, setup) == (
+        0,
+        {"status": "clean", "findings": [], "errors": []},
+    )
+
+
+def test_all_gaps_configured_worktree_and_readlink_tolerate_relaxed_parent_churn(
+    tmp_path: Path,
+):
+    outer = tmp_path / "outer"
+    middle = outer / "middle"
+    middle.mkdir(parents=True)
+    repo = Repository(middle / "repo")
+    alias = outer / "configured-root"
+    alias.symlink_to(repo.path, target_is_directory=True)
+    repo.git("config", "core.worktree", str(alias))
+    setup = (
+        "original_cfg=m._candidate_config_value;churned=False\n"
+        f"outer=pathlib.Path({str(outer)!r})\n"
+        "def interleave(root,binding,key,**kwargs):\n"
+        "    global churned\n"
+        "    result=original_cfg(root,binding,key,**kwargs)\n"
+        "    if key=='core.worktree' and not churned:\n"
+        "        churned=True\n"
+        "        p=outer/'unrelated-configured-parent-sibling'\n"
+        "        p.mkdir();p.rmdir()\n"
+        "    return result\n"
+        "m._candidate_config_value=interleave\n"
+    )
+    assert _repair_scan(repo, setup) == (
+        0,
+        {"status": "clean", "findings": [], "errors": []},
+    )
+
+
 @pytest.mark.parametrize(
     "mutant", [False, True], ids=["control", "route-witness-mutant"]
 )
@@ -4949,8 +5140,8 @@ def test_candidate_configured_alias_target_recheck_has_unique_oracle(
     elif mutant == "length-only-guard":
         setup += _all_gaps_mutation(
             "_verify_candidate_routing",
-            "_candidate_readlink(symlink.parent, symlink.name, symlink.state)\n                != symlink.target",
-            "len(_candidate_readlink(symlink.parent, symlink.name, symlink.state))\n                != len(symlink.target)",
+            "_candidate_readlink(\n                    context, symlink.parent, symlink.name, symlink.state\n                )\n                != symlink.target",
+            "len(\n                    _candidate_readlink(\n                        context, symlink.parent, symlink.name, symlink.state\n                    )\n                )\n                != len(symlink.target)",
         )
     result = _repair_scan(repo, setup)
     assert json.loads(marker.read_text()) is True
