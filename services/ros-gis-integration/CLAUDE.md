@@ -28,12 +28,11 @@ for `daily_demand_calculator` + the 2.5 dataset-version and requirement-publicat
 schema/repository locks). The PostgreSQL contract tests under `tests/integration/` skip
 unless their gate env vars name a disposable migrated database
 (`WATER_REQUIREMENT_TEST_POSTGRES_URL` for the repository contract suite,
-`DATASET_VERSION_TEST_POSTGRES_URL` for the immutability/rollback suite). Tracked via a
-scoped `.gitignore` negation (Wave 2.6b).
+`DATASET_VERSION_TEST_POSTGRES_URL` for the immutability/rollback suite).
 
 ## Migrations (Wave 2.5)
-Tracked DDL pairs in `migrations/` (`<id>.up.sql`/`<id>.down.sql`; a scoped negation
-allowlists only those suffixes past the blanket `*.sql` ignore). Commands:
+Tracked DDL pairs in `migrations/` (`<id>.up.sql`/`<id>.down.sql`; tracked normally;
+`*dump*.sql` and `*snapshot*.sql` remain ignored). Commands:
 `python migrations/migrate.py apply|rollback <id>` and `status` — one transaction per
 migration, pair checksum registry in `ros_gis.schema_migrations`, drift refuses on apply
 or rollback, and out-of-order rollback refuses while a later migration is still

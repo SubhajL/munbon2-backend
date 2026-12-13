@@ -1,12 +1,12 @@
 # Munbon backend — implemented architecture and ownership
 
-Updated: 2026-11-02, Asia/Bangkok. [Development completion register](docs/development/DEVELOPMENT_COMPLETION_REGISTER.md) owns current named-scope status; [supersession index](docs/development/PLAN_SUPERSESSION_INDEX.md) preserves historical architecture/plans. [CLAUDE.md](CLAUDE.md) owns development policy.
+Updated: 2026-12-13, Asia/Bangkok. [Development completion register](docs/development/DEVELOPMENT_COMPLETION_REGISTER.md) owns current named-scope status; [supersession index](docs/development/PLAN_SUPERSESSION_INDEX.md) preserves historical architecture/plans. [CLAUDE.md](CLAUDE.md) owns development policy.
 
 This document describes inspected source, not fresh production inventory or permission to operate a system. There is **no root workspace**, root build, Turborepo or pnpm workspace. Services are standalone Node.js/JavaScript/TypeScript and Python applications; historical Go/Java/Kubernetes aspirations are not evidence those service implementations or deployment states exist.
 
 ## Smart Farm ownership boundary
 
-Canonical service: `services/smartfarm-water-control`. Related smart-farm BFF, moisture/weather services remain their own artifacts; verify their current contracts before changing them. `services/smart-farm-water-control` is a legacy directory with one tracked template, not a second implemented control service. P07 owns exact retirement; do not recursively delete ignored files or inspect/copy secrets.
+Canonical service: `services/smartfarm-water-control`. Related smart-farm BFF, moisture/weather services remain their own artifacts; verify their current contracts before changing them. `services/smart-farm-water-control/.env.example` was retired under P07 (zero executable callers; canonical `services/smartfarm-water-control/.env.example` supersedes its non-secret variables), while preserving any local ignored files untouched.
 
 - Node/Express entrypoint: `services/smartfarm-water-control/src/index.js`; services and repositories are under its `src/`.
 - Sensor/outbox database: Timescale/PostgreSQL `sensor_data`, including `water_control_smartfarm.sensor_readings_outbox`. Planning/config/snapshot storage uses the separately configured `munbon_dev` database, including `ros_gis_smartfarm`/smartfarm configuration tables. Follow actual pool ownership; a PostgreSQL trigger cannot cross databases implicitly.
@@ -57,7 +57,7 @@ Irrigation Canal work must not incidentally change Smart Farm source/automatic c
 
 `ops/control-plan-read-local/orchestrate.py` and `run-stage-suite.py` already implement the current ten local stages and LOCAL-RC-1 wrapper. Preserve their exact acceptance/campaign families; do not rebuild them or invoke a nonexistent `aws-inventory` action.
 
-Accepted runtime remains backend `a26c0fd000b0b6da443135ffeadb992eded8fb5b` with frontend `067b3e22401854f8c6d6db42dc0c5c1872fca6f8`. Current backend baseline `2a53090c608331b282e331502ae1ec5851ae9c15` is a later documentation/static-test descendant, not automatically runtime-accepted. P01 performs no fresh guest, DB, queue, browser, production-health or live-gate probe.
+Accepted runtime remains backend `a26c0fd000b0b6da443135ffeadb992eded8fb5b` with frontend `067b3e22401854f8c6d6db42dc0c5c1872fca6f8`. Current backend baseline `99a00692a3343c1207f0c6eb616beb780651b9e7` (after PR #222 S01 source clearance) is a later descendant, not automatically runtime-accepted. No runtime acceptance transfers to a new combined candidate SHA without fresh acceptance.
 
 Use per-service package/venv commands from canonical service guides, with pinned application runtimes. Host Node/Python availability is not permission to replace application-pinned Node/Linux/Python environments. Ports, hosts, credentials, targets and live process inventory must be read from separately authorized current configuration—not copied from historical examples into a new artifact.
 

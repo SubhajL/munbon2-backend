@@ -26,8 +26,8 @@ Gate before PR: `pytest`.
 - Port: `settings.port` (config-driven). DBs: TimescaleDB/Postgres per `src/config`. Calibration data: `src/config/gate_calibrations.json`.
 
 ## Migrations (PR 4.1)
-Tracked DDL pairs in `migrations/` (`<id>.up.sql`/`<id>.down.sql`; scoped .gitignore
-negation past the blanket `*.sql` guard). Commands:
+Tracked DDL pairs in `migrations/` (`<id>.up.sql`/`<id>.down.sql`; tracked normally;
+`*dump*.sql` and `*snapshot*.sql` remain ignored). Commands:
 `python migrations/migrate.py apply|rollback <id>` and `status` — one transaction per
 migration, pair checksums in `flow_monitoring.schema_migrations`, drift refuses apply AND
 rollback, `POSTGRES_URL` only (no default host). `0001_prediction_persistence`:
