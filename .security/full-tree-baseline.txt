@@ -1,5 +1,5 @@
 # Full-tree secret-scan baseline (Wave 1.11).
-# Files known to carry the legacy production IP (43.208[.]201[.]191 — bracketed here so the diff gate never matches this header) from before the
+# Files known to carry the legacy production IP (matched by digest via .security/legacy-literal-digests.json) from before the
 # remediation. The full-tree scan FAILS on any file NOT in this list. Shrink this
 # list as files are cleaned; it must reach zero after the E2 history purge and the
 # infra move off the leaked host. NEVER add a newly introduced carrier to silence
