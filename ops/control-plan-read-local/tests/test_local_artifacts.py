@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -111,7 +112,20 @@ def test_workflow_contract_ignores_commented_or_mis_scoped_values():
 
 
 def test_full_tree_baseline_lists_scheduler_legacy_ip_carrier():
-    legacy_ip = "43.208." "201.191"
+    scanner_path = REPO_ROOT / "tools/security/scan_tracked_secrets.py"
+    spec = importlib.util.spec_from_file_location(
+        "s01_scan_tracked_secrets", scanner_path
+    )
+    assert spec is not None and spec.loader is not None
+    scanner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = scanner
+    spec.loader.exec_module(scanner)
+
+    _, host_matcher = scanner._parse_legacy_digests(
+        (REPO_ROOT / ".security/legacy-literal-digests.json").read_text(
+            encoding="utf-8"
+        )
+    )
     carrier_path = (
         "services/scheduler/coding-logs/"
         "2026-07-18 Impl (pr-4-4a-2-runtime-readiness).md"
@@ -124,7 +138,7 @@ def test_full_tree_baseline_lists_scheduler_legacy_ip_carrier():
         if line and not line.startswith("#")
     }
 
-    if legacy_ip in (REPO_ROOT / carrier_path).read_text(encoding="utf-8"):
+    if scanner._legacy_match((REPO_ROOT / carrier_path).read_bytes(), host_matcher):
         assert carrier_path in baseline
 
 
