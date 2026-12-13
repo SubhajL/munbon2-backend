@@ -93,7 +93,7 @@ munbon2-backend/
 ├── shared/{nodejs,python,typescript-common}/   # shared libs
 ├── infra/pm2/                     # PM2 ecosystem configs
 ├── .github/workflows/             # CI (mostly manual/disabled)
-├── docs/                          # documentation (git-ignored by a blanket docs/ rule — see .gitignore)
+├── docs/                          # documentation (tracked normally; narrow local hygiene/secret guards remain in .gitignore)
 └── CLAUDE.md                      # this file
 ```
 

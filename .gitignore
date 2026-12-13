@@ -97,11 +97,9 @@ credentials
 .aws-credentials
 
 # Database credentials and dumps
-*.sql
-!services/bff-water-planning/migrations/
-!services/bff-water-planning/migrations/009_crop_registry.sql
-!services/bff-water-planning/migrations/010_planning_depth_submissions.sql
-!services/bff-water-planning/migrations/manifest.json
+*dump*.sql
+*snapshot*.sql
+**/tests/**/*.sql
 *.dump
 *.bak
 *.backup
@@ -112,6 +110,7 @@ db-config.json
 # Secrets and credentials
 secrets/
 credentials/
+credentials*
 *.secret
 secrets.yml
 secrets.yaml
@@ -120,6 +119,7 @@ config.local.js
 config.local.json
 settings.local.json
 *.local
+*.local.*
 
 # Temporary security file
 EXPOSED_CREDENTIALS_LIST.md
@@ -129,6 +129,7 @@ EXPOSED_CREDENTIALS_LIST.md
 
 # Kubernetes
 *.kubeconfig
+*kubeconfig*
 /k3s-kubeconfig.yaml
 
 # Logs
@@ -216,19 +217,6 @@ samconfig.toml
 # Environment backups
 .env-backups/
 
-# GitHub workflows (if private)
-.github/
-# ...but keep the control-plane hardening CI workflow tracked (PR 4.4a-3) despite
-# the blanket .github/ ignore above. Re-including a nested file requires
-# re-admitting each parent directory, then re-excluding its other contents. These
-# are ROOT-ANCHORED (leading slash) so ONLY this repo-root workflow becomes
-# trackable and nested service-level .github/ dirs stay ignored.
-!/.github/
-/.github/*
-!/.github/workflows/
-/.github/workflows/*
-!/.github/workflows/control-plane-hardening-tests.yml
-
 # Roo framework
 .roo/
 
@@ -247,9 +235,6 @@ csv_exports/
 # Debug utilities
 debug-utils/
 
-# Documentation (if auto-generated)
-docs/
-
 # Application logs (already included above but adding for clarity)
 logs/
 
@@ -259,15 +244,9 @@ k8s/
 # Mobile applications
 mobile-apps/
 
-# Scripts (if private)
-scripts/
-# flow-monitoring keeps provenance/generator scripts tracked (Wave 1.8)
-!services/flow-monitoring/scripts/
-
 # Only the approved, content-addressed SCADA workbook is a tracked build input.
 services/flow-monitoring/data/sources/scada/*
 !services/flow-monitoring/data/sources/scada/SCADA Section Detailed Information 2026-07-14 V2.0 SL.xlsx
-!services/flow-monitoring/scripts/**
 
 # ROS-GIS pins the approved hybrid section-master workbook by content hash.
 !services/ros-gis-integration/data/sources/
@@ -285,129 +264,53 @@ test-hooks/
 # Test environment
 test-env/
 
-# Tests (if you don't want to share test files)
-tests/
-# Track the auth JWT-issuer security regression test past the blanket tests/ ignore.
-!services/auth/tests/
-!services/auth/tests/token-signer.test.js
-# Track the control-plan local acceptance harness tests past the same blanket
-# ignore. These are the ONLY oracles for the acceptance stages; force-adding them
-# individually is not enough, because the path stays ignored and any future file
-# added here would silently drop out of the commit.
-!ops/control-plan-read-local/tests/
-!ops/control-plan-read-local/tests/*
-
 # Python virtual environments
 venv/
 venv_aos_export/
 
 # Claude session logs
-docs/claude-sessions/
+docs/claude-sessions/*
 !docs/claude-sessions/README.md
 # Local UI scratch files
 frontend-test.html
 
-# Track hand-authored flow-monitoring remediation docs (exception to docs/ ignore above)
-!services/flow-monitoring/docs/
-services/flow-monitoring/docs/*
-!services/flow-monitoring/docs/remediation/
-!services/flow-monitoring/docs/remediation/**
-
-# Track the flow-monitoring test suite (exception to the blanket tests/ ignore above)
-!services/flow-monitoring/tests/
-!services/flow-monitoring/tests/**
-
-# Track the bff-water-planning test suite (Wave 2.6a boot-restoration gate)
-!services/bff-water-planning/tests/
-!services/bff-water-planning/tests/**
-
-# Track the ros-gis-integration test suite (Wave 2.6b fail-closed gate)
-!services/ros-gis-integration/tests/
-!services/ros-gis-integration/tests/**
-
-# Track the ros test suite (rid-calendar conformance). Without this the blanket
-# tests/ rule above silently drops the JS half of the cross-language contract,
-# leaving the drift oracle absent for everyone but its author.
-!services/ros/tests/
-!services/ros/tests/**
-# Re-assert the credential guards INSIDE the re-included tests tree
-# (last-match-wins: the negation above would otherwise make secret-shaped
-# files trackable — this repo has committed-credential history).
-services/ros/tests/**/.env*
-services/ros/tests/**/*.pem
-services/ros/tests/**/*.key
-services/ros/tests/**/*.sql
-services/ros/tests/**/credentials*
-services/ros/tests/**/*.local.js
-
-# Track ros-gis-integration schema migrations (Wave 2.5 dataset-version parent).
-# Exact allowlist exception to the blanket *.sql credential guard above.
-!services/ros-gis-integration/migrations/
-services/ros-gis-integration/migrations/*
-!services/ros-gis-integration/migrations/__init__.py
-!services/ros-gis-integration/migrations/migrate.py
-!services/ros-gis-integration/migrations/*.up.sql
-!services/ros-gis-integration/migrations/*.down.sql
-
-# Track flow-monitoring schema migrations (PR 4.1 prediction persistence).
-# Exact allowlist exception to the blanket *.sql credential guard above.
-!services/flow-monitoring/migrations/
-services/flow-monitoring/migrations/*
-!services/flow-monitoring/migrations/__init__.py
-!services/flow-monitoring/migrations/migrate.py
-!services/flow-monitoring/migrations/*.up.sql
-!services/flow-monitoring/migrations/*.down.sql
-
-# Track the scheduler test suite normally (PR 4.2 foundation) — it was
-# partially force-staged under the blanket tests/ rule above.
-!services/scheduler/tests/
-!services/scheduler/tests/**
-!services/scheduler/pytest.ini
-# scripts: EXACT allowlist (the two ops probes) — a blanket scripts/**
-# re-include would strip the credential guards below.
-!services/scheduler/scripts/
-services/scheduler/scripts/*
-!services/scheduler/scripts/ops/
-services/scheduler/scripts/ops/*
-!services/scheduler/scripts/ops/ec2_connection_probe.py
-!services/scheduler/scripts/ops/ec2_scheduler_api_probe.py
-# Re-assert the credential guards INSIDE the re-included tests tree
-# (last-match-wins: the negation above would otherwise make secret-shaped
-# files trackable — this repo has committed-credential history).
-services/scheduler/tests/**/.env*
-services/scheduler/tests/**/*.pem
-services/scheduler/tests/**/*.key
-services/scheduler/tests/**/*.sql
-
-# Track scheduler schema migrations (PR 4.2 runner; pairs arrive with their
-# consuming PRs). Exact allowlist exception to the blanket *.sql guard above.
-!services/scheduler/migrations/
-services/scheduler/migrations/*
-!services/scheduler/migrations/__init__.py
-!services/scheduler/migrations/migrate.py
-!services/scheduler/migrations/*.up.sql
-!services/scheduler/migrations/*.down.sql
-
-# P01 completion records and test register.
-!/docs/
-/docs/*
-!/docs/development/
-/docs/development/*
-!/docs/development/DEVELOPMENT_COMPLETION_REGISTER.md
-!/docs/development/PLAN_SUPERSESSION_INDEX.md
-
-!/tests/
-/tests/*
-!/tests/planning/
-/tests/planning/*
-!/tests/planning/test_completion_register.py
-
-# Track the exact root security scanner regression test past the blanket
-# tests/ rule above, while preserving the surrounding test-tree guard.
-!/tests/security/
-/tests/security/*
-!/tests/security/test_scan_tracked_secrets.py
-/tests/security/test_scan_tracked_secrets.py/**
+# Narrow hygiene guards for local-only personal/remote-access/binary/legacy-untracked files & nested service .github dirs
+/docs/.todos-cache
+/docs/Anydesk.md
+/docs/TAILSCALE_SCADA_SUBNET_ROUTER.md
+/docs/**/*.jpg
+/docs/**/*.xlsx
+/docs/งาน IOT/
+/docs/test-venv/
+/docs/mb2-devlogs.md
+/docs/munbon2-scada-devlogs.md
+/docs/development/ .md
+/docs/development/*-devlog.md
+/docs/development/CODEBASE_REVIEW_*.md
+/scripts/setup-windows-remote-access.ps1
+/scripts/populate-munbon-areas.sh
+/services/*/.github/
+/services/bff-water-planning/scripts/deploy-docker-ec2*.sh
+/services/bff-water-planning/scripts/deploy-simple-ec2.sh
+/services/bff-water-planning/scripts/deploy_bff_service.sh
+/services/bff-water-planning/scripts/quick-deploy-ec2.sh
+/services/bff-water-planning/scripts/run-weekly-demand-migrations.sh
+/services/bff-water-planning/scripts/test-port-access.sh
+/services/bff-water-planning/scripts/update-security-group*.sh
+/services/bff-water-planning/scripts/update-to-v2-calculator.sh
+/services/bff-water-planning/scripts/test-asyncpg-connection.py
+/services/bff-water-planning/scripts/test_water_level_subtraction.py
+/services/bff-water-control/scripts/
+/services/bff-water-control/docs/
+/services/bff-water-planning/src/tests/
+/services/water-simulation/tests/
+/services/smartfarm-water-control/docs/BASELINE-WATER-DEMANDS.md
+/services/smartfarm-water-control/docs/INTEGRATION-TEST-MIGRATION.md
+/services/smartfarm-water-control/docs/MIGRATION-TO-PLOT-CONFIGURATIONS.md
+/services/smartfarm-water-control/docs/SYSTEM-STATUS-AND-THRESHOLDS.md
+/services/smartfarm-water-control/scripts/complete-migration-to-munbon-dev.js
+/services/smartfarm-water-control/scripts/migrate-schemas-direct.js
+/services/smartfarm-water-control/tests/services/waterPlanningService.spec.js
 
 # Compiled python artifacts must never be tracked, even inside re-included trees
 # (gitignore is last-match-wins; keep these at the END of the file). Wave 1.8.

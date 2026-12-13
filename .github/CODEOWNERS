@@ -1,0 +1,6 @@
+# Guard CI gate definitions and security policy against unreviewed PR edits (M-4).
+/.github/workflows/ @SubhajL
+/.security/         @SubhajL
+/.github/CODEOWNERS @SubhajL
+/tools/security/    @SubhajL
+/tests/security/    @SubhajL
