@@ -5,7 +5,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.deps import get_db, get_current_user, get_redis
+from core.deps import (
+    get_db,
+    get_current_user,
+    get_redis,
+    require_field_team,
+    require_operator,
+    require_supervisor,
+)
 from core.redis import RedisClient
 from core.logger import get_logger
 from models.schedule import WeeklySchedule, ScheduledOperation
@@ -20,7 +27,11 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.post("/generate", response_model=ScheduleResponse)
+@router.post(
+    "/generate",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_operator)],
+)
 async def generate_schedule(
     request: ScheduleGenerateRequest,
     db: AsyncSession = Depends(get_db),
@@ -83,7 +94,11 @@ async def generate_schedule(
         )
 
 
-@router.get("/{schedule_id}", response_model=ScheduleResponse)
+@router.get(
+    "/{schedule_id}",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_field_team)],
+)
 async def get_schedule(
     schedule_id: UUID,
     include_operations: bool = Query(True, description="Include detailed operations"),
@@ -114,7 +129,11 @@ async def get_schedule(
     return ScheduleResponse.from_orm(schedule)
 
 
-@router.get("/week/{week_number}/{year}", response_model=ScheduleResponse)
+@router.get(
+    "/week/{week_number}/{year}",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_field_team)],
+)
 async def get_schedule_by_week(
     week_number: int = Path(..., ge=1, le=53),
     year: int = Path(..., ge=2024, le=2030),
@@ -150,7 +169,11 @@ async def get_schedule_by_week(
     return ScheduleResponse.from_orm(schedule)
 
 
-@router.get("/", response_model=List[ScheduleSummary])
+@router.get(
+    "/",
+    response_model=List[ScheduleSummary],
+    dependencies=[Depends(require_field_team)],
+)
 async def list_schedules(
     status: Optional[str] = Query(None, description="Filter by status"),
     year: Optional[int] = Query(None, description="Filter by year"),
@@ -180,7 +203,11 @@ async def list_schedules(
     return [ScheduleSummary.from_orm(s) for s in schedules]
 
 
-@router.post("/{schedule_id}/approve", response_model=ScheduleResponse)
+@router.post(
+    "/{schedule_id}/approve",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_supervisor)],
+)
 async def approve_schedule(
     schedule_id: UUID,
     db: AsyncSession = Depends(get_db),
@@ -227,7 +254,11 @@ async def approve_schedule(
         )
 
 
-@router.post("/{schedule_id}/activate", response_model=ScheduleResponse)
+@router.post(
+    "/{schedule_id}/activate",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_supervisor)],
+)
 async def activate_schedule(
     schedule_id: UUID,
     db: AsyncSession = Depends(get_db),
@@ -295,7 +326,11 @@ async def activate_schedule(
     return ScheduleResponse.from_orm(schedule)
 
 
-@router.patch("/{schedule_id}", response_model=ScheduleResponse)
+@router.patch(
+    "/{schedule_id}",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_operator)],
+)
 async def update_schedule(
     schedule_id: UUID,
     update_data: ScheduleUpdate,
@@ -334,7 +369,10 @@ async def update_schedule(
     return ScheduleResponse.from_orm(schedule)
 
 
-@router.delete("/{schedule_id}")
+@router.delete(
+    "/{schedule_id}",
+    dependencies=[Depends(require_supervisor)],
+)
 async def delete_schedule(
     schedule_id: UUID,
     db: AsyncSession = Depends(get_db),
@@ -365,7 +403,11 @@ async def delete_schedule(
     return {"message": f"Schedule {schedule_id} deleted successfully"}
 
 
-@router.post("/{schedule_id}/clone", response_model=ScheduleResponse)
+@router.post(
+    "/{schedule_id}/clone",
+    response_model=ScheduleResponse,
+    dependencies=[Depends(require_operator)],
+)
 async def clone_schedule(
     schedule_id: UUID,
     target_week: int = Query(..., ge=1, le=53),

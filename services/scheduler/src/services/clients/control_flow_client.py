@@ -248,14 +248,25 @@ class _SnapshotMirror(_Mirror):
     commandability_approval: Optional[_CommandabilityApprovalMirror] = None
 
 
+_FLOW_INTERNAL_HEADER = "X-Munbon-Internal-Token"
+
+
 class ControlFlowClient:
     def __init__(
         self,
         base_url: str,
         client: Optional[httpx.AsyncClient] = None,
+        internal_auth: Optional[str] = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._client = client or httpx.AsyncClient(timeout=_TIMEOUT)
+        stripped = internal_auth.strip() if isinstance(internal_auth, str) else ""
+        self._internal_auth: Optional[str] = stripped or None
+
+    def _request_headers(self) -> Optional[dict[str, str]]:
+        if self._internal_auth is None:
+            return None
+        return {_FLOW_INTERNAL_HEADER: self._internal_auth}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -264,7 +275,7 @@ class ControlFlowClient:
         """Return (exact response text, validated mirror dump)."""
         url = f"{self._base_url}/api/v1/control/model-snapshots"
         try:
-            response = await self._client.post(url)
+            response = await self._client.post(url, headers=self._request_headers())
         except httpx.RequestError as error:
             raise UpstreamUnavailableError(
                 f"flow-monitoring is unreachable: {error}"
@@ -366,7 +377,9 @@ class ControlFlowClient:
         fail-closed contract violation — never a silently-trusted reference."""
         url = f"{self._base_url}/api/v1/control/predictions"
         try:
-            response = await self._client.post(url, json=request_document)
+            response = await self._client.post(
+                url, json=request_document, headers=self._request_headers()
+            )
         except httpx.RequestError as error:
             raise UpstreamUnavailableError(
                 f"flow-monitoring is unreachable: {error}"

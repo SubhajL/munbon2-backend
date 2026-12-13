@@ -138,7 +138,15 @@ logger = get_logger(__name__)
 
 async def get_control_plan_service(request: Request):
     ros_client = RosGisRequirementsClient(settings.ros_gis_url)
-    flow_client = ControlFlowClient(settings.flow_monitoring_url)
+    flow_auth = (
+        settings.flow_monitoring_internal_auth.get_secret_value()
+        if settings.flow_monitoring_internal_auth is not None
+        else None
+    )
+    flow_client = ControlFlowClient(
+        settings.flow_monitoring_url,
+        internal_auth=flow_auth,
+    )
     try:
         yield ControlPlanDraftService(
             ros_client=ros_client,

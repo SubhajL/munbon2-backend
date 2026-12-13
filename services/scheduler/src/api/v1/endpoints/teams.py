@@ -7,7 +7,13 @@ from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core.deps import get_db, get_current_user, get_redis
+from core.deps import (
+    get_db,
+    get_current_user,
+    get_redis,
+    require_admin,
+    require_field_team,
+)
 from core.redis import RedisClient
 from core.logger import get_logger
 from models.schedule import FieldTeam, FieldInstruction, ScheduledOperation
@@ -20,7 +26,11 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.post("/", response_model=TeamResponse)
+@router.post(
+    "/",
+    response_model=TeamResponse,
+    dependencies=[Depends(require_admin)],
+)
 async def create_team(
     team_data: TeamCreate,
     db: AsyncSession = Depends(get_db),
@@ -50,7 +60,11 @@ async def create_team(
     return TeamResponse.from_orm(team)
 
 
-@router.get("/", response_model=List[TeamResponse])
+@router.get(
+    "/",
+    response_model=List[TeamResponse],
+    dependencies=[Depends(require_field_team)],
+)
 async def list_teams(
     is_active: Optional[bool] = Query(None),
     zone: Optional[str] = Query(None),
@@ -75,7 +89,11 @@ async def list_teams(
     return [TeamResponse.from_orm(team) for team in teams]
 
 
-@router.get("/{team_id}", response_model=TeamResponse)
+@router.get(
+    "/{team_id}",
+    response_model=TeamResponse,
+    dependencies=[Depends(require_field_team)],
+)
 async def get_team(
     team_id: str,
     db: AsyncSession = Depends(get_db),
@@ -98,7 +116,11 @@ async def get_team(
     return TeamResponse.from_orm(team)
 
 
-@router.patch("/{team_id}", response_model=TeamResponse)
+@router.patch(
+    "/{team_id}",
+    response_model=TeamResponse,
+    dependencies=[Depends(require_admin)],
+)
 async def update_team(
     team_id: str,
     update_data: TeamUpdate,
@@ -132,7 +154,11 @@ async def update_team(
     return TeamResponse.from_orm(team)
 
 
-@router.get("/{team_id}/instructions/{date}", response_model=Dict[str, Any])
+@router.get(
+    "/{team_id}/instructions/{date}",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_team_instructions(
     team_id: str,
     date: date,
@@ -208,7 +234,11 @@ async def get_team_instructions(
         }
 
 
-@router.get("/{team_id}/assignments", response_model=List[TeamAssignment])
+@router.get(
+    "/{team_id}/assignments",
+    response_model=List[TeamAssignment],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_team_assignments(
     team_id: str,
     start_date: Optional[date] = Query(None),
@@ -281,7 +311,11 @@ async def get_team_assignments(
     return assignments
 
 
-@router.get("/{team_id}/performance", response_model=TeamPerformance)
+@router.get(
+    "/{team_id}/performance",
+    response_model=TeamPerformance,
+    dependencies=[Depends(require_field_team)],
+)
 async def get_team_performance(
     team_id: str,
     period_days: int = Query(30, ge=1, le=365),
@@ -370,7 +404,11 @@ async def get_team_performance(
     )
 
 
-@router.post("/{team_id}/location", response_model=Dict[str, str])
+@router.post(
+    "/{team_id}/location",
+    response_model=Dict[str, str],
+    dependencies=[Depends(require_field_team)],
+)
 async def update_team_location(
     team_id: str,
     location: TeamLocation,
@@ -406,7 +444,11 @@ async def update_team_location(
     return {"message": "Location updated successfully"}
 
 
-@router.get("/{team_id}/location", response_model=Optional[TeamLocation])
+@router.get(
+    "/{team_id}/location",
+    response_model=Optional[TeamLocation],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_team_location(
     team_id: str,
     redis: RedisClient = Depends(get_redis),
@@ -423,7 +465,11 @@ async def get_team_location(
     return TeamLocation(**location_data)
 
 
-@router.post("/{team_id}/photo", response_model=Dict[str, str])
+@router.post(
+    "/{team_id}/photo",
+    response_model=Dict[str, str],
+    dependencies=[Depends(require_field_team)],
+)
 async def upload_team_photo(
     team_id: str,
     file: UploadFile = File(...),

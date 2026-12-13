@@ -10,12 +10,32 @@ from core.logger import get_logger
 logger = get_logger(__name__)
 
 
+_FLOW_INTERNAL_HEADER = "X-Munbon-Internal-Token"
+
+
 class FlowMonitoringClient(BaseServiceClient):
     """Client for Flow Monitoring Service"""
     
-    def __init__(self):
+    def __init__(self, internal_auth: Optional[str] = None):
+        if internal_auth is None:
+            auth_cfg = getattr(settings, "flow_monitoring_internal_auth", None)
+            raw_auth = (
+                auth_cfg.get_secret_value()
+                if auth_cfg is not None
+                else None
+            )
+        else:
+            raw_auth = internal_auth
+        stripped = raw_auth.strip() if isinstance(raw_auth, str) else ""
+        self._internal_auth: Optional[str] = stripped or None
         super().__init__(settings.flow_monitoring_url, "FlowMonitoring")
         self.ws_url = settings.flow_monitoring_url.replace("http://", "ws://").replace("https://", "wss://")
+
+    def _get_default_headers(self) -> Dict[str, str]:
+        headers = super()._get_default_headers()
+        if self._internal_auth is not None:
+            headers[_FLOW_INTERNAL_HEADER] = self._internal_auth
+        return headers
     
     
     async def calculate_gate_flow(

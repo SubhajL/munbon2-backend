@@ -113,13 +113,13 @@ except DeviceCapabilityConfigError as error:
 # Add middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.allowed_origins,
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 # Bounded request id so approval evidence can capture a safe correlation id.
-# (The fail-open AuthMiddleware is intentionally NOT wired.)
+# (Legacy fail-open AuthMiddleware has been deleted.)
 app.add_middleware(RequestIDMiddleware)
 
 
