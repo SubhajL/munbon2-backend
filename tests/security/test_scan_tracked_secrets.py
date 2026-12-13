@@ -5996,3 +5996,235 @@ def test_run_results_are_not_shared_between_groups_of_equal_shape():
     line = LEGACY_HOST.encode()
     found = (module._legacy_match(line, credentials), module._legacy_match(line, host))
     assert found == (False, True)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "db_password" '="${DB_PASSWORD' ':?set DB_PASSWORD}"\n',
+        "api_token" '="${API_TOKEN' '?missing API_TOKEN}"\n',
+        "db_password" '="${DB_PASSWORD' ':?}"\n',
+        "api_token" '="${API_TOKEN' '?}"\n',
+        "db_password" "='${DB_PASSWORD" ":?set DB_PASSWORD}'\n",
+        "export PGPASSWORD" '="${PGPASSWORD' ':?Set PGPASSWORD before running}"\n',
+        "lambda_db_password"
+        '="${EC2_DB_PASSWORD'
+        ":?EC2_DB_PASSWORD"
+        ': provide the approved credential}"\n',
+        "EC2_PASS"
+        '="${EC2_DB_PASSWORD'
+        ":?EC2_DB_PASSWORD"
+        ': provide the approved credential}"\n',
+        "cred" '="${DB_PASSWORD' ':?}"\n',
+        ': "${DB_PASSWORD' ':?set DB_PASSWORD in the environment}"\n',
+        ': "${POSTGRES_PASSWORD' ":?POSTGRES_PASSWORD" ': provide credential}"\n',
+        ": ${DB_PASSWORD" ":?set DB_PASSWORD}\n",
+        ": ${DB_PASSWORD" ":?}\n",
+        ": ${DB_PASSWORD" ":?set DB_PASSWORD} # required\n",
+        "client --" "pass" 'word "${DB_PASSWORD' ':?set DB_PASSWORD}"\n',
+        "db_password"
+        '="${DB_PASSWORD'
+        ":?set DB_PASSWORD via env, not --"
+        'password arg}"\n',
+        ': "${DB_PASSWORD' ":?do not pass --" 'password value}"\n',
+        ": ${DB_PASSWORD" ":?do not pass -" "P flag}\n",
+        "db_password" '="${DB_PASSWORD' ":?use --" "password" '=value}"\n',
+    ],
+    ids=[
+        "secret-lhs-dq-msg",
+        "secret-lhs-dq-qmark-msg",
+        "secret-lhs-dq-empty",
+        "secret-lhs-dq-qmark-empty",
+        "secret-lhs-sq-msg",
+        "export-secret-lhs",
+        "secret-lhs-key-colon-msg",
+        "non-secret-lhs-dq-msg",
+        "non-secret-lhs-dq-empty",
+        "colon-dq-msg",
+        "colon-dq-key-colon-msg",
+        "colon-unquoted-msg",
+        "colon-unquoted-empty",
+        "colon-unquoted-comment",
+        "cli-flag-dq-msg",
+        "secret-lhs-cli-flag-in-msg",
+        "colon-dq-cli-flag-in-msg",
+        "colon-unquoted-cli-flag-in-msg",
+        "secret-lhs-cli-eq-in-msg",
+    ],
+)
+def test_required_input_expansion_is_environment_only(repo: Repository, source: str):
+    repo.put("script.sh", source)
+    repo.commit()
+    code, report = repo.scan()
+    assert code == 0
+    assert report["findings"] == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "db_password" '="${DB_PASSWORD' ':-set DB_PASSWORD}"\n',
+        "db_password" '="${DB_PASSWORD' ':?secret123}"\n',
+        "api_token" '="${API_TOKEN' '?missing}"\n',
+        "EC2_PASS" '="${EC2_DB_PASSWORD' ':?secret123}"\n',
+        ': "${DB_PASSWORD' ':?secret123}"\n',
+        ": ${DB_PASSWORD" ":?secret123}\n",
+        "db_password" '="${DB_PASSWORD' ':?set $(cat secret)}"\n',
+        "db_password" '="${DB_PASSWORD' ':?set `id`}"\n',
+        "db_password" '="${DB_PASSWORD' ":?set 'secret'}\"\n",
+        "db_password" '="${DB_PASSWORD' ':?set \\secret}"\n',
+        "db_password" '="${DB_PASSWORD' ':?set {secret}}"\n',
+        "db_password" '="${DB_PASSWORD' ':?set DB_PASSWORD}tail"\n',
+        "EC2_PASS" '="${EC2_DB_PASSWORD' ':?set DB_PASSWORD}tail"\n',
+        "db_password" '="${DB_PASSWORD' ':?set DB_PASSWORD}"tail\n',
+        "DB_PASSWORD" "=${DB_PASSWORD" ":?set DB_PASSWORD}\n",
+        ": ${DB_PASSWORD" ":?set DB_PASSWORD} extra\n",
+        ': "${DB_PASSWORD' ':?set DB_PASSWORD}"; ' "api_key" '="' + CANARY + '"\n',
+        ": ${DB_PASSWORD" ":?set DB_PASSWORD} # " "password" '="' + CANARY + '"\n',
+        "db_password" '=" ${DB_PASSWORD' ':?set DB_PASSWORD}"\n',
+        "DB_PASSWORD" "=${DB_PASSWORD" ":?}\n",
+        "postgresql" "://user:${DB_PASSWORD" ":?}@db.remote.invalid/data\n",
+        "postgresql" "://user:${FOO" ":?}@db.remote.invalid/data\n",
+        "postgresql" "://user:${DB_PASSWORD" ":?secret123}@db.remote.invalid/data\n",
+        "db_password" '="${DB_PASSWORD' ':? secret123}"\n',
+        "db_password" '="${DB_PASSWORD' ':?secret123 }"\n',
+        ': "${DB_PASSWORD' ':? secret123}"\n',
+        ": ${DB_PASSWORD" ":?secret123 }\n",
+        "db_password" '="${DB_PASSWORD' ':?secret123\u00a0}"\n',
+        "db_password" '="${DB_PASSWORD' ':?secret123\x0b}"\n',
+        ': "${DB_PASSWORD' ":?EC2_DB_PASSWORD" ': set}"#tail\n',
+        ": ${DB_PASSWORD" ":?EC2_DB_PASSWORD" ": set}#tail\n",
+        ': "${DB_PASSWORD' ':?set DB_PASSWORD}" --' "password" ' "' + CANARY + '"\n',
+        "FOO" '="${DB_PASSWORD' ":?use --" 'password x}"&&-' "P " + CANARY + "\n",
+        "FOO"
+        '="${DB_PASSWORD'
+        ":?use --"
+        'password x}"&&--'
+        "pass"
+        "word " + CANARY + "\n",
+    ],
+    ids=[
+        "fallback-dash",
+        "single-token-dq",
+        "single-token-qmark",
+        "single-token-non-secret-lhs",
+        "single-token-colon-dq",
+        "single-token-colon-unquoted",
+        "dollar-in-msg",
+        "backtick-in-msg",
+        "quote-in-msg",
+        "backslash-in-msg",
+        "braces-in-msg",
+        "trailing-text-in-quotes-secret-lhs",
+        "trailing-text-in-quotes-non-secret-lhs",
+        "continuation-outside-quotes",
+        "bare-assignment-spaces",
+        "colon-non-sole-arg",
+        "colon-followed-by-secret",
+        "colon-comment-secret",
+        "leading-space-inside-quotes",
+        "bare-assignment-empty",
+        "url-unquoted-empty-secret-var",
+        "url-unquoted-empty-nonsecret-var",
+        "url-single-token",
+        "single-token-leading-space",
+        "single-token-trailing-space",
+        "single-token-colon-dq-leading-space",
+        "single-token-colon-unquoted-trailing-space",
+        "single-token-nbsp",
+        "single-token-vtab",
+        "colon-dq-unspaced-hash",
+        "colon-unquoted-unspaced-hash",
+        "colon-followed-by-cli-secret",
+        "cli-flag-msg-followed-by-short-flag-secret",
+        "cli-flag-msg-followed-by-long-flag-secret",
+    ],
+)
+def test_required_input_expansion_rejects_unsafe_forms(repo: Repository, source: str):
+    repo.put("script.sh", source)
+    repo.commit()
+    code, report = repo.scan()
+    assert code == 1
+    assert any(f["status"] == "blocked" for f in report["findings"])
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_rule"),
+    [
+        (
+            "db_password" '="${DB_PASSWORD' ":?set " + LEGACY_FIXTURE_VALUE + '}"\n',
+            "legacy-password",
+        ),
+        (': "${DB_PASSWORD' ":?set " + LEGACY_HOST + '}"\n', "legacy-host"),
+        (
+            "EC2_PASS" '="${EC2_DB_PASSWORD' ":?set " + AWS_CANARY + '}"\n',
+            "aws-access-key",
+        ),
+        (': "${DB_PASSWORD' ":?set " + KEY_MARKER + '}"\n', "private-key"),
+    ],
+    ids=["legacy-password", "legacy-host", "aws-access-key", "private-key"],
+)
+def test_hard_markers_still_fire_inside_required_input_expansion(
+    repo: Repository, source: str, expected_rule: str
+):
+    repo.put("script.sh", source)
+    repo.commit()
+    code, report = repo.scan()
+    assert code == 1
+    assert has(report, expected_rule, "script.sh")
+
+
+def test_dunder_tests_segment_allows_only_fixed_placeholders(repo: Repository):
+    repo.put("src/__tests__/config.spec.ts", "pass" 'word = "test-password"\n')
+    repo.put(
+        "src/__tests__/repo.test.js",
+        "const pass" 'word = process.env.DB_PASSWORD || "postgres";\n',
+    )
+    repo.put("pkg/__tests__/test_auth.py", "pass" 'word = "dummy"\n')
+    repo.commit()
+    code, report = repo.scan()
+    assert code == 0
+    assert {
+        (f["file"], f["rule"], f["classification"], f["status"])
+        for f in report["findings"]
+    } == {
+        (
+            "src/__tests__/config.spec.ts",
+            "literal-assignment",
+            "test-placeholder",
+            "allowed",
+        ),
+        (
+            "src/__tests__/repo.test.js",
+            "environment-fallback",
+            "test-placeholder",
+            "allowed",
+        ),
+        (
+            "pkg/__tests__/test_auth.py",
+            "literal-assignment",
+            "test-placeholder",
+            "allowed",
+        ),
+    }
+
+    for path, content in [
+        ("src/__tests__/config.spec.ts", "pass" 'word = "' + CANARY + '"\n'),
+        ("src/__tests__/helper.ts", "pass" 'word = "test-password"\n'),
+        ("src/my__tests__/config.spec.ts", "pass" 'word = "test-password"\n'),
+        ("src/__tests__/config.spec.ts", "pass" 'word = " test-password "\n'),
+    ]:
+        repo.put(path, content)
+        repo.commit()
+        code, report = repo.scan()
+        assert code == 1
+        assert any(
+            f["file"] == path and f["status"] == "blocked" for f in report["findings"]
+        )
+
+
+def test_required_input_spans_rejects_trailing_newline():
+    module = _all_gaps_module()
+    assert (
+        module._required_input_spans(': "${DB_PASSWORD' ':?set DB_PASSWORD}"\n') == []
+    )

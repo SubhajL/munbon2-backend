@@ -88,6 +88,22 @@ SHELL_FALLBACK_PATTERN = re.compile(
     r"\$\{(?P<env>[A-Za-z_][A-Za-z0-9_]*)(?P<operator>:-|-)"
     r"(?P<value>[^}\r\n]*)\}(?(outer_quote)(?P=outer_quote))"
 )
+_REQUIRED_INPUT_MESSAGE = r"(?:|[^$`\"'\\{}\s]+(?:[ \t]+[^$`\"'\\{}\s]+)+)"
+_REQUIRED_INPUT_BODY = (
+    r"\$\{[A-Za-z_][A-Za-z0-9_]*:?\?" + _REQUIRED_INPUT_MESSAGE + r"\}"
+)
+REQUIRED_INPUT_PATTERN = re.compile(_REQUIRED_INPUT_BODY)
+QUOTED_REQUIRED_INPUT_PATTERN = re.compile(
+    r"(?:^|(?<=[ \t=:(\[,{;&|]))(?P<quote>[\"'])(?P<expr>"
+    + _REQUIRED_INPUT_BODY
+    + r")(?P=quote)(?=\Z|[ \t,;}&|)\]])"
+)
+COLON_REQUIRED_INPUT_PATTERN = re.compile(
+    r"^[ \t]*:[ \t]+(?P<quote>[\"'])?(?P<expr>"
+    + _REQUIRED_INPUT_BODY
+    + r")(?(quote)(?P=quote))(?:[ \t]+(?:#.*)?)?\Z"
+)
+_TEST_DIRECTORY_SEGMENTS = frozenset({"tests", "__tests__"})
 SQL_PASSWORD_PATTERN = re.compile(
     r"\b" + SECRET_NAME_SUFFIX + r"\s+" + QUOTED_VALUE_PATTERN, re.IGNORECASE
 )
@@ -2027,9 +2043,10 @@ def _is_secret_identifier(identifier: str) -> bool:
 def _is_test_file(path: str) -> bool:
     """Return whether the exact test-placeholder allowance applies."""
 
-    if "tests" not in path.split("/"):
+    parts = path.split("/")
+    if not _TEST_DIRECTORY_SEGMENTS.intersection(parts[:-1]):
         return False
-    name = path.rsplit("/", 1)[-1]
+    name = parts[-1]
     return (name.startswith("test_") and name.endswith(".py")) or bool(
         re.fullmatch(r".*\.(?:test|spec)\.(?:js|ts)", name)
     )
@@ -2045,7 +2062,7 @@ def _value_disposition(path: str, value: str) -> tuple[str, str]:
     return "credential-candidate", "blocked"
 
 
-def _is_environment_only(value: str) -> bool:
+def _is_environment_only(value: str, *, quoted: bool = False) -> bool:
     """Recognize values that contain only an environment lookup."""
 
     candidate = value.strip()
@@ -2057,7 +2074,21 @@ def _is_environment_only(value: str) -> bool:
         or re.fullmatch(r'os\.getenv\(\s*["\'][^"\']+["\']\s*\)', candidate)
         or re.fullmatch(r'os\.environ\.get\(\s*["\'][^"\']+["\']\s*\)', candidate)
         or re.fullmatch(r"process\.env\.[A-Za-z_][A-Za-z0-9_]*", candidate)
+        or (quoted and REQUIRED_INPUT_PATTERN.fullmatch(value))
     )
+
+
+def _required_input_spans(line: str) -> list[tuple[int, int]]:
+    """Return spans of quoted or sole-colon-argument required-input expansions."""
+
+    spans = [
+        (match.start("expr"), match.end("expr"))
+        for match in QUOTED_REQUIRED_INPUT_PATTERN.finditer(line)
+    ]
+    colon_match = COLON_REQUIRED_INPUT_PATTERN.match(line)
+    if colon_match is not None:
+        spans.append((colon_match.start("expr"), colon_match.end("expr")))
+    return sorted(set(spans))
 
 
 def _assignment_value(match: re.Match[str]) -> str:
@@ -2437,13 +2468,25 @@ def _finding(
 
 
 def _uncovered_matches(
-    pattern: re.Pattern[str], line: str, spans: list[tuple[int, int]]
+    pattern: re.Pattern[str],
+    line: str,
+    spans: list[tuple[int, int]],
+    required_spans: tuple[tuple[int, int], ...] | list[tuple[int, int]] = (),
 ) -> Iterable[re.Match[str]]:
-    """Skip only matches fully inside a sorted fallback span, without erasing text."""
+    """Skip fallback-covered matches and advance past required-input spans."""
 
     cursor = 0
     covered_end = -1
-    for match in pattern.finditer(line):
+    pos = 0
+    while (match := pattern.search(line, pos)) is not None:
+        required_end = next(
+            (end for start, end in required_spans if start <= match.start() < end),
+            None,
+        )
+        if required_end is not None:
+            pos = required_end
+            continue
+        pos = max(match.end(), pos + 1)
         while cursor < len(spans) and spans[cursor][0] <= match.start():
             covered_end = max(covered_end, spans[cursor][1])
             cursor += 1
@@ -2481,7 +2524,10 @@ def _classify_literal_view(
                 )
             )
 
-    for assignment in _uncovered_matches(ASSIGNMENT_PATTERN, line, spans):
+    required_spans = _required_input_spans(line)
+    for assignment in _uncovered_matches(
+        ASSIGNMENT_PATTERN, line, spans, required_spans
+    ):
         if (
             assignment.group("bare") is not None
             and (assignment.start(), assignment.end() - 1) in javascript_spans
@@ -2494,7 +2540,7 @@ def _classify_literal_view(
         if not value and not _has_literal_continuation(line, assignment.end()):
             continue
         rule = "literal-assignment"
-        if _is_environment_only(value):
+        if _is_environment_only(value, quoted=assignment.group("quote") is not None):
             if not _has_literal_continuation(line, assignment.end()):
                 continue
             rule = "environment-fallback"
@@ -2513,14 +2559,15 @@ def _classify_literal_view(
         )
 
     for pattern in (SQL_PASSWORD_PATTERN, CLI_SECRET_PATTERN):
-        for match in _uncovered_matches(pattern, line, spans):
+        for match in _uncovered_matches(pattern, line, spans, required_spans):
             value = (
                 match.group("value")
                 if pattern is SQL_PASSWORD_PATTERN
                 else _assignment_value(match)
             )
+            quoted = pattern is SQL_PASSWORD_PATTERN or match.group("quote") is not None
             if (
-                not value or _is_environment_only(value)
+                not value or _is_environment_only(value, quoted=quoted)
             ) and not _has_literal_continuation(line, match.end()):
                 continue
             classification, status = _literal_disposition(
