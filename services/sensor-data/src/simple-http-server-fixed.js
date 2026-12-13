@@ -19,8 +19,15 @@ const logger = pino({
 });
 
 // Database connection to EC2
+const dbHost = process.env.DB_HOST;
+if (!dbHost || !dbHost.trim()) {
+  throw new Error('DB_HOST must be set');
+}
+const resolvedDbHost = dbHost.trim();
+const publicHost = (process.env.EC2_HOST && process.env.EC2_HOST.trim()) || resolvedDbHost;
+
 const dbPool = new Pool({
-  host: process.env.DB_HOST || '43.208.201.191',
+  host: resolvedDbHost,
   port: parseInt(process.env.DB_PORT || '5432'),
   database: process.env.DB_NAME || 'sensor_data',
   user: process.env.DB_USER || 'postgres',
@@ -204,7 +211,7 @@ app.get('/health', async (req, res) => {
       service: 'moisture-http-endpoint',
       database: 'connected',
       timestamp: new Date().toISOString(),
-      ec2_ip: '43.208.201.191',
+      ec2_ip: publicHost,
       features: {
         textPlainSupport: true,
         jsonSupport: true
@@ -234,7 +241,7 @@ app.get('/', (req, res) => {
       moisture: '/api/sensor-data/moisture/:token'
     },
     database: {
-      host: process.env.DB_HOST || '43.208.201.191',
+      host: resolvedDbHost,
       port: process.env.DB_PORT || '5432',
       database: process.env.DB_NAME || 'sensor_data'
     }
@@ -245,8 +252,8 @@ const PORT = parseInt(process.env.HTTP_PORT || '8080');
 
 app.listen(PORT, '0.0.0.0', () => {
   logger.info(`🚀 Moisture HTTP server (v1.1.0) listening on port ${PORT}`);
-  logger.info(`📡 Moisture endpoint: http://43.208.201.191:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
-  logger.info(`🏥 Health check: http://43.208.201.191:${PORT}/health`);
-  logger.info(`💾 Database: ${process.env.DB_HOST || '43.208.201.191'}:${process.env.DB_PORT || '5432'}`);
+  logger.info(`📡 Moisture endpoint: http://${publicHost}:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
+  logger.info(`🏥 Health check: http://${publicHost}:${PORT}/health`);
+  logger.info(`💾 Database: ${resolvedDbHost}:${process.env.DB_PORT || '5432'}`);
   logger.info(`✅ Accepts Content-Type: text/plain and application/json`);
 });

@@ -5,8 +5,12 @@ const logger = require('../utils/logger');
 class WaterControlDataService {
   constructor() {
     this.client = null;
+    const pgHost = process.env.PG_HOST;
+    if (!pgHost || !pgHost.trim()) {
+      throw new Error('PG_HOST must be set');
+    }
     this.pgConfig = {
-      host: process.env.PG_HOST || '43.208.201.191',
+      host: pgHost.trim(),
       port: process.env.PG_PORT || 5432,
       database: process.env.PG_DATABASE || 'munbon_dev',
       user: process.env.PG_USER || 'postgres',

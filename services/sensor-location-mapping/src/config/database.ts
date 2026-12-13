@@ -3,9 +3,20 @@ import * as dotenv from 'dotenv';
 
 dotenv.config();
 
+const requiredHost = (primary: string, fallback: string): string => {
+  const value = [process.env[primary], process.env[fallback]].find(
+    (candidate): candidate is string =>
+      typeof candidate === 'string' && candidate.trim() !== ''
+  );
+  if (!value) {
+    throw new Error(`${primary} or ${fallback} must be set`);
+  }
+  return value.trim();
+};
+
 // TimescaleDB on EC2 for sensor data (consolidated to port 5432)
 export const timescalePool = new Pool({
-  host: process.env.TIMESCALE_HOST || process.env.EC2_HOST || '43.208.201.191',
+  host: requiredHost('TIMESCALE_HOST', 'EC2_HOST'),
   port: parseInt(process.env.TIMESCALE_PORT || '5432'),
   database: process.env.TIMESCALE_DB || 'postgres',
   user: process.env.TIMESCALE_USER || 'postgres',
@@ -17,7 +28,7 @@ export const timescalePool = new Pool({
 
 // PostGIS on EC2 for zone/section data (consolidated to port 5432)
 export const postgisPool = new Pool({
-  host: process.env.POSTGIS_HOST || process.env.EC2_HOST || '43.208.201.191',
+  host: requiredHost('POSTGIS_HOST', 'EC2_HOST'),
   port: parseInt(process.env.POSTGIS_PORT || '5432'),
   database: process.env.POSTGIS_DB || 'postgres',
   user: process.env.POSTGIS_USER || 'postgres',

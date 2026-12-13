@@ -5,22 +5,3 @@
 # infra move off the leaked host. NEVER add a newly introduced carrier to silence
 # a failure — fix the file instead. A proven pre-baseline omission may be listed
 # only with explicit approval and source-history evidence; then clean it normally.
-.env.example
-ecosystem.config.js
-lambda-proxy-function-fixed.js
-lambda-proxy-function.js
-services/awd-control/src_typescript_backup/services/scada-gate-control.service.ts
-services/awd-control/src/services/scada-gate-control.service.js
-services/bff-water-control/src/services/water-control-data.service.js
-services/bff-water-planning/scripts/deploy-database-ec2.sh
-services/daily-chart-notifier/.env.example
-services/external-api/src/external-api-v2-ec2-multi-db.js
-services/external-api/src/external-api-v2-ec2.js
-services/sensor-data/sql/water-level/run-migration.js
-services/sensor-data/src/config/dual-write.config.ts
-services/sensor-data/src/simple-http-server-fixed.js
-services/sensor-data/src/unified-sensor-server.js
-services/sensor-data/test/integration/water-level-smoothing.spec.ts
-services/sensor-location-mapping/src/config/database.ts
-temp_shapefile_check/test_moisture_e2e.js
-update-ec2-ip.sh

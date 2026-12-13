@@ -32,8 +32,14 @@ export class ScadaGateControlService {
   
   constructor() {
     // Initialize SCADA database connection (same as AOS data)
+    const scadaDbHost = [process.env.SCADA_DB_HOST, process.env.EC2_HOST].find(
+      (value): value is string => typeof value === 'string' && value.trim() !== ''
+    );
+    if (!scadaDbHost) {
+      throw new Error('SCADA_DB_HOST or EC2_HOST must be set');
+    }
     this.scadaPool = new Pool({
-      host: process.env.SCADA_DB_HOST || process.env.EC2_HOST || '43.208.201.191',
+      host: scadaDbHost.trim(),
       port: parseInt(process.env.SCADA_DB_PORT || '5432'),
       database: process.env.SCADA_DB_NAME || 'db_scada',
       user: process.env.SCADA_DB_USER || 'postgres',

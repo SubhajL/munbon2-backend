@@ -31,8 +31,15 @@ export function getDualWriteConfig(): DualWriteEnvironmentConfig {
   };
 
   // EC2 database configuration
+  const ec2Host = [process.env.EC2_DB_HOST, process.env.EC2_HOST].find(
+    (value): value is string => typeof value === 'string' && value.trim() !== ''
+  );
+  if (enableDualWrite && !ec2Host) {
+    throw new Error('EC2_DB_HOST or EC2_HOST must be set when ENABLE_DUAL_WRITE=true');
+  }
+
   const ec2Database: PoolConfig = {
-    host: process.env.EC2_DB_HOST || process.env.EC2_HOST || '43.208.201.191',
+    host: ec2Host ? ec2Host.trim() : undefined,
     port: parseInt(process.env.EC2_DB_PORT || '5432'),
     database: process.env.EC2_DB_NAME || 'sensor_data',
     user: process.env.EC2_DB_USER || 'postgres',
@@ -56,8 +63,11 @@ export function getDualWriteConfig(): DualWriteEnvironmentConfig {
 export function validateEc2Config(): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
   
-  if (!process.env.EC2_DB_HOST) {
-    errors.push('EC2_DB_HOST is not set');
+  const ec2Host = [process.env.EC2_DB_HOST, process.env.EC2_HOST].find(
+    (value): value is string => typeof value === 'string' && value.trim() !== ''
+  );
+  if (!ec2Host) {
+    errors.push('EC2_DB_HOST or EC2_HOST is not set');
   }
   
   if (!process.env.EC2_DB_PASSWORD) {

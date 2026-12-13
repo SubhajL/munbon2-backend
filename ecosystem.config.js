@@ -58,20 +58,20 @@ module.exports = {
         LISTENER_DEBOUNCE_WINDOW_MS: '5000',
         MOISTURE_FRESHNESS_WINDOW_MS: '300000',
         // TimescaleDB
-        TIMESCALE_HOST: '43.208.201.191',
+        TIMESCALE_HOST: requiredEnv('TIMESCALE_HOST'),
         TIMESCALE_PORT: '5432',
         TIMESCALE_USER: 'postgres',
         TIMESCALE_PASSWORD: requiredEnv('TIMESCALE_PASSWORD'),
         TIMESCALE_DB: 'sensor_data',
         // MSSQL (SCADA)
-        MSSQL_HOST: '43.208.201.191',
+        MSSQL_HOST: requiredEnv('MSSQL_HOST'),
         MSSQL_PORT: '1433',
         MSSQL_USER: 'sa',
         MSSQL_PASSWORD: requiredEnv('MSSQL_PASSWORD'),
         MSSQL_DB: 'db_scada',
         MSSQL_TABLE: 'tb_valve_command_v2',
         // ROS Integration
-        ROS_API_URL: 'http://43.208.201.191:3047',
+        ROS_API_URL: requiredEnv('ROS_API_URL'),
         ROS_API_KEY: '',
         ROS_ENDPOINT: '/api/daily-demands',
         // Plot Configuration (will be loaded from database)

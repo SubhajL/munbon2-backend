@@ -3,9 +3,17 @@ import { Client } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
 
+const requiredEnv = (name: string): string => {
+  const value = process.env[name];
+  if (!value || !value.trim()) {
+    throw new Error(`${name} must be set`);
+  }
+  return value.trim();
+};
+
 // Database configuration
 const dbConfig = {
-  host: process.env.TIMESCALE_HOST || '43.208.201.191',
+  host: requiredEnv('TIMESCALE_HOST'),
   port: parseInt(process.env.TIMESCALE_PORT || '5432'),
   database: process.env.TIMESCALE_DB || 'sensor_data',
   user: process.env.TIMESCALE_USER || 'postgres',
