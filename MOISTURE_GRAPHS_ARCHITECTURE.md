@@ -260,14 +260,14 @@ GET http://localhost:3001/api/v1/moisture/chart?period=24h&timeZone=Asia/Bangkok
 
 ```bash
 # TimescaleDB - Sensor Data (Primary)
-TIMESCALE_HOST=43.208.201.191
+TIMESCALE_HOST=$EC2_HOST
 TIMESCALE_PORT=5432
 TIMESCALE_USER=postgres
 TIMESCALE_PASSWORD=REDACTED
 TIMESCALE_DB=sensor_data
 
 # Config Database - Plot Mappings & Thresholds
-CONFIG_DB_HOST=43.208.201.191
+CONFIG_DB_HOST=$EC2_HOST
 CONFIG_DB_PORT=5432
 CONFIG_DB_NAME=munbon_dev
 CONFIG_DB_USER=postgres
@@ -447,7 +447,7 @@ python3 -m http.server 8080
 curl "http://localhost:3001/api/v1/moisture/chart?period=24h&includeSmoothed=true"
 
 # Check database connectivity
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "SELECT COUNT(*) FROM moisture_readings;"
+psql -h $EC2_HOST -U postgres -d sensor_data -c "SELECT COUNT(*) FROM moisture_readings;"
 
 # View service logs (if using PM2)
 pm2 logs sensor-data

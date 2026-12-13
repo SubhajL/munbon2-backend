@@ -49,7 +49,7 @@ as current in the older docs.
    (8 runtime service sources: sensor-data, awd-control, external-api, scada-integration,
    sensor-location-mapping, bff-water-control) as `process.env.X || 'REDACTED'` fallbacks —
    services silently run on the leaked credential when env is unset. Also in flow-monitoring's
-   live `.env`; prod IP `43.208.201.191` in 179 tracked files. **Rotation still outstanding.**
+   live `.env`; prod IP `<EC2_HOST>` in 179 tracked files. **Rotation still outstanding.**
 2. **HIGH (Codex) — `edges_from_names` accepts wrong roots.** Any single-tuple id with
    position 0 (e.g. `M(1,0)`) attaches to root S; `["M(0,0)","M(1,0)"]` yields two source
    edges and still passes `is_spanning_tree` (`network_topology.py:157`). Committed config

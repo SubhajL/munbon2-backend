@@ -9,7 +9,7 @@
 - No AWS Security Groups blocking connections
 - Your ISP provides a public IP that accepts connections
 
-**EC2 Instance (43.208.201.191):**
+**EC2 Instance (<EC2_HOST>):**
 - Protected by AWS Security Groups (virtual firewall)
 - Security Group likely only allows YOUR IP address
 - Lambda functions come from AWS IP ranges, not your IP
@@ -72,7 +72,7 @@ Since you need it working quickly, do Option 1 temporarily:
 ```bash
 # First, find your security group ID
 aws ec2 describe-instances \
-  --instance-ids $(aws ec2 describe-instances --filters "Name=ip-address,Values=43.208.201.191" --query 'Reservations[0].Instances[0].InstanceId' --output text --region ap-southeast-1) \
+  --instance-ids $(aws ec2 describe-instances --filters "Name=ip-address,Values=$EC2_HOST" --query 'Reservations[0].Instances[0].InstanceId' --output text --region ap-southeast-1) \
   --query 'Reservations[0].Instances[0].SecurityGroups[0].GroupId' \
   --output text \
   --region ap-southeast-1

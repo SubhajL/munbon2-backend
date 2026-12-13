@@ -41,7 +41,7 @@ This directory contains SQL scripts to implement **Approach A: Hampel Filter + R
 ```bash
 cd /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data
 
-psql -h 43.208.201.191 -U postgres -d sensor_data -f sql/01_create_smoothed_table.sql
+psql -h $EC2_HOST -U postgres -d sensor_data -f sql/01_create_smoothed_table.sql
 ```
 
 **What it does**:
@@ -60,7 +60,7 @@ psql -h 43.208.201.191 -U postgres -d sensor_data -f sql/01_create_smoothed_tabl
 ### Step 2: Profile Raw Data Quality (Baseline)
 
 ```bash
-psql -h 43.208.201.191 -U postgres -d sensor_data -f sql/02_profile_quality_raw.sql
+psql -h $EC2_HOST -U postgres -d sensor_data -f sql/02_profile_quality_raw.sql
 ```
 
 **What it does**:
@@ -101,7 +101,7 @@ psql -h 43.208.201.191 -U postgres -d sensor_data -f sql/02_profile_quality_raw.
 ### Step 3: Apply Smoothing (Core Algorithm)
 
 ```bash
-psql -h 43.208.201.191 -U postgres -d sensor_data -f sql/04_backfill_smoothing_14d.sql
+psql -h $EC2_HOST -U postgres -d sensor_data -f sql/04_backfill_smoothing_14d.sql
 ```
 
 **What it does**:
@@ -143,7 +143,7 @@ Step 3: Verifying insert...
 ### Step 4: Profile Smoothed Data Quality (Verification)
 
 ```bash
-psql -h 43.208.201.191 -U postgres -d sensor_data -f sql/03_profile_quality_smoothed.sql
+psql -h $EC2_HOST -U postgres -d sensor_data -f sql/03_profile_quality_smoothed.sql
 ```
 
 *(Note: Create this file using the same structure as `02_profile_quality_raw.sql` but query `smoothed_moisture_readings` instead of `moisture_readings`)*

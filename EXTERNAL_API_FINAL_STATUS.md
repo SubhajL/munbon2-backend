@@ -9,7 +9,7 @@
 - **Authentication**: API Key header working correctly
 
 ### EC2 Alternative Implementation - ✅ PARTIALLY WORKING
-- **URL**: http://43.208.201.191:8081/api/v1
+- **URL**: http://<EC2_HOST>:8081/api/v1
 - **Status**: Service running on port 8081
 - **PostgreSQL**: ✅ Connected (Water Level & Moisture data)
 - **MSSQL SCADA**: ❌ Connection failing ("Login failed for user 'sa'")

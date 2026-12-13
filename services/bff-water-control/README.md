@@ -42,7 +42,7 @@ The Water Control BFF Service acts as the central orchestrator for water control
 leaked and was removed) — the service fails closed at construction without it.
 
 ```bash
-PG_HOST=localhost        # default: 43.208.201.191
+PG_HOST=localhost        # default: $EC2_HOST
 PG_PORT=5432             # default: 5432
 PG_DATABASE=munbon_dev   # default: munbon_dev
 PG_USER=postgres         # default: postgres

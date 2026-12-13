@@ -9,7 +9,7 @@
 
 ### 2. Configuration Updates Made
 - Updated all functions to use correct database hosts:
-  - PostgreSQL: 43.208.201.191 (EC2 instance)
+  - PostgreSQL: <EC2_HOST> (EC2 instance)
   - MSSQL: moonup.hopto.org (SCADA database)
 - Increased timeout from 6 to 30 seconds
 - Maintained all existing environment variables
@@ -35,13 +35,13 @@ REPORT Duration: 30000.00 ms Status: timeout
 
 ### 1. Network Connectivity
 - Lambda functions are not in VPC (VpcConfig is empty)
-- EC2 database (43.208.201.191) needs to accept connections from Lambda
+- EC2 database (<EC2_HOST>) needs to accept connections from Lambda
 - Security group on EC2 must allow inbound PostgreSQL (5432)
 
 ### 2. Test Database Connection Directly
 From EC2 or local machine:
 ```bash
-psql -h 43.208.201.191 -p 5432 -U postgres -d sensor_data
+psql -h $EC2_HOST -p 5432 -U postgres -d sensor_data
 ```
 
 ### 3. Lambda Code Issues
@@ -51,7 +51,7 @@ psql -h 43.208.201.191 -p 5432 -U postgres -d sensor_data
 
 ### 4. Alternative Solutions
 1. **Use EC2 API** (Already deployed)
-   - http://43.208.201.191:8081/api/v1
+   - http://<EC2_HOST>:8081/api/v1
    - Working for water level and moisture
    - Needs MSSQL fix for AOS
 
@@ -66,6 +66,6 @@ psql -h 43.208.201.191 -p 5432 -U postgres -d sensor_data
    - Test with simple health check first
 
 ## Recommendation
-Since Lambda functions require significant debugging and the EC2 implementation is already working, recommend using the EC2 API endpoint (http://43.208.201.191:8081/api/v1) after:
+Since Lambda functions require significant debugging and the EC2 implementation is already working, recommend using the EC2 API endpoint (http://<EC2_HOST>:8081/api/v1) after:
 1. Fixing MSSQL authentication for AOS data
 2. Opening port 8081 in security group for external access

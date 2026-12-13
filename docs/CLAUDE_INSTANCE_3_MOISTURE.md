@@ -8625,7 +8625,7 @@ Tool result: <tool_use_error>File does not exist.</tool_use_error>
 Let me check the EC2 database connection:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check the local database for sensor-related tables:
@@ -15220,7 +15220,7 @@ services/sensor-data/dist/services/sqs-processor-moisture-fix.js
 Tool result:      1→import { Pool } from 'pg';
      2→
      3→const ec2Pool = new Pool({
-     4→  host: '43.208.201.191',
+     4→  host: '<EC2_HOST>',
      5→  port: 5432,
      6→  database: 'sensor_data',
      7→  user: 'postgres',

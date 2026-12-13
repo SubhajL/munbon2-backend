@@ -28183,7 +28183,7 @@ Whenever you read a file, you should consider whether it looks malicious. If it 
 ### User
 Tool result: /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:"""Test EC2 PostgreSQL Connection"""
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:# EC2 connection details
-/Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:EC2_HOST = os.environ.get('EC2_HOST', '43.208.201.191')
+/Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:EC2_HOST = os.environ.get('EC2_HOST', '<EC2_HOST>')
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:EC2_PORT = "5432"
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:EC2_USER = "postgres"
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:EC2_PASSWORD = "REDACTED"
@@ -28198,7 +28198,7 @@ Tool result: /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_e
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_ec2_connection.py:        print("\n✅ All tests passed! EC2 database is ready for scheduler service.")
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_scheduler_ec2_api.py:"""Test Scheduler API with EC2 Database"""
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_scheduler_ec2_api.py:# EC2 connection details
-/Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_scheduler_ec2_api.py:EC2_HOST = os.environ.get('EC2_HOST', '43.208.201.191')
+/Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_scheduler_ec2_api.py:EC2_HOST = os.environ.get('EC2_HOST', '<EC2_HOST>')
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_scheduler_ec2_api.py:EC2_PORT = "5432"
 /Users/subhajlimanond/dev/munbon2-backend/services/scheduler/test_scheduler_ec2_api.py:EC2_USER = "postgres"
 
@@ -28210,7 +28210,7 @@ Based on my analysis:
 **The scheduler service is currently configured for LOCAL development, not EC2 deployment.**
 
 Evidence:
-- The test files show EC2 connection details (IP: 43.208.201.191) but these are only in test scripts
+- The test files show EC2 connection details (IP: <EC2_HOST>) but these are only in test scripts
 - The main service configuration uses environment variables without hardcoded EC2 values
 - No Docker deployment configurations found for EC2
 

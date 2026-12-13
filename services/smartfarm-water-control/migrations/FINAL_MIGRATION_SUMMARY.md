@@ -1,7 +1,7 @@
 # Final Migration Summary - Crop Kc System
 **Date**: 2025-10-22  
 **Status**: ✅ COMPLETE  
-**Database**: munbon_dev @ 43.208.201.191
+**Database**: munbon_dev @ <EC2_HOST>
 
 ## Migrations Executed
 

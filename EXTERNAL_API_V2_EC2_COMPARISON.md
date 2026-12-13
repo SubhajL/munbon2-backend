@@ -8,7 +8,7 @@ The EC2 implementation provides the **exact same API interface** as the producti
 
 | Feature | AWS Lambda (Production) | EC2 Implementation |
 |---------|------------------------|-------------------|
-| **Base URL** | `https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1` | `http://43.208.201.191:8080/api/v1` |
+| **Base URL** | `https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1` | `http://<EC2_HOST>:8080/api/v1` |
 | **Authentication** | X-API-Key header | X-API-Key header (same) |
 | **Valid API Keys** | rid-ms-prod-key1, tmd-weather-key2, university-key3 | Same keys |
 | **Endpoints** | All /public/* endpoints | Same endpoints |
@@ -44,7 +44,7 @@ curl -H "X-API-Key: rid-ms-prod-key1" \
 ### EC2 Implementation (New)
 ```bash
 curl -H "X-API-Key: rid-ms-prod-key1" \
-  http://43.208.201.191:8080/api/v1/public/water-levels/latest
+  http://$EC2_HOST:8080/api/v1/public/water-levels/latest
 ```
 
 ## Response Format - Identical
@@ -116,7 +116,7 @@ To migrate from AWS Lambda to EC2:
 
 1. Change base URL:
    - From: `https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1`
-   - To: `http://43.208.201.191:8080/api/v1`
+   - To: `http://<EC2_HOST>:8080/api/v1`
 
 2. Keep everything else the same:
    - Same API keys

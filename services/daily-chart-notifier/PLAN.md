@@ -19,7 +19,7 @@ EMAIL_TO=subhaj.limanond@gmail.com
 EMAIL_FROM=Munbon Daily Report <subhaj.limanond@gmail.com>
 
 # SSH to EC2
-SSH_HOST=43.208.201.191
+SSH_HOST=<EC2_HOST>
 SSH_USER=ubuntu
 SSH_PORT=22
 SSH_KEY_PATH=/path/to/key.pem

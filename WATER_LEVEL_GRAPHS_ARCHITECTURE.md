@@ -34,7 +34,7 @@ Complete documentation of the water level monitoring and smoothing system.
 
 ### Database Connection
 
-- **Host**: 43.208.201.191
+- **Host**: <EC2_HOST>
 - **Port**: 5432 (TimescaleDB)
 - **Database**: `sensor_data`
 - **User**: postgres
@@ -370,7 +370,7 @@ Required in: `services/sensor-data/.env`
 
 ```env
 # TimescaleDB Connection
-TIMESCALE_HOST=43.208.201.191
+TIMESCALE_HOST=<EC2_HOST>
 TIMESCALE_PORT=5432
 TIMESCALE_DB=sensor_data
 TIMESCALE_USER=postgres
@@ -392,10 +392,10 @@ LOG_LEVEL=info
 
 ```bash
 # Ensure TimescaleDB is accessible
-psql -h 43.208.201.191 -p 5432 -U postgres -d sensor_data -c "SELECT 1"
+psql -h $EC2_HOST -p 5432 -U postgres -d sensor_data -c "SELECT 1"
 
 # Verify tables exist
-psql -h 43.208.201.191 -p 5432 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -p 5432 -U postgres -d sensor_data -c "
 SELECT tablename FROM pg_tables
 WHERE schemaname = 'public'
 AND tablename IN ('water_level_readings', 'smoothed_water_level_readings')

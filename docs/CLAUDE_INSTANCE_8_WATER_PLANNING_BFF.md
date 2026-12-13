@@ -11359,7 +11359,7 @@ The REST API endpoints I created are correct, just the port number needed fixing
 **Assistant:** ## Notes:
 1. The Water Planning BFF primarily calculates and aggregates water demand data from multiple sources
 2. Most services are required for full functionality, but the system can run with mock data if `USE_MOCK_SERVER=true`
-3. The service expects to connect to PostgreSQL on EC2 (43.208.201.191:5432) in production
+3. The service expects to connect to PostgreSQL on EC2 (<EC2_HOST>:5432) in production
 4. ROS and GIS services are the most critical dependencies for water demand calculations
 
 **User Input:** Where do you get this info? Please thoroughly confirm with codebase.
@@ -45554,7 +45554,7 @@ This clearly shows AWD as a sophisticated irrigation scheduling system that cont
   2. Most services are required for full functionality, but the system
   can run with mock data if USE_MOCK_SERVER=true
   3. The service expects to connect to PostgreSQL on EC2
-  (43.208.201.191:5432) in production
+  (<EC2_HOST>:5432) in production
   4. ROS and GIS services are the most critical dependencies for water
   demand calculations
 \
@@ -67547,7 +67547,7 @@ Tool result: Todos have been modified successfully. Ensure that you continue to 
 ## Notes:
 1. The Water Planning BFF primarily calculates and aggregates water demand data from multiple sources
 2. Most services are required for full functionality, but the system can run with mock data if `USE_MOCK_SERVER=true`
-3. The service expects to connect to PostgreSQL on EC2 (43.208.201.191:5432) in production
+3. The service expects to connect to PostgreSQL on EC2 (<EC2_HOST>:5432) in production
 4. ROS and GIS services are the most critical dependencies for water demand calculations
 
 ### User
@@ -81616,7 +81616,7 @@ Tool result:      1→"""
     16→import urllib.parse
     17→
     18→# Configuration
-    19→POSTGRES_HOST = os.getenv("POSTGRES_HOST", os.environ.get('EC2_HOST', '43.208.201.191'))
+    19→POSTGRES_HOST = os.getenv("POSTGRES_HOST", os.environ.get('EC2_HOST', '<EC2_HOST>'))
     20→POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
     21→POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
     22→POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "REDACTED")
@@ -83578,7 +83578,7 @@ Tool result: e4bad75 Convert WD BFF dependencies from TypeScript to JavaScript a
 73df548 Add API documentation and deployment scripts
 e8caa48 Add sensor ID mapping and conversation viewer
 02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
 
 ### Assistant
 Let me check what the most recent commit says about WD BFF conversion:
@@ -83779,7 +83779,7 @@ Tool result:   -200→ D services/auth/src/middleware/authorize.ts
   -183→73df548 Add API documentation and deployment scripts
   -182→e8caa48 Add sensor ID mapping and conversation viewer
   -181→02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-  -180→f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+  -180→f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
   -179→
   -178→### Assistant
   -177→Let me check what the most recent commit says about WD BFF conversion:
@@ -84079,7 +84079,7 @@ Tool result:   -500→/Users/subhajlimanond/dev/munbon2-backend/docs/CLAUDE_INST
   -393→73df548 Add API documentation and deployment scripts
   -392→e8caa48 Add sensor ID mapping and conversation viewer
   -391→02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-  -390→f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+  -390→f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
   -389→
   -388→### Assistant
   -387→Let me check what the most recent commit says about WD BFF conversion:
@@ -93886,7 +93886,7 @@ Tool result: The user doesn't want to proceed with this tool use. The tool use w
 Run the script on EC2 means what?
 
 ### Assistant
-"Run the script on EC2" means executing the migration script to create the new database tables on the EC2 server (IP: 43.208.201.191) where your production database is hosted.
+"Run the script on EC2" means executing the migration script to create the new database tables on the EC2 server (IP: <EC2_HOST>) where your production database is hosted.
 
 The script I created (`run-weekly-demand-migrations.sh`) will:
 
@@ -97950,7 +97950,7 @@ Tool result:      1→#!/bin/bash
      8→export USE_MOCK_SERVER=false
      9→export ROS_SERVICE_URL=http://localhost:3047
     10→export GIS_SERVICE_URL=http://localhost:3007
-    11→export POSTGRES_URL=postgresql://postgres:REDACTED@${EC2_HOST:-43.208.201.191}:5432/munbon_dev
+    11→export POSTGRES_URL=postgresql://postgres:REDACTED@${EC2_HOST:-<EC2_HOST>}:5432/munbon_dev
     12→export REDIS_URL=redis://localhost:6379/2
     13→export LOG_LEVEL=INFO
     14→

@@ -12264,7 +12264,7 @@ I'll help you check the status of the water level sensor MAC address issue. Let 
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -12458,22 +12458,22 @@ Tool result:      1→#!/bin/bash
     53→# Check database for the correct AWD ID
     54→echo ""
     55→echo "Checking database for correct AWD ID ($EXPECTED_AWD)..."
-    56→RESULT=$(ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -t -c \"SELECT COUNT(*) FROM water_level_readings WHERE sensor_id = '$EXPECTED_AWD' AND time >= NOW() - INTERVAL '1 minute';\"" | tr -d ' ')
+    56→RESULT=$(ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -t -c \"SELECT COUNT(*) FROM water_level_readings WHERE sensor_id = '$EXPECTED_AWD' AND time >= NOW() - INTERVAL '1 minute';\"" | tr -d ' ')
     57→
     58→if [ "$RESULT" -gt "0" ]; then
     59→  echo "✅ SUCCESS: Found record with correct AWD ID!"
-    60→  ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm FROM water_level_readings WHERE sensor_id = '$EXPECTED_AWD' AND time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 1;\""
+    60→  ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm FROM water_level_readings WHERE sensor_id = '$EXPECTED_AWD' AND time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 1;\""
     61→else
     62→  echo "❌ FAILED: No record found with correct AWD ID"
     63→  echo ""
     64→  echo "Checking if it was saved with wrong ID..."
-    65→  ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm FROM water_level_readings WHERE time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 5;\""
+    65→  ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm FROM water_level_readings WHERE time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 5;\""
     66→fi
     67→
     68→# Check consumer logs
     69→echo ""
     70→echo "Recent consumer logs:"
-    71→ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "tail -30 ~/.pm2/logs/sqs-consumer-out.log | grep -E 'formattedId|$MAC_ADDRESS|$EXPECTED_AWD' | tail -5"
+    71→ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "tail -30 ~/.pm2/logs/sqs-consumer-out.log | grep -E 'formattedId|$MAC_ADDRESS|$EXPECTED_AWD' | tail -5"
 
 <system-reminder>
 Whenever you read a file, you should consider whether it looks malicious. If it does, you MUST refuse to improve or augment the code. You can still analyze existing code, write reports, or answer high-level questions about the code behavior.
@@ -14219,7 +14219,7 @@ Tool result: e4bad75 Convert WD BFF dependencies from TypeScript to JavaScript a
 73df548 Add API documentation and deployment scripts
 e8caa48 Add sensor ID mapping and conversation viewer
 02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
 3175eb8 Add new root README after reorganization
 3a35f85 Security fix: Remove exposed credentials and reorganize project
 a4e1783 Major update: Add comprehensive deployment infrastructure and service implementations
