@@ -592,7 +592,7 @@ Context: /Users/subhajlimanond/dev/munbon2-backend/docs/CLAUDE_INSTANCE_1_DATA_I
     "content": "     1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -1227,7 +1227,7 @@ Untracked files:
 
 **Assistant:** All files created in the last conversation have been successfully removed. The changes have been reverted.
 
-**User Input:** We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP 43.208.201.191. Ultrathink to review and analyze gaps in your reasoning and implementations using sequential thinking, and fix these gaps systematically.
+**User Input:** We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP <EC2_HOST>. Ultrathink to review and analyze gaps in your reasoning and implementations using sequential thinking, and fix these gaps systematically.
 
 **Assistant:** I'll help you fix the water level data not being written to the database issue. Let me analyze this systematically.
 
@@ -1436,12 +1436,12 @@ drwxrwxr-x 5 ubuntu ubuntu 4096 Aug 19 13:44 ..",
     "tool_use_id": "toolu_016M99Gt4CdKhvMs5j7fK4c4",
     "type": "tool_result",
     "content": "ENABLE_DUAL_WRITE: false
-TIMESCALE_HOST: 43.208.201.191
+TIMESCALE_HOST: <EC2_HOST>
 TIMESCALE_PORT: 5432
 TIMESCALE_DB: sensor_data
 TIMESCALE_USER: postgres
 TIMESCALE_PASSWORD: REDACTED
-EC2_DB_HOST: 43.208.201.191
+EC2_DB_HOST: <EC2_HOST>
 EC2_DB_PORT: 5432
 EC2_DB_NAME: sensor_data
 EC2_DB_USER: postgres
@@ -1461,7 +1461,7 @@ EC2_DB_PASSWORD: REDACTED",
 **User Input:** [
   {
     "type": "tool_result",
-    "content": "psql: error: connection to server at \"43.208.201.191\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
+    "content": "psql: error: connection to server at \"<EC2_HOST>\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
     "is_error": true,
     "tool_use_id": "toolu_01Bd9JkzHLqEzXJwCtLe47a8"
   }
@@ -2168,7 +2168,7 @@ Current records: 6520
     "content": "The file /Users/subhajlimanond/dev/munbon2-backend/test-water-level-system.sh has been updated. Here's the result of running `cat -n` on a snippet of the edited file:
      6→
      7→# Configuration
-     8→EC2_IP=\"43.208.201.191\"
+     8→EC2_IP=\"<EC2_HOST>\"
      9→SENSOR_ID=\"AWD-TEST-$(date +%s)\"
     10→TIMESTAMP=$(date -u +\"%Y-%m-%dT%H:%M:%S.000Z\")
     11→
@@ -2593,7 +2593,7 @@ https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-de
 
 ## 3. **Local HTTP Endpoint on EC2 (Port 8080)**
 ```
-http://43.208.201.191:8080/api/sensor-data/moisture/{token}
+http://<EC2_HOST>:8080/api/sensor-data/moisture/{token}
 ```
 - This is running as ... [truncated]
 
@@ -2923,7 +2923,7 @@ drwxrwxr-x 3 ubuntu ubuntu 4096 Aug 19 23:11 ..
 Analysis:
 Looking through this conversation chronologically:
 
-1. Initial problem statement: User reported that water level data was being processed but not written to the database. The worker and database are on EC2 at IP 43.208.201.191.
+1. Initial problem statement: User reported that water level data was being processed but not written to the database. The worker and database are on EC2 at IP <EC2_HOST>.
 
 2. I systematically investigated:
    - Database configuration
@@ -5390,7 +5390,7 @@ Messages:    12317 | File: c0a1212f-8a4a-44c4-affc-c23b04d91418
 
 **User:** Nope. Please revert any changes you did in last coversation....
 
-**User:** We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP 43.208.201.191. Ultrathink to review and analyze gaps in your re...
+**User:** We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP <EC2_HOST>. Ultrathink to review and analyze gaps in your re...
 
 **User:** Can you tell me what is the endpoint that you checked for data?...
 
@@ -5428,7 +5428,7 @@ Messages:     4706 | File: d803138e-e67d-4a0b-8dd5-2828927dfe4a
 
 **User:** Why SQS need to have EC2 credentials? Worker accesses 8080 port directly. \...
 
-**User:** Please makes sure that the end database is also at 43.208.201.191 for both moisture and water level....
+**User:** Please makes sure that the end database is also at <EC2_HOST> for both moisture and water level....
 
 **User:** Port 8080 is now up. Please recheck e2e both moisture data and water level data....
 
@@ -14856,7 +14856,7 @@ MQTT_PORT=1883
 MQTT_WS_PORT=8083
 
 # Dual-write EC2
-EC2_DB_HOST=43.208.201.191
+EC2_DB_HOST=<EC2_HOST>
 EC2_DB_PORT=5432
 ENABLE_DUAL_WRITE=true
 ```
@@ -16479,7 +16479,7 @@ Tool result: Todos have been modified successfully. Ensure that you continue to 
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -23506,12 +23506,12 @@ Key priorities include optimizing batch processing, implementing data retention 
 I'm ready to help with any data ingestion related tasks for this project. What would you like me to work on?
 
 ### User
-For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, 43.208.201.191. Please \
+For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, <EC2_HOST>. Please \
 1. create a new endpoint for moisture data on EC2 at above IP and port similar to old one (can take legacy security and deciphering)\
-2. Change the endpoints and data ingestion workers to work with this new IP at 43.208.201.191.
+2. Change the endpoints and data ingestion workers to work with this new IP at <EC2_HOST>.
 
 ### Assistant
-I'll help you set up the moisture data ingestion endpoint on the new EC2 IP address (43.208.201.191) and update all related services. Let me start by planning this task.
+I'll help you set up the moisture data ingestion endpoint on the new EC2 IP address (<EC2_HOST>) and update all related services. Let me start by planning this task.
 
 ### User
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
@@ -24198,13 +24198,13 @@ Tool result:      1→module.exports = {
    141→        PORT: 3018,
    142→        NODE_ENV: 'development',
    143→        // TimescaleDB on EC2
-   144→        TIMESCALE_HOST: process.env.EC2_HOST || '43.208.201.191',
+   144→        TIMESCALE_HOST: process.env.EC2_HOST || '<EC2_HOST>',
    145→        TIMESCALE_PORT: 5432,
    146→        TIMESCALE_DB: 'sensor_data',
    147→        TIMESCALE_USER: 'postgres',
    148→        TIMESCALE_PASSWORD: 'postgres123',
    149→        // PostGIS on EC2
-   150→        POSTGIS_HOST: process.env.EC2_HOST || '43.208.201.191',
+   150→        POSTGIS_HOST: process.env.EC2_HOST || '<EC2_HOST>',
    151→        POSTGIS_PORT: 5432,
    152→        POSTGIS_DB: 'gis_db',
    153→        POSTGIS_USER: 'postgres',
@@ -24405,7 +24405,7 @@ npm notice Changelog: https://github.com/npm/cli/releases/tag/v11.5.2
 npm notice To update run: npm install -g npm@11.5.2
 npm notice
 
-🚀 Starting deployment of Moisture HTTP Server to NEW EC2: 43.208.201.191
+🚀 Starting deployment of Moisture HTTP Server to NEW EC2: <EC2_HOST>
 🔍 Checking EC2 connectivity...
 ✅ EC2 is accessible
 📦 Preparing moisture HTTP server...
@@ -26627,7 +26627,7 @@ no changes added to commit (use "git add" and/or "git commit -a")
 All files created in the last conversation have been successfully removed. The changes have been reverted.
 
 ### User
-We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP 43.208.201.191. Ultrathink to review and analyze gaps in your reasoning and implementations using sequential thinking, and fix these gaps systematically.
+We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP <EC2_HOST>. Ultrathink to review and analyze gaps in your reasoning and implementations using sequential thinking, and fix these gaps systematically.
 
 ### Assistant
 I'll help you fix the water level data not being written to the database issue. Let me analyze this systematically.
@@ -26702,7 +26702,7 @@ Tool result:      1→import { PoolConfig } from 'pg';
     32→
     33→  // EC2 database configuration
     34→  const ec2Database: PoolConfig = {
-    35→    host: process.env.EC2_DB_HOST || process.env.EC2_HOST || '43.208.201.191',
+    35→    host: process.env.EC2_DB_HOST || process.env.EC2_HOST || '<EC2_HOST>',
     36→    port: parseInt(process.env.EC2_DB_PORT || '5432'),
     37→    database: process.env.EC2_DB_NAME || 'sensor_data',
     38→    user: process.env.EC2_DB_USER || 'postgres',
@@ -26919,12 +26919,12 @@ Tool result: [PM2][ERROR] Modules with id sqs-consumer not found
 
 ### User
 Tool result: ENABLE_DUAL_WRITE: false
-TIMESCALE_HOST: 43.208.201.191
+TIMESCALE_HOST: <EC2_HOST>
 TIMESCALE_PORT: 5432
 TIMESCALE_DB: sensor_data
 TIMESCALE_USER: postgres
 TIMESCALE_PASSWORD: REDACTED
-EC2_DB_HOST: 43.208.201.191
+EC2_DB_HOST: <EC2_HOST>
 EC2_DB_PORT: 5432
 EC2_DB_NAME: sensor_data
 EC2_DB_USER: postgres
@@ -26934,7 +26934,7 @@ EC2_DB_PASSWORD: REDACTED
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### User
 Tool result: 
@@ -27061,7 +27061,7 @@ const config = {
   AWS_REGION: process.env.AWS_REGION || 'ap-southeast-1',
   AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID,
   AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY,
-  DB_HOST: process.env.EC2_DB_HOST || '43.208.201.191',
+  DB_HOST: process.env.EC2_DB_HOST || '<EC2_HOST>',
   DB_PORT: parseInt(process.env.EC2_DB_PORT || '5432'),
   DB_NAME: process.env.EC2_DB_NAME || 'sensor_data',
   DB_USER: process.env.EC2_DB_USER || 'postgres',
@@ -27192,7 +27192,7 @@ Tool result: [PM2] Starting /usr/bin/bash in fork_mode (1 instance)
 Tool result: 2025-08-20 02:26:03: [02:26:03.698] [32mINFO[39m (961580): [36mStarting water level consumer...[39m
 2025-08-20 02:26:03: [02:26:03.699] [32mINFO[39m (961580): [36mConfiguration[39m
 2025-08-20 02:26:03:     SQS_QUEUE_URL: "https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue"
-2025-08-20 02:26:03:     DB_HOST: "43.208.201.191"
+2025-08-20 02:26:03:     DB_HOST: "<EC2_HOST>"
 2025-08-20 02:26:03:     AWS_REGION: "ap-southeast-1"
 2025-08-20 02:26:03:     AWS_ACCESS_KEY_ID: "***3CPL"
 2025-08-20 02:26:03: [02:26:03.703] [32mINFO[39m (961580): [36mConsumer stats available at http://localhost:3004/stats[39m
@@ -27603,7 +27603,7 @@ const logger = pino({
 
 // Database connection to EC2
 const dbPool = new Pool({
-  host: process.env.DB_HOST || '43.208.201.191',
+  host: process.env.DB_HOST || '<EC2_HOST>',
   port: parseInt(process.env.DB_PORT || '5432'),
   database: process.env.DB_NAME || 'sensor_data',
   user: process.env.DB_USER || 'postgres',
@@ -28141,7 +28141,7 @@ Records after test: 6520
 
 === Test Summary ===
 ❌ FAILED: No new records were written
-Check the consumer logs with: ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'tail -50 ~/.pm2/logs/sqs-consumer-out.log'
+Check the consumer logs with: ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> 'tail -50 ~/.pm2/logs/sqs-consumer-out.log'
 
 ### User
 Tool result: 2025-08-20 03:04:21:     error: "numeric field overflow"
@@ -28219,7 +28219,7 @@ Number of child tables: 9 (Use \d+ to list them.)
 Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/test-water-level-system.sh has been updated. Here's the result of running `cat -n` on a snippet of the edited file:
      6→
      7→# Configuration
-     8→EC2_IP="43.208.201.191"
+     8→EC2_IP="<EC2_HOST>"
      9→SENSOR_ID="AWD-TEST-$(date +%s)"
     10→TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
     11→
@@ -28256,7 +28256,7 @@ Records after test: 6520
 
 === Test Summary ===
 ❌ FAILED: No new records were written
-Check the consumer logs with: ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'tail -50 ~/.pm2/logs/sqs-consumer-out.log'
+Check the consumer logs with: ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> 'tail -50 ~/.pm2/logs/sqs-consumer-out.log'
 
 ### User
 Tool result: 2025-08-20 03:25:09:     sensorId: "AWD-TEST-1755660276"
@@ -28375,7 +28375,7 @@ Records after test: 6521
 
 === Test Summary ===
 ❌ FAILED: No new records were written
-Check the consumer logs with: ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'tail -50 ~/.pm2/logs/sqs-consumer-out.log'
+Check the consumer logs with: ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> 'tail -50 ~/.pm2/logs/sqs-consumer-out.log'
 
 ### User
 Tool result: 2025-08-20 03:25:45:     sensorType: "water-level"
@@ -28399,7 +28399,7 @@ Tool result: 2025-08-20 03:25:45:     sensorType: "water-level"
 2025-08-20 03:27:59: [03:27:59.237] [32mINFO[39m (994886): [36mStarting water level consumer...[39m
 2025-08-20 03:27:59: [03:27:59.237] [32mINFO[39m (994886): [36mConfiguration[39m
 2025-08-20 03:27:59:     SQS_QUEUE_URL: "https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue"
-2025-08-20 03:27:59:     DB_HOST: "43.208.201.191"
+2025-08-20 03:27:59:     DB_HOST: "<EC2_HOST>"
 2025-08-20 03:27:59:     AWS_REGION: "ap-southeast-1"
 2025-08-20 03:27:59:     AWS_ACCESS_KEY_ID: "***3CPL"
 2025-08-20 03:27:59: [03:27:59.241] [32mINFO[39m (994886): [36mConsumer stats available at http://localhost:3004/stats[39m
@@ -28493,7 +28493,7 @@ Tool result: 2025-08-20 03:28:40:     error: "sensorId is not defined"
 2025-08-20 03:30:20: [03:30:20.696] [32mINFO[39m (996697): [36mStarting water level consumer...[39m
 2025-08-20 03:30:20: [03:30:20.697] [32mINFO[39m (996697): [36mConfiguration[39m
 2025-08-20 03:30:20:     SQS_QUEUE_URL: "https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue"
-2025-08-20 03:30:20:     DB_HOST: "43.208.201.191"
+2025-08-20 03:30:20:     DB_HOST: "<EC2_HOST>"
 2025-08-20 03:30:20:     AWS_REGION: "ap-southeast-1"
 2025-08-20 03:30:20:     AWS_ACCESS_KEY_ID: "***3CPL"
 2025-08-20 03:30:20: [03:30:20.701] [32mINFO[39m (996697): [36mConsumer stats available at http://localhost:3004/stats[39m
@@ -28590,7 +28590,7 @@ Tool result: 2025-08-20 03:48:19:     sensorId: "AWD-TEST-MANUAL"
 2025-08-20 03:49:40: [03:49:40.422] [32mINFO[39m (1006827): [36mStarting water level consumer...[39m
 2025-08-20 03:49:40: [03:49:40.422] [32mINFO[39m (1006827): [36mConfiguration[39m
 2025-08-20 03:49:40:     SQS_QUEUE_URL: "https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue"
-2025-08-20 03:49:40:     DB_HOST: "43.208.201.191"
+2025-08-20 03:49:40:     DB_HOST: "<EC2_HOST>"
 2025-08-20 03:49:40:     AWS_REGION: "ap-southeast-1"
 2025-08-20 03:49:40:     AWS_ACCESS_KEY_ID: "***3CPL"
 --
@@ -28666,7 +28666,7 @@ https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-de
 
 ## 3. **Local HTTP Endpoint on EC2 (Port 8080)**
 ```
-http://43.208.201.191:8080/api/sensor-data/moisture/{token}
+http://<EC2_HOST>:8080/api/sensor-data/moisture/{token}
 ```
 - This is running as "moisture-http" service
 - Only handles moisture data, not water level data
@@ -28674,7 +28674,7 @@ http://43.208.201.191:8080/api/sensor-data/moisture/{token}
 
 ## 4. **Database Query Endpoint**
 ```
-PostgreSQL on 43.208.201.191:5432
+PostgreSQL on <EC2_HOST>:5432
 Database: sensor_data
 Table: water_level_readings
 ```
@@ -29090,7 +29090,7 @@ This session is being continued from a previous conversation that ran out of con
 Analysis:
 Looking through this conversation chronologically:
 
-1. Initial problem statement: User reported that water level data was being processed but not written to the database. The worker and database are on EC2 at IP 43.208.201.191.
+1. Initial problem statement: User reported that water level data was being processed but not written to the database. The worker and database are on EC2 at IP <EC2_HOST>.
 
 2. I systematically investigated:
    - Database configuration
@@ -29118,7 +29118,7 @@ Looking through this conversation chronologically:
 
 Summary:
 1. Primary Request and Intent:
-   - Fix the issue where water level data was being processed but not written to the database on EC2 (IP: 43.208.201.191)
+   - Fix the issue where water level data was being processed but not written to the database on EC2 (IP: <EC2_HOST>)
    - Investigate gaps in reasoning and implementations using sequential thinking
    - Fix these gaps systematically
    - Verify the correct API endpoint for water level data submission
@@ -29205,7 +29205,7 @@ Summary:
    - **Discovery**: AWD-format sensors haven't transmitted since August 15, 2025 (hardware issue)
 
 6. All user messages:
-   - "We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP 43.208.201.191. Ultrathink to review and analyze gaps in your reasoning and implementations using sequential thinking, and fix these gaps systematically."
+   - "We were trying to fix the issue of water level got processed but no data written to database. Worker and Database are now on EC2 new IP <EC2_HOST>. Ultrathink to review and analyze gaps in your reasoning and implementations using sequential thinking, and fix these gaps systematically."
    - "Nope. Please revert any changes you did in last coversation."
    - "Can you tell me what is the endpoint that you checked for data?"
    - "https://c0zc2kfzd6.execute-api.ap-southeast-1.amazonaws.com/dev/ingest/munbon-ridr-water-level/telemetry\
@@ -30588,7 +30588,7 @@ Tool result: /Users/subhajlimanond/dev/munbon2-backend/check-numeric-conversions
 --
 /Users/subhajlimanond/dev/munbon2-backend/test-numeric-sensor-id.sh-49-echo ""
 /Users/subhajlimanond/dev/munbon2-backend/test-numeric-sensor-id.sh-50-echo "Consumer logs (last 20 lines):"
-/Users/subhajlimanond/dev/munbon2-backend/test-numeric-sensor-id.sh:51:ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "tail -20 ~/.pm2/logs/sqs-consumer-out.log | grep -E '(water-level|AWD|sensor_id|2216617412385143)'"
+/Users/subhajlimanond/dev/munbon2-backend/test-numeric-sensor-id.sh:51:ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "tail -20 ~/.pm2/logs/sqs-consumer-out.log | grep -E '(water-level|AWD|sensor_id|2216617412385143)'"
 /Users/subhajlimanond/dev/munbon2-backend/test-numeric-sensor-id.sh-52-
 /Users/subhajlimanond/dev/munbon2-backend/test-numeric-sensor-id.sh-53-# Cleanup
 --
@@ -34006,14 +34006,14 @@ I've read and understood the context about Data Ingestion services. This instanc
 I'm ready to help with any tasks related to these data ingestion services.
 
 ### User
-For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, 43.208.201.191. Please \
+For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, <EC2_HOST>. Please \
 1. create a new endpoint for moisture data on EC2 at above IP and port similar to old one (can take legacy security and deciphering)\
-2. Change the endpoints and data ingestion workers to work with this new IP at 43.208.201.191.\
+2. Change the endpoints and data ingestion workers to work with this new IP at <EC2_HOST>.\
 \
 Have you finished this?
 
 ### Assistant
-I'll help you set up the moisture data ingestion endpoint on the new EC2 IP address (43.208.201.191). Let me create a plan and start working on this.
+I'll help you set up the moisture data ingestion endpoint on the new EC2 IP address (<EC2_HOST>). Let me create a plan and start working on this.
 
 ### User
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
@@ -34072,11 +34072,11 @@ Great! I found a deployment script for moisture to the new EC2. Let me check its
 Tool result:      1→#!/bin/bash
      2→
      3→# Deployment script for moisture HTTP server on NEW EC2 instance
-     4→# This script deploys the moisture endpoint to the new EC2 IP: 43.208.201.191
+     4→# This script deploys the moisture endpoint to the new EC2 IP: <EC2_HOST>
      5→
      6→set -e
      7→
-     8→EC2_HOST="43.208.201.191"
+     8→EC2_HOST="<EC2_HOST>"
      9→EC2_USER="ubuntu"
     10→PEM_FILE="$HOME/dev/th-lab01.pem"
     11→
@@ -34186,7 +34186,7 @@ Tool result:      1→#!/bin/bash
    115→    status: 'healthy',
    116→    service: 'moisture-http-endpoint',
    117→    timestamp: new Date().toISOString(),
-   118→    ec2_ip: '43.208.201.191'
+   118→    ec2_ip: '<EC2_HOST>'
    119→  });
    120→});
    121→
@@ -34198,7 +34198,7 @@ Tool result:      1→#!/bin/bash
    127→      health: '/health',
    128→      moisture: '/api/sensor-data/moisture/:token'
    129→    },
-   130→    ec2_ip: '43.208.201.191'
+   130→    ec2_ip: '<EC2_HOST>'
    131→  });
    132→});
    133→
@@ -34206,8 +34206,8 @@ Tool result:      1→#!/bin/bash
    135→
    136→app.listen(PORT, '0.0.0.0', () => {
    137→  logger.info(`🚀 Moisture HTTP server listening on port ${PORT}`);
-   138→  logger.info(`📡 Moisture endpoint: http://43.208.201.191:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
-   139→  logger.info(`🏥 Health check: http://43.208.201.191:${PORT}/health`);
+   138→  logger.info(`📡 Moisture endpoint: http://<EC2_HOST>:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
+   139→  logger.info(`🏥 Health check: http://<EC2_HOST>:${PORT}/health`);
    140→});
    141→EOF
    142→
@@ -34382,7 +34382,7 @@ Tool result:      1→#!/bin/bash
      4→
      5→set -e
      6→
-     7→EC2_IP="43.208.201.191"
+     7→EC2_IP="<EC2_HOST>"
      8→REGION="ap-southeast-1"
      9→
     10→echo "🔍 Finding EC2 instance and its security group..."
@@ -34537,7 +34537,7 @@ Now let me run the deployment script to set up the moisture endpoint on the new 
 ### User
 Tool result: Pseudo-terminal will not be allocated because stdin is not a terminal.
 
-🚀 Starting deployment of Moisture HTTP Server to NEW EC2: 43.208.201.191
+🚀 Starting deployment of Moisture HTTP Server to NEW EC2: <EC2_HOST>
 🔍 Checking EC2 connectivity...
 ✅ EC2 is accessible
 📦 Preparing moisture HTTP server...
@@ -34896,7 +34896,7 @@ I think port 8080 is for moisture endpoint to receive data from moisture sensor.
 ### Assistant
 Thank you for that clarification! You're right - port 8080 is specifically for the moisture endpoint to receive data from moisture sensors, and there was a moisture data consuming worker on EC2 before the IP change. 
 
-Let me check the current status and update the configuration for the new IP (43.208.201.191):
+Let me check the current status and update the configuration for the new IP (<EC2_HOST>):
 
 ### User
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
@@ -34926,18 +34926,18 @@ Tool result: [TAILING] Tailing last 5 lines for [moisture-http] process (change 
 0|moisture | 2025-08-19 13:44:34: (Use `node --trace-warnings ...` to show where the warning was created)
 
 /home/ubuntu/munbon2-backend/services/sensor-data/logs/moisture-http-out.log last 5 lines:
-0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m📡 Moisture endpoint: http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
-0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m🏥 Health check: http://43.208.201.191:8080/health[39m
+0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m📡 Moisture endpoint: http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
+0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m🏥 Health check: http://<EC2_HOST>:8080/health[39m
 0|moisture | 2025-08-19 13:44:35: [13:44:34.860] [32mINFO[39m (570660): [36m🚀 Moisture HTTP server listening on port 8080[39m
-0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m📡 Moisture endpoint: http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
-0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m🏥 Health check: http://43.208.201.191:8080/health[39m
+0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m📡 Moisture endpoint: http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
+0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m🏥 Health check: http://<EC2_HOST>:8080/health[39m
 
 ### Assistant
 The service is running! Let me check if the security group allows port 8080:
 
 ### User
 Tool result: 🔍 Finding EC2 instance and its security group...
-❌ Could not find EC2 instance with IP 43.208.201.191
+❌ Could not find EC2 instance with IP <EC2_HOST>
 Trying alternative search...
 Available instances:
 
@@ -34945,7 +34945,7 @@ Available instances:
 Let me check if I can access the endpoint directly from EC2:
 
 ### User
-Tool result: {"status":"healthy","service":"moisture-http-endpoint","timestamp":"2025-08-19T14:32:25.011Z","ec2_ip":"43.208.201.191"}
+Tool result: {"status":"healthy","service":"moisture-http-endpoint","timestamp":"2025-08-19T14:32:25.011Z","ec2_ip":"<EC2_HOST>"}
 
 ### Assistant
 Perfect! The moisture endpoint is working on the EC2 instance. Now let me check the consumer/worker configuration:
@@ -34979,12 +34979,12 @@ Tool result:      1→#!/bin/bash
      3→# Export environment variables to use only EC2 database
      4→export NODE_ENV=production
      5→export ENABLE_DUAL_WRITE=false
-     6→export TIMESCALE_HOST=${EC2_HOST:-43.208.201.191}
+     6→export TIMESCALE_HOST=${EC2_HOST:-<EC2_HOST>}
      7→export TIMESCALE_PORT=5432
      8→export TIMESCALE_DB=sensor_data
      9→export TIMESCALE_USER=postgres
     10→export TIMESCALE_PASSWORD=REDACTED
-    11→export EC2_DB_HOST=${EC2_HOST:-43.208.201.191}
+    11→export EC2_DB_HOST=${EC2_HOST:-<EC2_HOST>}
     12→export EC2_DB_PORT=5432
     13→export EC2_DB_NAME=sensor_data
     14→export EC2_DB_USER=postgres
@@ -35096,12 +35096,12 @@ echo "  --group-rule-description 'Moisture sensor HTTP endpoint'"
 echo ""
 echo "To find your security group ID:"
 echo "1. Go to AWS Console > EC2 > Instances"
-echo "2. Select your instance with IP 43.208.201.191"
+echo "2. Select your instance with IP <EC2_HOST>"
 echo "3. Click on the Security tab"
 echo "4. Note the Security Group ID"
 echo ""
 echo "Alternatively, test from within EC2:"
-echo "ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191"
+echo "ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST>"
 echo "curl -X POST http://localhost:8080/api/sensor-data/moisture/munbon-m2m-moisture -H 'Content-Type: application/json' -d '{\"gateway_id\":\"TEST-001\"}'"
 
 ### Assistant
@@ -35228,10 +35228,10 @@ I see the issue - the current moisture endpoint is trying to send data to SQS, b
 [Request interrupted by user]
 
 ### User
-Please makes sure that the end database is also at 43.208.201.191 for both moisture and water level.
+Please makes sure that the end database is also at <EC2_HOST> for both moisture and water level.
 
 ### Assistant
-You're absolutely right! Both moisture and water level data should go to the database at 43.208.201.191. Let me create a corrected moisture endpoint that writes directly to the database at that IP:
+You're absolutely right! Both moisture and water level data should go to the database at <EC2_HOST>. Let me create a corrected moisture endpoint that writes directly to the database at that IP:
 
 ### User
 Tool result: Bad substitution: process.env.DB_HOST
@@ -35308,7 +35308,7 @@ found 0 vulnerabilities
 └────┴──────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
 [PM2] Saving current process list...
 [PM2] Successfully saved in /home/ubuntu/.pm2/dump.pm2
-✅ Moisture endpoint updated to write directly to database at 43.208.201.191
+✅ Moisture endpoint updated to write directly to database at <EC2_HOST>
 ┌────┬──────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
 │ id │ name             │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
 ├────┼──────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
@@ -35512,7 +35512,7 @@ Testing health endpoint...
   "service": "moisture-http-endpoint",
   "database": "connected",
   "timestamp": "2025-08-19T15:04:36.808Z",
-  "ec2_ip": "43.208.201.191"
+  "ec2_ip": "<EC2_HOST>"
 }
 Pseudo-terminal will not be allocated because stdin is not a terminal.
 
@@ -35975,19 +35975,19 @@ See https://ubuntu.com/esm or run: sudo pro status
 Pseudo-terminal will not be allocated because stdin is not a terminal.
 
 ### Assistant
-Perfect! The data was successfully saved to the database! The moisture endpoint is now working correctly and writing directly to the database at 43.208.201.191.
+Perfect! The data was successfully saved to the database! The moisture endpoint is now working correctly and writing directly to the database at <EC2_HOST>.
 
 ## Summary
 
 I've successfully completed all the tasks:
 
-1. ✅ **Created moisture HTTP endpoint on port 8080** - The endpoint is running on EC2 at 43.208.201.191:8080
-2. ✅ **Updated to write directly to database** - The endpoint now writes moisture data directly to the PostgreSQL database at 43.208.201.191 (no SQS)
+1. ✅ **Created moisture HTTP endpoint on port 8080** - The endpoint is running on EC2 at <EC2_HOST>:8080
+2. ✅ **Updated to write directly to database** - The endpoint now writes moisture data directly to the PostgreSQL database at <EC2_HOST> (no SQS)
 3. ✅ **Deployed and tested** - The endpoint is working and successfully saving data
 
 The moisture data ingestion system is now operational with:
-- **Endpoint**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
-- **Database**: PostgreSQL at 43.208.201.191:5432
+- **Endpoint**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+- **Database**: PostgreSQL at <EC2_HOST>:5432
 - **Table**: `moisture_readings` in the `sensor_data` database
 
 **Note**: Port 8080 needs to be opened in the AWS Security Group for external sensors to access the endpoint. Currently, it's only accessible from within the EC2 instance.
@@ -36647,7 +36647,7 @@ Testing consumer directly...
     config: {
       "SQS_QUEUE_URL": "https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue",
       "AWS_REGION": "ap-southeast-1",
-      "DB_HOST": "43.208.201.191",
+      "DB_HOST": "<EC2_HOST>",
       "DB_PORT": 5432,
       "DB_NAME": "sensor_data",
       "DB_USER": "postgres",
@@ -36773,7 +36773,7 @@ Great! There's already water level data in the database (6520 readings), with th
 ## Summary of E2E Test Results:
 
 ### ✅ Moisture Data (Port 8080)
-- **Endpoint**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+- **Endpoint**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
 - **Status**: Working perfectly
 - **Flow**: Sensors → HTTP endpoint → Direct to database
 - **Test Result**: Successfully saved data (verified with sensor IDs EXT-SENSOR-001 and EXT-SENSOR-002)
@@ -36800,10 +36800,10 @@ To complete the water level data flow, you'll need to either:
 ### User
 Or provide AWS credentials (ACCESS_KEY_ID and SECRET_ACCESS_KEY)\
 \
-Is this for EC2 43.208.201.191? Or AWS Lambda SQS?
+Is this for EC2 <EC2_HOST>? Or AWS Lambda SQS?
 
 ### Assistant
-The AWS credentials are needed for the **SQS consumer running on EC2 (43.208.201.191)**, not for Lambda.
+The AWS credentials are needed for the **SQS consumer running on EC2 (<EC2_HOST>)**, not for Lambda.
 
 Here's the flow clarification:
 
@@ -36811,7 +36811,7 @@ Here's the flow clarification:
 2. **Lambda writes to SQS** → Already working (that's why there are 788 messages in the queue)
 3. **SQS Consumer on EC2** → Needs AWS credentials to read from SQS queue
 
-The consumer running on EC2 at 43.208.201.191 needs AWS credentials to:
+The consumer running on EC2 at <EC2_HOST> needs AWS credentials to:
 - Poll messages from the SQS queue (`ReceiveMessage`)
 - Delete processed messages from the queue (`DeleteMessage`)
 
@@ -36847,7 +36847,7 @@ Tool result:      1→const express = require('express');
     16→
     17→// Database connection to EC2
     18→const dbPool = new Pool({
-    19→  host: process.env.DB_HOST || '43.208.201.191',
+    19→  host: process.env.DB_HOST || '<EC2_HOST>',
     20→  port: parseInt(process.env.DB_PORT || '5432'),
     21→  database: process.env.DB_NAME || 'sensor_data',
     22→  user: process.env.DB_USER || 'postgres',
@@ -36927,7 +36927,7 @@ Flow: Moisture Sensors → HTTP POST → EC2:8080 → PostgreSQL Database
   - **NO AWS SDK** - No SQS, no AWS services
 
 **Why no AWS credentials needed:**
-1. Moisture sensors send data directly to `http://43.208.201.191:8080`
+1. Moisture sensors send data directly to `http://<EC2_HOST>:8080`
 2. The HTTP endpoint receives the data
 3. It writes directly to PostgreSQL database
 4. **No AWS services involved** - it's a direct HTTP → Database flow
@@ -37045,7 +37045,7 @@ Pseudo-terminal will not be allocated because stdin is not a terminal.
 
 To add credentials securely:
 ```bash
-ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191
+ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST
 cd /home/ubuntu/munbon2-backend/services/sensor-data
 nano .env.sqs
 # Add the credentials there, save and exit
@@ -37345,7 +37345,7 @@ Checking SQS queue...
 
 ### ✅ **Moisture Data Ingestion (Port 8080)**
 - **Status**: Fully operational
-- **Endpoint**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+- **Endpoint**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
 - **Test Result**: Successfully saved test data to database
 - **Database Records**: Verified with sensor IDs EXT-SENSOR-001 and EXT-SENSOR-002
 
@@ -37432,7 +37432,7 @@ Testing consumer directly for 5 seconds...
     config: {
       "SQS_QUEUE_URL": "https://sqs.ap-southeast-1.amazonaws.com/108728974441/munbon-sensor-ingestion-dev-queue",
       "AWS_REGION": "ap-southeast-1",
-      "DB_HOST": "43.208.201.191",
+      "DB_HOST": "<EC2_HOST>",
       "DB_PORT": 5432,
       "DB_NAME": "sensor_data",
       "DB_USER": "postgres",
@@ -60892,7 +60892,7 @@ Tool result:      1→import { PoolConfig } from 'pg';
     32→
     33→  // EC2 database configuration
     34→  const ec2Database: PoolConfig = {
-    35→    host: process.env.EC2_DB_HOST || process.env.EC2_HOST || '43.208.201.191',
+    35→    host: process.env.EC2_DB_HOST || process.env.EC2_HOST || '<EC2_HOST>',
     36→    port: parseInt(process.env.EC2_DB_PORT || '5432'),
     37→    database: process.env.EC2_DB_NAME || 'sensor_data',
     38→    user: process.env.EC2_DB_USER || 'postgres',
@@ -61063,7 +61063,7 @@ Now let me run this script to check if there's moisture data on EC2:
 
 ### User
 Tool result: 🔍 Checking moisture data on EC2 database...
-Host: 43.208.201.191
+Host: <EC2_HOST>
 Database: sensor_data
 ✅ Connected to EC2 database successfully
 
@@ -61123,7 +61123,7 @@ Tool result: {
 [Request interrupted by user]
 
 ### User
-I do not think we use SQS for moisture. It would go to 43.208.201.191:8000 and get written to DB directly!!!
+I do not think we use SQS for moisture. It would go to <EC2_HOST>:8000 and get written to DB directly!!!
 
 ### Assistant
 You're absolutely right! Let me check the moisture data HTTP endpoint at port 8000 on EC2.
@@ -61135,10 +61135,10 @@ Tool result: Todos have been modified successfully. Ensure that you continue to 
 Tool result:   % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
                                  Dload  Upload   Total   Spent    Left  Speed
 
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0*   Trying 43.208.201.191:8000...
-* Connected to 43.208.201.191 (43.208.201.191) port 8000
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0*   Trying <EC2_HOST>:8000...
+* Connected to <EC2_HOST> (<EC2_HOST>) port 8000
 > GET /health HTTP/1.1
-> Host: 43.208.201.191:8000
+> Host: <EC2_HOST>:8000
 > User-Agent: curl/8.7.1
 > Accept: */*
 > 
@@ -61310,13 +61310,13 @@ Tool result: The user doesn't want to proceed with this tool use. The tool use w
 [Request interrupted by user for tool use]
 
 ### User
-I do not think we use SQS for moisture. It would go to 43.208.201.191:8080 and get written to DB directly!!!
+I do not think we use SQS for moisture. It would go to <EC2_HOST>:8080 and get written to DB directly!!!
 
 ### Assistant
 You're absolutely right! Moisture data bypasses SQS and goes directly to the HTTP endpoint. Let me check the moisture-http service on port 8080:
 
 ### User
-Tool result: {"status":"healthy","service":"moisture-http-endpoint","database":"connected","timestamp":"2025-08-25T15:02:55.136Z","ec2_ip":"43.208.201.191"}
+Tool result: {"status":"healthy","service":"moisture-http-endpoint","database":"connected","timestamp":"2025-08-25T15:02:55.136Z","ec2_ip":"<EC2_HOST>"}
   % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
                                  Dload  Upload   Total   Spent    Left  Speed
 
@@ -61429,7 +61429,7 @@ Tool result: Todos have been modified successfully. Ensure that you continue to 
 ## Summary: Moisture Data on EC2
 
 ✅ **The moisture HTTP endpoint is working on port 8080**
-- Endpoint: `http://43.208.201.191:8080/api/sensor-data/moisture/{token}`
+- Endpoint: `http://<EC2_HOST>:8080/api/sensor-data/moisture/{token}`
 - Health check confirmed the service is running
 - Database connection is active
 
@@ -61589,9 +61589,9 @@ Tool result: const PORT = parseInt(process.env.HTTP_PORT || '8080');
 
 app.listen(PORT, '0.0.0.0', () => {
   logger.info(`🚀 Moisture HTTP server listening on port ${PORT}`);
-  logger.info(`📡 Moisture endpoint: http://43.208.201.191:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
-  logger.info(`🏥 Health check: http://43.208.201.191:${PORT}/health`);
-  logger.info(`💾 Database: ${process.env.DB_HOST || '43.208.201.191'}:${process.env.DB_PORT || '5432'}`);
+  logger.info(`📡 Moisture endpoint: http://<EC2_HOST>:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
+  logger.info(`🏥 Health check: http://<EC2_HOST>:${PORT}/health`);
+  logger.info(`💾 Database: ${process.env.DB_HOST || '<EC2_HOST>'}:${process.env.DB_PORT || '5432'}`);
 });
 
 ### Assistant
@@ -61629,7 +61629,7 @@ Tool result: > User-Agent: curl/8.7.1
 { [56 bytes data]
 
 100   335  100    56  100   279    695   3465 --:--:-- --:--:-- --:--:--  4187
-* Connection #0 to host 43.208.201.191 left intact
+* Connection #0 to host <EC2_HOST> left intact
 {"status":"success","message":"Data received and saved"}
 
 ### Assistant
@@ -61702,9 +61702,9 @@ Tool result:
 ### Assistant
 ## The Exact Moisture Endpoint:
 
-🔗 **Full Endpoint**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+🔗 **Full Endpoint**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
 
-- **Base URL**: `http://43.208.201.191:8080`
+- **Base URL**: `http://<EC2_HOST>:8080`
 - **Path**: `/api/sensor-data/moisture/{token}`
 - **Expected Token**: `munbon-m2m-moisture`
 - **Method**: POST
@@ -62141,9 +62141,9 @@ Tool result:  61430→┌─────────┬────────�
  61544→
  61545→app.listen(PORT, '0.0.0.0', () => {
  61546→  logger.info(`🚀 Moisture HTTP server listening on port ${PORT}`);
- 61547→  logger.info(`📡 Moisture endpoint: http://43.208.201.191:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
- 61548→  logger.info(`🏥 Health check: http://43.208.201.191:${PORT}/health`);
- 61549→  logger.info(`💾 Database: ${process.env.DB_HOST || '43.208.201.191'}:${process.env.DB_PORT || '5432'}`);
+ 61547→  logger.info(`📡 Moisture endpoint: http://<EC2_HOST>:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
+ 61548→  logger.info(`🏥 Health check: http://<EC2_HOST>:${PORT}/health`);
+ 61549→  logger.info(`💾 Database: ${process.env.DB_HOST || '<EC2_HOST>'}:${process.env.DB_PORT || '5432'}`);
  61550→});
  61551→
  61552→### Assistant
@@ -62181,7 +62181,7 @@ Tool result:  61430→┌─────────┬────────�
  61584→{ [56 bytes data]
  61585→
 100   335  100    56  100   279    695   3465 --:--:-- --:--:-- --:--:--  4187
- 61586→* Connection #0 to host 43.208.201.191 left intact
+ 61586→* Connection #0 to host <EC2_HOST> left intact
  61587→{"status":"success","message":"Data received and saved"}
  61588→
  61589→### Assistant
@@ -62254,9 +62254,9 @@ Tool result:  61430→┌─────────┬────────�
  61656→### Assistant
  61657→## The Exact Moisture Endpoint:
  61658→
- 61659→🔗 **Full Endpoint**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+ 61659→🔗 **Full Endpoint**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
  61660→
- 61661→- **Base URL**: `http://43.208.201.191:8080`
+ 61661→- **Base URL**: `http://<EC2_HOST>:8080`
  61662→- **Path**: `/api/sensor-data/moisture/{token}`
  61663→- **Expected Token**: `munbon-m2m-moisture`
  61664→- **Method**: POST
@@ -62872,7 +62872,7 @@ const logger = pino({
 
 // Database connection to EC2
 const dbPool = new Pool({
-  host: process.env.DB_HOST || '43.208.201.191',
+  host: process.env.DB_HOST || '<EC2_HOST>',
   port: parseInt(process.env.DB_PORT || '5432'),
 
 ### Assistant
@@ -62880,7 +62880,7 @@ Good, it's using the EC2 database. Let me check the complete database configurat
 
 ### User
 Tool result: const dbPool = new Pool({
-  host: process.env.DB_HOST || '43.208.201.191',
+  host: process.env.DB_HOST || '<EC2_HOST>',
   port: parseInt(process.env.DB_PORT || '5432'),
   database: process.env.DB_NAME || 'sensor_data',
   user: process.env.DB_USER || 'postgres',
@@ -62890,7 +62890,7 @@ Tool result: const dbPool = new Pool({
 So it's using password `REDACTED`. Let me try again with this password:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check with the container logs to see if the insert is being attempted:
@@ -63324,9 +63324,9 @@ Tool result:  61700→/home/ubuntu/munbon2-backend/services/sensor-data/logs/con
  62095→ 61544→
  62096→ 61545→app.listen(PORT, '0.0.0.0', () => {
  62097→ 61546→  logger.info(`🚀 Moisture HTTP server listening on port ${PORT}`);
- 62098→ 61547→  logger.info(`📡 Moisture endpoint: http://43.208.201.191:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
- 62099→ 61548→  logger.info(`🏥 Health check: http://43.208.201.191:${PORT}/health`);
- 62100→ 61549→  logger.info(`💾 Database: ${process.env.DB_HOST || '43.208.201.191'}:${process.env.DB_PORT || '5432'}`);
+ 62098→ 61547→  logger.info(`📡 Moisture endpoint: http://<EC2_HOST>:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
+ 62099→ 61548→  logger.info(`🏥 Health check: http://<EC2_HOST>:${PORT}/health`);
+ 62100→ 61549→  logger.info(`💾 Database: ${process.env.DB_HOST || '<EC2_HOST>'}:${process.env.DB_PORT || '5432'}`);
  62101→ 61550→});
  62102→ 61551→
  62103→ 61552→### Assistant
@@ -63364,7 +63364,7 @@ Tool result:  61700→/home/ubuntu/munbon2-backend/services/sensor-data/logs/con
  62135→ 61584→{ [56 bytes data]
  62136→ 61585→
 100   335  100    56  100   279    695   3465 --:--:-- --:--:-- --:--:--  4187
- 62137→ 61586→* Connection #0 to host 43.208.201.191 left intact
+ 62137→ 61586→* Connection #0 to host <EC2_HOST> left intact
  62138→ 61587→{"status":"success","message":"Data received and saved"}
  62139→ 61588→
  62140→ 61589→### Assistant
@@ -63437,9 +63437,9 @@ Tool result:  61700→/home/ubuntu/munbon2-backend/services/sensor-data/logs/con
  62207→ 61656→### Assistant
  62208→ 61657→## The Exact Moisture Endpoint:
  62209→ 61658→
- 62210→ 61659→🔗 **Full Endpoint**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+ 62210→ 61659→🔗 **Full Endpoint**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
  62211→ 61660→
- 62212→ 61661→- **Base URL**: `http://43.208.201.191:8080`
+ 62212→ 61661→- **Base URL**: `http://<EC2_HOST>:8080`
  62213→ 61662→- **Path**: `/api/sensor-data/moisture/{token}`
  62214→ 61663→- **Expected Token**: `munbon-m2m-moisture`
  62215→ 61664→- **Method**: POST
@@ -64055,7 +64055,7 @@ Tool result:  61700→/home/ubuntu/munbon2-backend/services/sensor-data/logs/con
  62823→
  62824→// Database connection to EC2
  62825→const dbPool = new Pool({
- 62826→  host: process.env.DB_HOST || '43.208.201.191',
+ 62826→  host: process.env.DB_HOST || '<EC2_HOST>',
  62827→  port: parseInt(process.env.DB_PORT || '5432'),
  62828→
  62829→### Assistant
@@ -64063,7 +64063,7 @@ Tool result:  61700→/home/ubuntu/munbon2-backend/services/sensor-data/logs/con
  62831→
  62832→### User
  62833→Tool result: const dbPool = new Pool({
- 62834→  host: process.env.DB_HOST || '43.208.201.191',
+ 62834→  host: process.env.DB_HOST || '<EC2_HOST>',
  62835→  port: parseInt(process.env.DB_PORT || '5432'),
  62836→  database: process.env.DB_NAME || 'sensor_data',
  62837→  user: process.env.DB_USER || 'postgres',
@@ -64073,7 +64073,7 @@ Tool result:  61700→/home/ubuntu/munbon2-backend/services/sensor-data/logs/con
  62841→So it's using password `REDACTED`. Let me try again with this password:
  62842→
  62843→### User
- 62844→Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+ 62844→Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
  62845→
  62846→### Assistant
  62847→Let me check with the container logs to see if the insert is being attempted:
@@ -64165,7 +64165,7 @@ Based on reviewing the last 500 lines of the data ingestion document, I've succe
   ```
 
 ### 📌 Moisture Endpoint Details
-- **URL**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+- **URL**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
 - **Method**: POST
 - **Port**: 8080
 - **Token**: `munbon-m2m-moisture`
@@ -64491,7 +64491,7 @@ Tool result: 18871-[04:46:44.150] [32mINFO[39m (402810): [36mReceived moistur
 61273-You're absolutely right! Moisture data bypasses SQS and goes directly to the HTTP endpoint. Let me check the moisture-http service on port 8080:
 61274-
 61275-### User
-61276:Tool result: {"status":"healthy","service":"moisture-http-endpoint","database":"connected","timestamp":"2025-08-25T15:02:55.136Z","ec2_ip":"43.208.201.191"}
+61276:Tool result: {"status":"healthy","service":"moisture-http-endpoint","database":"connected","timestamp":"2025-08-25T15:02:55.136Z","ec2_ip":"<EC2_HOST>"}
 61277-  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
 61278-                                 Dload  Upload   Total   Spent    Left  Speed
 61279-
@@ -64717,7 +64717,7 @@ Based on my analysis of the Claude Instance 1: Data Ingestion documentation, her
    - Test sensor (`0001-1`) also working
 
 3. **Infrastructure**
-   - EC2 deployment successful at IP 43.208.201.191
+   - EC2 deployment successful at IP <EC2_HOST>
    - Docker containers running properly
    - Database connections established
 
@@ -64853,7 +64853,7 @@ Tool result: ┌────┬────────────────�
 I can see moisture-http is running. Let me check if it's receiving any data by testing the endpoint:
 
 ### User
-Tool result: {"status":"healthy","service":"moisture-http-endpoint","database":"connected","timestamp":"2025-08-27T01:39:12.761Z","ec2_ip":"43.208.201.191"}
+Tool result: {"status":"healthy","service":"moisture-http-endpoint","database":"connected","timestamp":"2025-08-27T01:39:12.761Z","ec2_ip":"<EC2_HOST>"}
   % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
                                  Dload  Upload   Total   Spent    Left  Speed
 
@@ -64941,10 +64941,10 @@ I see water-level data coming in, but no moisture data. Let me search for moistu
 [Request interrupted by user]
 
 ### User
-Wow. We use 43.208.201.191/8080 to receive moisture.
+Wow. We use <EC2_HOST>/8080 to receive moisture.
 
 ### Assistant
-You're absolutely right! The moisture data comes directly to the HTTP endpoint at `43.208.201.191:8080`, bypassing the Lambda/SQS pipeline. Let me check that endpoint more thoroughly:
+You're absolutely right! The moisture data comes directly to the HTTP endpoint at `<EC2_HOST>:8080`, bypassing the Lambda/SQS pipeline. Let me check that endpoint more thoroughly:
 
 ### User
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
@@ -64974,7 +64974,7 @@ Tool result: module.exports = {
     script: 'src/simple-http-server.js',
     env: {
       HTTP_PORT: 8080,
-      DB_HOST: '43.208.201.191',
+      DB_HOST: '<EC2_HOST>',
       DB_PORT: 5432,
       DB_NAME: 'sensor_data',
       DB_USER: 'postgres',
@@ -65014,7 +65014,7 @@ const logger = pino({
 
 // Database connection to EC2
 const dbPool = new Pool({
-  host: process.env.DB_HOST || '43.208.201.191',
+  host: process.env.DB_HOST || '<EC2_HOST>',
   port: parseInt(process.env.DB_PORT || '5432'),
   database: process.env.DB_NAME || 'sensor_data',
   user: process.env.DB_USER || 'postgres',
@@ -65337,7 +65337,7 @@ Tool result: TEST-0001 | 2025-08-27 01:52:47.066 |                      |
 Based on my thorough investigation:
 
 ### ✅ **Moisture HTTP Endpoint is Working**
-- Endpoint at `43.208.201.191:8080` is healthy and accepting data
+- Endpoint at `<EC2_HOST>:8080` is healthy and accepting data
 - Successfully processed test payloads
 - Data is being stored correctly in PostgreSQL/TimescaleDB
 
@@ -65375,7 +65375,7 @@ Tool result: Todos have been modified successfully. Ensure that you continue to 
 Here's a complete moisture sensor message you can send:
 
 ```bash
-curl -X POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/moisture/munbon-m2m-moisture \
   -H "Content-Type: application/json" \
   -d '{
     "gw_id": "0003",

@@ -1,6 +1,6 @@
 # Unified Sensor Endpoints Documentation
 
-All sensor data endpoints are now consolidated on the same EC2 server at `http://43.208.201.191:8080`
+All sensor data endpoints are now consolidated on the same EC2 server at `http://<EC2_HOST>:8080`
 
 ## Overview
 
@@ -13,7 +13,7 @@ The unified sensor server provides HTTP endpoints for three types of sensor data
 
 ### Base URL
 ```
-http://43.208.201.191:8080
+http://<EC2_HOST>:8080
 ```
 
 ### 1. Moisture Data Endpoint
@@ -52,7 +52,7 @@ http://43.208.201.191:8080
 
 **cURL Example**:
 ```bash
-curl -X POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/moisture/munbon-m2m-moisture \
   -H "Content-Type: application/json" \
   -d '{"gw_id":"0003","sensor":[{"sensor_id":"13","humid_hi":"75","humid_low":"68"}]}'
 ```
@@ -88,7 +88,7 @@ curl -X POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-mois
 
 **cURL Example**:
 ```bash
-curl -X POST http://43.208.201.191:8080/api/sensor-data/water-level/munbon-water-level \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/water-level/munbon-water-level \
   -H "Content-Type: application/json" \
   -d '{"sensorId":"AWD-B75A","timestamp":"2025-09-10T10:30:00.000Z","data":{"level":150,"voltage":390}}'
 ```
@@ -124,7 +124,7 @@ curl -X POST http://43.208.201.191:8080/api/sensor-data/water-level/munbon-water
 
 **cURL Example**:
 ```bash
-curl -X POST http://43.208.201.191:8080/api/sensor-data/aos/munbon-aos-weather \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/aos/munbon-aos-weather \
   -H "Content-Type: application/json" \
   -d '{"station_id":"AOS-001","data":{"temperature_celsius":28.5,"rainfall_mm":2.5}}'
 ```
@@ -175,7 +175,7 @@ curl -X POST http://43.208.201.191:8080/api/sensor-data/aos/munbon-aos-weather \
   "service": "unified-sensor-endpoint",
   "database": "connected",
   "timestamp": "2025-09-10T10:30:00.000Z",
-  "ec2_ip": "43.208.201.191",
+  "ec2_ip": "<EC2_HOST>",
   "features": {
     "textPlainSupport": true,
     "jsonSupport": true,
@@ -214,25 +214,25 @@ curl -X POST http://43.208.201.191:8080/api/sensor-data/aos/munbon-aos-weather \
 
 3. **View logs**:
    ```bash
-   ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'pm2 logs unified-sensor'
+   ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST 'pm2 logs unified-sensor'
    ```
 
 4. **Check status**:
    ```bash
-   ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'pm2 status'
+   ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST 'pm2 status'
    ```
 
 ## Migration from Old Endpoints
 
 ### Previous Endpoints:
-- Moisture: `http://43.208.201.191:8080/api/sensor-data/moisture/:token` ✅ (Same)
+- Moisture: `http://<EC2_HOST>:8080/api/sensor-data/moisture/:token` ✅ (Same)
 - Water Level: `https://c0zc2kfzd6.execute-api.ap-southeast-1.amazonaws.com/dev/api/v1/munbon-ridr-water-level/telemetry`
 - AOS: Not implemented
 
 ### New Unified Endpoints:
-- Moisture: `http://43.208.201.191:8080/api/sensor-data/moisture/:token` ✅ (No change)
-- Water Level: `http://43.208.201.191:8080/api/sensor-data/water-level/:token` 🆕
-- AOS: `http://43.208.201.191:8080/api/sensor-data/aos/:token` 🆕
+- Moisture: `http://<EC2_HOST>:8080/api/sensor-data/moisture/:token` ✅ (No change)
+- Water Level: `http://<EC2_HOST>:8080/api/sensor-data/water-level/:token` 🆕
+- AOS: `http://<EC2_HOST>:8080/api/sensor-data/aos/:token` 🆕
 
 ## Benefits of Unified Endpoints
 

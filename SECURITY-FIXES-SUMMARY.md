@@ -6,7 +6,7 @@
 **Status:** COMPLETED
 
 **Changes:**
-- Removed hardcoded EC2 IP `43.208.201.191` from sensor-location-mapping service
+- Removed hardcoded EC2 IP `<EC2_HOST>` from sensor-location-mapping service
 - Removed hardcoded SCADA password `REDACTED` from scada-integration service
 - All credentials now read from environment variables via `process.env`
 - Updated `.env.example` with placeholders for all required secrets
@@ -143,7 +143,7 @@ npm test -- cache.spec.ts
 ### Immediate Actions (Critical)
 1. **Rotate Exposed Credentials:**
    - SCADA database password (`REDACTED` was in git)
-   - EC2 host credentials (`43.208.201.191`)
+   - EC2 host credentials (`<EC2_HOST>`)
    - Any database passwords referenced in pm2-ecosystem.config.js
 
 2. **Commit Changes:**

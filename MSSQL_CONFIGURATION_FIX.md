@@ -22,7 +22,7 @@ The AOS endpoints are failing with "Login failed for user 'sa'" error when tryin
 ### Update the MSSQL Password on EC2:
 ```bash
 # SSH to EC2
-ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191
+ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST
 
 # Update the password in .env file
 cd /home/ubuntu/external-api-v2
@@ -74,6 +74,6 @@ Once the correct password is set, the AOS endpoints should return data like:
 - ❌ AOS: Waiting for correct MSSQL password
 
 ### Direct EC2 (Backup):
-- ✅ Water Level: http://43.208.201.191:8081/api/v1/public/water-levels/latest
-- ✅ Moisture: http://43.208.201.191:8081/api/v1/public/moisture/latest
+- ✅ Water Level: http://<EC2_HOST>:8081/api/v1/public/water-levels/latest
+- ✅ Moisture: http://<EC2_HOST>:8081/api/v1/public/moisture/latest
 - ❌ AOS: Waiting for correct MSSQL password

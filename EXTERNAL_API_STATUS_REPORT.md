@@ -41,7 +41,7 @@ HTTP Status: 502 (Bad Gateway)
 Based on the codebase analysis, these endpoints are operational:
 
 ### 1. ✅ Moisture Data Ingestion (Direct EC2)
-**URL**: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`  
+**URL**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`  
 **Method**: POST  
 **Status**: WORKING  
 **Purpose**: Receives moisture sensor data directly from field gateways  
@@ -92,7 +92,7 @@ The 502 errors indicate that:
 While the public API is down, data can be accessed via:
 
 1. **Direct Database Access** (if authorized)
-   - TimescaleDB on EC2: `43.208.201.191:5432`
+   - TimescaleDB on EC2: `<EC2_HOST>:5432`
    - Requires proper credentials
 
 2. **Internal Services** (if within network)

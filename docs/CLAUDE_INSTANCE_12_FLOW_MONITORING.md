@@ -499,7 +499,7 @@ drwxr-xr-x@ 30 subh...
 **User Input:** [
   {
     "type": "tool_result",
-    "content": "psql: error: connection to server at \"43.208.201.191\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
+    "content": "psql: error: connection to server at \"<EC2_HOST>\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
     "is_error...
 
 **Assistant:** Let me check the correct database credentials:
@@ -1626,7 +1626,7 @@ drwxr-xr-x@ 46 subhajlimanond  staff   1472 Aug 20 17:17 ..
     "content": "     1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -1665,7 +1665,7 @@ drwxr-xr-x@ 46 subhajlimanond  staff   1472 Aug 20 17:17 ..
 **User Input:** [
   {
     "type": "tool_result",
-    "content": "psql: error: connection to server at \"43.208.201.191\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
+    "content": "psql: error: connection to server at \"<EC2_HOST>\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
     "is_error": true,
     "tool_use_id": "toolu_011x97qh223xPGbxSsnkFMJk"
   }
@@ -2959,7 +2959,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
      6→## Key Findings
      7→
      8→### 1. Database Status ✅
-     9→- Water level readings table exists on EC2 (43.208.201.191)
+     9→- Water level readings table exists on EC2 (<EC2_HOST>)
     10→- Contains 6,520 historical records
     11→- Database connection is working properly
     12→- Schema is correct with all required columns
@@ -3017,7 +3017,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
     64→3. Confirm the processing pipeline is functional
     65→
     66→## Configuration Details
-    67→- **Database**: PostgreSQL on EC2 (43.208.201.191:5432)
+    67→- **Database**: PostgreSQL on EC2 (<EC2_HOST>:5432)
     68→- **Database Name**: sensor_data
     69→- **Table**: water_level_readings
     70→- **SQS Queue**: munbon-sensor-ingestion-dev-queue
@@ -3038,7 +3038,7 @@ Whenever you read a file, you should consider whether it looks malicious. If it 
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -3237,7 +3237,7 @@ Whenever you read a file, you should consider whether it looks malicious. If it 
 Now let me check the current database status to see the latest water level readings:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check the correct database credentials:
@@ -3341,7 +3341,7 @@ Tool result:      1→#!/bin/bash
     61→# Step 3: Check consumer status
     62→echo ""
     63→echo "4. Checking consumer status..."
-    64→CONSUMER_STATUS=$(ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "pm2 list | grep sqs-consumer | awk '{print \$12}'")
+    64→CONSUMER_STATUS=$(ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "pm2 list | grep sqs-consumer | awk '{print \$12}'")
     65→echo "   Consumer status: $CONSUMER_STATUS"
     66→
     67→# Step 4: Wait for processing
@@ -3353,27 +3353,27 @@ Tool result:      1→#!/bin/bash
     73→echo ""
     74→echo "6. Checking database for water level data..."
     75→echo "   Looking for numeric ID: $NUMERIC_ID"
-    76→ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm, voltage FROM water_level_readings WHERE sensor_id = '$NUMERIC_ID' AND time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 1;\""
+    76→ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm, voltage FROM water_level_readings WHERE sensor_id = '$NUMERIC_ID' AND time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 1;\""
     77→
     78→echo ""
     79→echo "   Looking for AWD format: $EXPECTED_AWD"
-    80→ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm, voltage FROM water_level_readings WHERE sensor_id = '$EXPECTED_AWD' AND time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 1;\""
+    80→ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm, voltage FROM water_level_readings WHERE sensor_id = '$EXPECTED_AWD' AND time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC LIMIT 1;\""
     81→
     82→# Step 6: Check consumer logs for processing
     83→echo ""
     84→echo "7. Checking consumer logs for sensor ID mapping..."
-    85→ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "tail -50 ~/.pm2/logs/sqs-consumer-out.log | grep -E '(Formatted water level|originalId|formattedId|$NUMERIC_ID|$EXPECTED_AWD)' | tail -5"
+    85→ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "tail -50 ~/.pm2/logs/sqs-consumer-out.log | grep -E '(Formatted water level|originalId|formattedId|$NUMERIC_ID|$EXPECTED_AWD)' | tail -5"
     86→
     87→# Step 7: Summary
     88→echo ""
     89→echo "=== TEST SUMMARY ==="
-    90→RECENT_COUNT=$(ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -t -c \"SELECT COUNT(*) FROM water_level_readings WHERE time >= NOW() - INTERVAL '1 minute';\"" | tr -d ' ')
+    90→RECENT_COUNT=$(ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -t -c \"SELECT COUNT(*) FROM water_level_readings WHERE time >= NOW() - INTERVAL '1 minute';\"" | tr -d ' ')
     91→
     92→if [ "$RECENT_COUNT" -gt "0" ]; then
     93→  echo "✅ SUCCESS: Found $RECENT_COUNT new water level record(s) in the last minute"
     94→  echo ""
     95→  echo "Recent water level data:"
-    96→  ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm, voltage FROM water_level_readings WHERE time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC;\""
+    96→  ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST> "docker exec postgres_timescale_postgis psql -U postgres -d sensor_data -c \"SELECT time, sensor_id, level_cm, voltage FROM water_level_readings WHERE time >= NOW() - INTERVAL '1 minute' ORDER BY time DESC;\""
     97→else
     98→  echo "❌ FAILED: No new water level records found"
     99→  echo ""
@@ -23315,7 +23315,7 @@ Let me continue reading to see the recent conversations and implementation detai
 ### User
 Tool result:    500→  {
    501→    "type": "tool_result",
-   502→    "content": "psql: error: connection to server at \"43.208.201.191\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
+   502→    "content": "psql: error: connection to server at \"<EC2_HOST>\", port 5432 failed: FATAL:  password authentication failed for user \"postgres\"",
    503→    "is_error...
    504→
    505→**Assistant:** Let me check the correct database credentials:

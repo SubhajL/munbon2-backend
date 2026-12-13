@@ -10,7 +10,7 @@ The External API V2.0 now uses **two different databases** to serve data:
 ## Database Configuration
 
 ### TimescaleDB (EC2)
-- **Host**: 43.208.201.191 (localhost on EC2)
+- **Host**: <EC2_HOST> (localhost on EC2)
 - **Port**: 5432
 - **Database**: sensor_data
 - **Tables**: 
@@ -101,7 +101,7 @@ Since the AOS data is dated back to July 2025, when testing:
 Example test for July 15, 2025:
 ```bash
 curl -H "X-API-Key: rid-ms-prod-key1" \
-  "http://43.208.201.191:8080/api/v1/public/aos/timeseries?date=15/07/2568"
+  "http://$EC2_HOST:8080/api/v1/public/aos/timeseries?date=15/07/2568"
 ```
 
 ## Architecture Benefits

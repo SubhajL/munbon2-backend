@@ -6,7 +6,7 @@
 ## Key Findings
 
 ### 1. Database Status ✅
-- Water level readings table exists on EC2 (43.208.201.191)
+- Water level readings table exists on EC2 (<EC2_HOST>)
 - Contains 6,520 historical records
 - Database connection is working properly
 - Schema is correct with all required columns
@@ -64,7 +64,7 @@ Created `/test-water-level-system.sh` to verify the entire pipeline is working. 
 3. Confirm the processing pipeline is functional
 
 ## Configuration Details
-- **Database**: PostgreSQL on EC2 (43.208.201.191:5432)
+- **Database**: PostgreSQL on EC2 (<EC2_HOST>:5432)
 - **Database Name**: sensor_data
 - **Table**: water_level_readings
 - **SQS Queue**: munbon-sensor-ingestion-dev-queue

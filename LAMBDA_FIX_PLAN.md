@@ -10,7 +10,7 @@ All Lambda functions are timing out because:
 
 ### 1. Water Level & Moisture Lambda Functions
 Should connect to EC2 PostgreSQL/TimescaleDB:
-- Host: 43.208.201.191
+- Host: <EC2_HOST>
 - Port: 5432
 - Database: sensor_data
 - User: postgres
@@ -51,7 +51,7 @@ aws lambda update-function-configuration \
   --region ap-southeast-1 \
   --timeout 30 \
   --environment Variables="{
-    DB_HOST='43.208.201.191',
+    DB_HOST='$EC2_HOST',
     DB_PORT='5432',
     DB_NAME='sensor_data',
     DB_USER='postgres',
@@ -72,7 +72,7 @@ aws lambda update-function-configuration \
     MSSQL_DATABASE='db_scada',
     MSSQL_USER='sa',
     MSSQL_PASSWORD='<REDACTED>',
-    DB_HOST='43.208.201.191',
+    DB_HOST='$EC2_HOST',
     DB_PORT='5432',
     DB_NAME='sensor_data',
     DB_USER='postgres',

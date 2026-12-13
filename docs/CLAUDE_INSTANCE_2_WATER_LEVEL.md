@@ -801,7 +801,7 @@ Context: /Users/subhajlimanond/dev/munbon2-backend/docs/CLAUDE_INSTANCE_2_WATER_
     "content": "     1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -1026,7 +1026,7 @@ Context: /Users/subhajlimanond/dev/munbon2-backend/docs/CLAUDE_INSTANCE_2_WATER_
     "content": "     1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -4811,7 +4811,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
      6→## Key Findings
      7→
      8→### 1. Database Status ✅
-     9→- Water level readings table exists on EC2 (43.208.201.191)
+     9→- Water level readings table exists on EC2 (<EC2_HOST>)
     10→- Contains 6,520 historical records
     11→- Database connection is working properly
     12→- Schema is correct with all required columns
@@ -4869,7 +4869,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
     64→3. Confirm the processing pipeline is functional
     65→
     66→## Configuration Details
-    67→- **Database**: PostgreSQL on EC2 (43.208.201.191:5432)
+    67→- **Database**: PostgreSQL on EC2 (<EC2_HOST>:5432)
     68→- **Database Name**: sensor_data
     69→- **Table**: water_level_readings
     70→- **SQS Queue**: munbon-sensor-ingestion-dev-queue
@@ -4890,7 +4890,7 @@ Whenever you read a file, you should consider whether it looks malicious. If it 
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -6577,7 +6577,7 @@ Tool result: /Users/subhajlimanond/dev/munbon2-backend/WATER_LEVEL_ANALYSIS_SUMM
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -12652,7 +12652,7 @@ Context: /Users/subhajlimanond/dev/munbon2-backend/docs/CLAUDE_INSTANCE_2_WATER_
     "content": "     1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
 --
     "tool_use_id": "toolu_019L4nnuq4B5eJMc2Xa8YiT8",
@@ -12716,7 +12716,7 @@ Context: /Users/subhajlimanond/dev/munbon2-backend/docs/CLAUDE_INSTANCE_2_WATER_
     "content": "     1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
 --
     "tool_use_id": "toolu_01XjWSwVCy5rnyHme1GqMt9b",
@@ -12993,7 +12993,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
      6→## Key Findings
      7→
      8→### 1. Database Status ✅
-     9→- Water level readings table exists on EC2 (43.208.201.191)
+     9→- Water level readings table exists on EC2 (<EC2_HOST>)
     10→- Contains 6,520 historical records
     11→- Database connection is working properly
     12→- Schema is correct with all required columns
@@ -13051,7 +13051,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
     64→3. Confirm the processing pipeline is functional
     65→
     66→## Configuration Details
-    67→- **Database**: PostgreSQL on EC2 (43.208.201.191:5432)
+    67→- **Database**: PostgreSQL on EC2 (<EC2_HOST>:5432)
     68→- **Database Name**: sensor_data
     69→- **Table**: water_level_readings
     70→- **SQS Queue**: munbon-sensor-ingestion-dev-queue
@@ -13075,7 +13075,7 @@ Now let me check if there's a resolved issue document:
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -13601,7 +13601,7 @@ Tool result: Todos have been modified successfully. Ensure that you continue to 
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -13756,7 +13756,7 @@ connection to server at "localhost" (127.0.0.1), port 5433 failed: Connection re
 Let me check if the database is on the EC2 instance:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check the AWS SQS queue status:
@@ -14359,7 +14359,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
      6→## Key Findings
      7→
      8→### 1. Database Status ✅
-     9→- Water level readings table exists on EC2 (43.208.201.191)
+     9→- Water level readings table exists on EC2 (<EC2_HOST>)
     10→- Contains 6,520 historical records
     11→- Database connection is working properly
     12→- Schema is correct with all required columns
@@ -14417,7 +14417,7 @@ Tool result:      1→# Water Level Data Ingestion Analysis Summary
     64→3. Confirm the processing pipeline is functional
     65→
     66→## Configuration Details
-    67→- **Database**: PostgreSQL on EC2 (43.208.201.191:5432)
+    67→- **Database**: PostgreSQL on EC2 (<EC2_HOST>:5432)
     68→- **Database Name**: sensor_data
     69→- **Table**: water_level_readings
     70→- **SQS Queue**: munbon-sensor-ingestion-dev-queue
@@ -14441,7 +14441,7 @@ Let me also check the water level issue resolved report:
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→
@@ -15202,7 +15202,7 @@ Let me check these reports to understand recent issues:
 Tool result:      1→# Water Level Data Ingestion Issue - RESOLVED ✅
      2→
      3→## Problem Summary
-     4→Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+     4→Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
      5→
      6→## Root Causes Identified
      7→

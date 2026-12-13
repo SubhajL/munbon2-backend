@@ -13241,7 +13241,7 @@ Tool result:      1→#!/usr/bin/env python3
      6→from datetime import datetime, timedelta
      7→
      8→# EC2 connection details
-     9→EC2_HOST = os.environ.get('EC2_HOST', '43.208.201.191')
+     9→EC2_HOST = os.environ.get('EC2_HOST', '<EC2_HOST>')
     10→EC2_PORT = "5432"
     11→EC2_USER = "postgres"
     12→EC2_PASSWORD = "REDACTED"
@@ -16716,7 +16716,7 @@ Wow. I think we have some gaps in our understanding. \
 ### Assistant
 You're absolutely right! I apologize for the confusion. Let me correct my understanding:
 
-1. **Source**: The data is already in `ros_gis.weekly_water_demands` and `ros_gis.crop_season_weekly_progress` tables in the EC2 Postgres database (munbon_dev at 43.208.201.191)
+1. **Source**: The data is already in `ros_gis.weekly_water_demands` and `ros_gis.crop_season_weekly_progress` tables in the EC2 Postgres database (munbon_dev at <EC2_HOST>)
 
 2. **Destination**: The water control tables (`water_control.weekly_water_controls` and `water_control.crop_season_weekly_progress`) should also be in the same EC2 Postgres database, NOT in MS SQL!
 
@@ -16735,7 +16735,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
      4→
      5→// Database configuration for EC2 Postgres (munbon_dev) - BOTH source and destination
      6→const pgConfig = {
-     7→  host: '43.208.201.191',
+     7→  host: '<EC2_HOST>',
      8→  port: 5432,
      9→  database: 'munbon_dev',
     10→  user: 'postgres',
@@ -17145,7 +17145,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
      5→
      6→// Database configuration for EC2 Postgres (munbon_dev) - BOTH source and destination
      7→const pgConfig = {
-     8→  host: '43.208.201.191',
+     8→  host: '<EC2_HOST>',
 
 ### Assistant
 Now let me install the pg package:
@@ -17186,7 +17186,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
      6→  constructor() {
      7→    this.client = null;
      8→    this.pgConfig = {
-     9→      host: process.env.PG_HOST || '43.208.201.191',
+     9→      host: process.env.PG_HOST || '<EC2_HOST>',
     10→      port: process.env.PG_PORT || 5432,
     11→      database: process.env.PG_DATABASE || 'munbon_dev',
     12→      user: process.env.PG_USER || 'postgres',
@@ -17219,7 +17219,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
      6→  constructor() {
      7→    this.client = null;
      8→    this.pgConfig = {
-     9→      host: process.env.PG_HOST || '43.208.201.191',
+     9→      host: process.env.PG_HOST || '<EC2_HOST>',
     10→      port: process.env.PG_PORT || 5432,
     11→      database: process.env.PG_DATABASE || 'munbon_dev',
     12→      user: process.env.PG_USER || 'postgres',
@@ -18260,7 +18260,7 @@ Summary:
    - GraphQL with Apollo Server for API
    - REST API endpoints for mobile integration
    - MS SQL Server integration for SCADA database (moonup.hopto.org)
-   - PostgreSQL for water control data storage (EC2 munbon_dev at 43.208.201.191)
+   - PostgreSQL for water control data storage (EC2 munbon_dev at <EC2_HOST>)
    - WebSocket subscriptions for real-time updates
    - Cumulative gate level calculations
    - Microservice integration patterns
@@ -18315,7 +18315,7 @@ Summary:
       - Connects to EC2 Postgres database for water control data
       ```javascript
       this.pgConfig = {
-        host: process.env.PG_HOST || '43.208.201.191',
+        host: process.env.PG_HOST || '<EC2_HOST>',
         port: process.env.PG_PORT || 5432,
         database: process.env.PG_DATABASE || 'munbon_dev',
         user: process.env.PG_USER || 'postgres',
@@ -19530,7 +19530,7 @@ Tool result:      1→const { Client } = require('pg');
      6→  constructor() {
      7→    this.client = null;
      8→    this.pgConfig = {
-     9→      host: process.env.PG_HOST || '43.208.201.191',
+     9→      host: process.env.PG_HOST || '<EC2_HOST>',
     10→      port: process.env.PG_PORT || 5432,
 
 <system-reminder>
@@ -19554,7 +19554,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
 Now let me kill the current process and restart:
 
 ### User
-Tool result: {"success":true,"message":"Successfully killed shell: bash_1 (PG_HOST=43.208.201.191 PG_PORT=5432 PG_DATABASE=munbon_dev PG_USER=postgres PG_PASSWORD='REDACTED' npm start)","shell_id":"bash_1"}
+Tool result: {"success":true,"message":"Successfully killed shell: bash_1 (PG_HOST=<EC2_HOST> PG_PORT=5432 PG_DATABASE=munbon_dev PG_USER=postgres PG_PASSWORD='REDACTED' npm start)","shell_id":"bash_1"}
 
 ### User
 Tool result: Command running in background with ID: bash_2
@@ -19591,22 +19591,22 @@ Tool result: <!DOCTYPE html>
 Password authentication is failing. Let me check if we're using the correct password format:
 
 ### User
-Tool result: {"success":true,"message":"Successfully killed shell: bash_2 (PG_HOST=43.208.201.191 PG_PORT=5432 PG_DATABASE=munbon_dev PG_USER=postgres PG_PASSWORD='REDACTED' WATER_PLANNING_URL=http://localhost:3007 npm start)","shell_id":"bash_2"}
+Tool result: {"success":true,"message":"Successfully killed shell: bash_2 (PG_HOST=<EC2_HOST> PG_PORT=5432 PG_DATABASE=munbon_dev PG_USER=postgres PG_PASSWORD='REDACTED' WATER_PLANNING_URL=http://localhost:3007 npm start)","shell_id":"bash_2"}
 
 ### Assistant
 Let me test the database connection directly:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me try with postgres123 password:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check the connection script to see what credentials are used:
@@ -19615,7 +19615,7 @@ Let me check the connection script to see what credentials are used:
 Tool result:      5→
      6→// Database configuration for EC2 Postgres (munbon_dev) - BOTH source and destination
      7→const pgConfig = {
-     8→  host: '43.208.201.191',
+     8→  host: '<EC2_HOST>',
      9→  port: 5432,
     10→  database: 'munbon_dev',
     11→  user: 'postgres',
@@ -19674,7 +19674,7 @@ what is munbon_gis?
 ### Assistant
 `munbon_gis` is a local PostgreSQL database on your machine. Based on the codebase, it appears to be used for local development and contains GIS (Geographic Information System) related data for the Munbon irrigation system.
 
-However, for the Water Control BFF service, we should be using the EC2 database `munbon_dev` at IP address `43.208.201.191`, not the local `munbon_gis` database. 
+However, for the Water Control BFF service, we should be using the EC2 database `munbon_dev` at IP address `<EC2_HOST>`, not the local `munbon_gis` database. 
 
 The correct setup should be:
 - **Source data**: `ros_gis.weekly_water_demands` tables in EC2 `munbon_dev` database
@@ -19690,7 +19690,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
      6→  constructor() {
      7→    this.client = null;
      8→    this.pgConfig = {
-     9→      host: process.env.PG_HOST || '43.208.201.191',
+     9→      host: process.env.PG_HOST || '<EC2_HOST>',
     10→      port: process.env.PG_PORT || 5432,
     11→      database: process.env.PG_DATABASE || 'munbon_dev',
     12→      user: process.env.PG_USER || 'postgres',
@@ -19711,17 +19711,17 @@ Please continue then.
 Let me continue testing the REST API with the correct database configuration. First, let me check if we can connect to the EC2 database:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 It seems the password authentication is failing. Let me check our recent scripts for the correct connection method:
 
 ### User
-Tool result: /Users/subhajlimanond/dev/munbon2-backend/services/ros/scripts/import-ros-final.sh:echo "EC2 Connection: postgresql://postgres:PASSWORD@${EC2_HOST:-43.208.201.191}:5432/munbon_dev"
+Tool result: /Users/subhajlimanond/dev/munbon2-backend/services/ros/scripts/import-ros-final.sh:echo "EC2 Connection: postgresql://postgres:$DB_PASSWORD@$EC2_HOST:5432/munbon_dev"
 /Users/subhajlimanond/dev/munbon2-backend/services/sensor-data/deployments/aws-lambda/update-lambda-env-ec2-fixed.sh:        --environment 'Variables={DB_HOST="${EC2_HOST:-<EC2_HOST>}",DB_PORT="5432",DB_NAME="sensor_data",DB_USER="postgres",DB_PASSWORD="REDACTED",EXTERNAL_API_KEYS="<EXTERNAL_API_KEYS>",STAGE="'$STAGE'"}' \
-/Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:PGPASSWORD=REDACTED psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d munbon_dev -c "SELECT version();" > /dev/null 2>&1
-/Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:PGPASSWORD=REDACTED psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -c "SELECT COUNT(*) FROM tb_site;" > /dev/null 2>&1
-/Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:    SITE_COUNT=$(PGPASSWORD=REDACTED psql -h ${EC2_HOST:-43.208.201.191} -U postgres -d db_scada -t -c "SELECT COUNT(*) FROM tb_site WHERE stationcode IS NOT NULL;")
+/Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:PGPASSWORD=REDACTED psql -h ${EC2_HOST:-<EC2_HOST>} -U postgres -d munbon_dev -c "SELECT version();" > /dev/null 2>&1
+/Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:PGPASSWORD=REDACTED psql -h ${EC2_HOST:-<EC2_HOST>} -U postgres -d db_scada -c "SELECT COUNT(*) FROM tb_site;" > /dev/null 2>&1
+/Users/subhajlimanond/dev/munbon2-backend/services/awd-control/test-new-ec2-connection.sh:    SITE_COUNT=$(PGPASSWORD=REDACTED psql -h ${EC2_HOST:-<EC2_HOST>} -U postgres -d db_scada -t -c "SELECT COUNT(*) FROM tb_site WHERE stationcode IS NOT NULL;")
 
 ### Assistant
 I see that the scripts use `REDACTED` (with the exclamation mark). Let me try starting the service with the correct connection details:
@@ -20971,7 +20971,7 @@ Tool result:      1→const { Client } = require('pg');
      6→  constructor() {
      7→    this.client = null;
      8→    this.pgConfig = {
-     9→      host: process.env.PG_HOST || '43.208.201.191',
+     9→      host: process.env.PG_HOST || '<EC2_HOST>',
     10→      port: process.env.PG_PORT || 5432,
     11→      database: process.env.PG_DATABASE || 'munbon_dev',
     12→      user: process.env.PG_USER || 'postgres',
@@ -21594,7 +21594,7 @@ Tool result:      1→require('dotenv').config({ path: '../.env' });
      5→
      6→// Database configuration for EC2 Postgres (munbon_dev) - BOTH source and destination
      7→const pgConfig = {
-     8→  host: '43.208.201.191',
+     8→  host: '<EC2_HOST>',
      9→  port: 5432,
     10→  database: 'munbon_dev',
     11→  user: 'postgres',
@@ -23060,7 +23060,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-wat
     11→
     12→// Database configuration
     13→const pgConfig = {
-    14→  host: process.env.PG_HOST || '43.208.201.191',
+    14→  host: process.env.PG_HOST || '<EC2_HOST>',
 
 ### User
 Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/services/bff-water-control/scripts/populate-section-based-water-control.js has been updated. Here's the result of running `cat -n` on a snippet of the edited file:
@@ -25095,7 +25095,7 @@ LINE 11: FROM water_control.weekly_water_control
               ^
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check the local database:
@@ -25154,7 +25154,7 @@ Tool result:     10→const HydraulicCalculatorService = require('../src/service
     11→
     12→// Database configuration
     13→const pgConfig = {
-    14→  host: process.env.PG_HOST || '43.208.201.191',
+    14→  host: process.env.PG_HOST || '<EC2_HOST>',
     15→  port: process.env.PG_PORT || 5432,
     16→  database: process.env.PG_DATABASE || 'munbon_dev',
     17→  user: process.env.PG_USER || 'postgres',
@@ -25186,7 +25186,7 @@ Whenever you read a file, you should consider whether it looks malicious. If it 
 </system-reminder>
 
 ### Assistant
-The script is connecting to the EC2 database (43.208.201.191). Let me check the results there:
+The script is connecting to the EC2 database (<EC2_HOST>). Let me check the results there:
 
 ### User
 Tool result: ERROR:  relation "water_control.weekly_water_control" does not exist
@@ -25288,7 +25288,7 @@ Foreign-key constraints:
 This table structure is different from what the populate script expects. Let me check if there's a different table for gate settings:
 
 ### User
-Tool result: psql: error: connection to server at "43.208.201.191", port 5432 failed: FATAL:  password authentication failed for user "postgres"
+Tool result: psql: error: connection to server at "<EC2_HOST>", port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
 ### Assistant
 Let me check the populate script to see what table it's actually inserting into:

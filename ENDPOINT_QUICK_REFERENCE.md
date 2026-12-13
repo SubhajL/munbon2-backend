@@ -1,6 +1,6 @@
 # Munbon Sensor Endpoints - Quick Reference
 
-**Base URL**: `http://43.208.201.191:8080`
+**Base URL**: `http://<EC2_HOST>:8080`
 
 ## Moisture Data
 ```bash

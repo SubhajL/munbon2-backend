@@ -39,7 +39,7 @@ Base URL: `https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/
 - ❌ All endpoints fail due to MSSQL authentication error
 
 ### Direct EC2 URL (Backup)
-Base URL: `http://43.208.201.191:8081/api/v1`
+Base URL: `http://<EC2_HOST>:8081/api/v1`
 - All endpoints work except AOS (MSSQL issue)
 
 ## Remaining Issues
@@ -71,7 +71,7 @@ AWS API Gateway (https://5e3l647kpd.execute-api...)
     ↓
 Lambda Function (Proxy)
     ↓
-EC2 API (http://43.208.201.191:8081)
+EC2 API (http://<EC2_HOST>:8081)
     ↓
 Databases:
   - PostgreSQL/TimescaleDB (Water Level & Moisture) ✅

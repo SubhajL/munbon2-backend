@@ -84,7 +84,7 @@ x-cache: Error from cloudfront
 
 ### Alternative Solutions:
 1. **Use EC2 Implementation** (Currently deployed)
-   - Available at: `http://43.208.201.191:8081/api/v1`
+   - Available at: `http://<EC2_HOST>:8081/api/v1`
    - Requires fixing MSSQL connection for AOS data
    - Needs security group update to allow external access
 

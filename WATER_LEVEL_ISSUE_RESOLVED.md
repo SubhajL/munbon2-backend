@@ -1,7 +1,7 @@
 # Water Level Data Ingestion Issue - RESOLVED ✅
 
 ## Problem Summary
-Water level data was being processed by the consumer but not written to the database on EC2 (43.208.201.191).
+Water level data was being processed by the consumer but not written to the database on EC2 (<EC2_HOST>).
 
 ## Root Causes Identified
 

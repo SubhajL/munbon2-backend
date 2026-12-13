@@ -30,7 +30,7 @@ Instead of Lambda functions connecting to PostgreSQL:
 ```javascript
 // Current Lambda code (BROKEN):
 const pgClient = new Client({
-  host: '43.208.201.191',  // Security group blocks this
+  host: '<EC2_HOST>',  // Security group blocks this
   port: 5432,
   database: 'sensor_data'
 });
@@ -40,7 +40,7 @@ await pgClient.connect(); // TIMEOUT!
 Lambda would call your EC2 API:
 ```javascript
 // Updated Lambda code (WILL WORK):
-const response = await axios.get('http://43.208.201.191:8081/api/v1/public/water-levels/latest', {
+const response = await axios.get('http://<EC2_HOST>:8081/api/v1/public/water-levels/latest', {
   headers: {
     'x-api-key': 'internal-lambda-key'
   }
@@ -54,7 +54,7 @@ return response.data;
 ```bash
 # Find security group ID
 INSTANCE_ID=$(aws ec2 describe-instances \
-  --filters "Name=ip-address,Values=43.208.201.191" \
+  --filters "Name=ip-address,Values=$EC2_HOST" \
   --query 'Reservations[0].Instances[0].InstanceId' \
   --output text \
   --region ap-southeast-1)
@@ -114,7 +114,7 @@ exports.handler = async (event) => {
   try {
     const response = await axios({
       method: event.httpMethod,
-      url: `http://43.208.201.191:8081${event.path}`,
+      url: `http://<EC2_HOST>:8081${event.path}`,
       params: event.queryStringParameters,
       headers: {
         'x-api-key': process.env.INTERNAL_API_KEY // Special key for Lambda
@@ -171,7 +171,7 @@ exports.handler = async (event) => {
                                       │ Port 8081
                            ┌──────────▼──────────┐
                            │    EC2 Instance     │
-                           │  43.208.201.191     │
+                           │  <EC2_HOST>     │
                            ├─────────────────────┤
                            │  External API v2    │
                            │   (Port 8081)       │
@@ -188,11 +188,11 @@ exports.handler = async (event) => {
 
 ```bash
 # Test that port 8081 is open
-curl -v http://43.208.201.191:8081/health
+curl -v http://$EC2_HOST:8081/health
 
 # Test API endpoints externally
 curl -H "x-api-key: rid-ms-prod-key1" \
-  http://43.208.201.191:8081/api/v1/public/water-levels/latest
+  http://$EC2_HOST:8081/api/v1/public/water-levels/latest
 
 # Test Lambda endpoint (should now work)
 curl -H "x-api-key: rid-ms-prod-key1" \

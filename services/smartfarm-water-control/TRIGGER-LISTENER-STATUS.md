@@ -9,7 +9,7 @@
 ## 1. Database Triggers (✅ WORKING)
 
 ### Location
-- **Database**: AWS `sensor_data` (43.208.201.191:5432)
+- **Database**: AWS `sensor_data` (<EC2_HOST>:5432)
 - **Schema**: `public`
 - **Tables**: `moisture_readings`, `water_level_readings`
 
@@ -56,7 +56,7 @@ water_control_smartfarm.notify_sensor_reading()
 node scripts/test-trigger-listener.js
 
 # Manual verification
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -U postgres -d sensor_data -c "
 SELECT t.tgname, c.relname
 FROM pg_trigger t
 JOIN pg_class c ON t.tgrelid = c.oid
@@ -73,7 +73,7 @@ WHERE c.relname IN ('moisture_readings', 'water_level_readings')
 ### Service Configuration
 - **File**: `src/services/sensorUpdateListener.js`
 - **Channel**: `sensor_evaluation_needed`
-- **Database Connection**: sensor_data (43.208.201.191:5432)
+- **Database Connection**: sensor_data (<EC2_HOST>:5432)
 
 ### Startup Evidence
 From service logs:
@@ -99,7 +99,7 @@ npm start
 tail -f /path/to/service.log
 
 # Check database connections
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -U postgres -d sensor_data -c "
 SELECT pid, usename, application_name, state
 FROM pg_stat_activity
 WHERE application_name LIKE '%smartfarm%';
@@ -184,7 +184,7 @@ node scripts/test-trigger-listener.js
 npm start
 
 # 2. In another terminal, insert test data
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -U postgres -d sensor_data -c "
 INSERT INTO public.moisture_readings
   (sensor_id, moisture_percent, timestamp, lat, lng)
 VALUES
@@ -192,7 +192,7 @@ VALUES
 "
 
 # 3. Check audit log
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -U postgres -d sensor_data -c "
 SELECT * FROM water_control_smartfarm.valve_control_audit
 ORDER BY created_at DESC LIMIT 5;
 "
@@ -327,13 +327,13 @@ node scripts/monitor-smartfarm-status.js
 tail -f /path/to/service.log
 
 # Insert test data
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -U postgres -d sensor_data -c "
 INSERT INTO public.moisture_readings (sensor_id, moisture_percent, timestamp, lat, lng)
 VALUES ('0001-0001', 25.0, NOW(), 0, 0);
 "
 
 # Check audit log
-psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+psql -h $EC2_HOST -U postgres -d sensor_data -c "
 SELECT plot_id, sensor_value, decision_action, valve_command_level, created_at
 FROM water_control_smartfarm.valve_control_audit
 ORDER BY created_at DESC LIMIT 10;

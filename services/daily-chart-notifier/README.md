@@ -122,7 +122,7 @@ sudo apt-get install -y chromium-browser
 
 - Verify SSH key permissions: `chmod 600 /path/to/key.pem`
 - Ensure EC2 security group allows SSH from your IP
-- Test SSH manually: `ssh -i /path/to/key.pem ubuntu@43.208.201.191`
+- Test SSH manually: `ssh -i /path/to/key.pem ubuntu@<EC2_HOST>`
 
 ### Gmail SMTP Error
 

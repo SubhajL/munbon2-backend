@@ -85,7 +85,7 @@ Update Lambda to just pass through without validation:
 3. **Consider Alternative**:
    - Since EC2 API works, just document it as the endpoint
    - Skip Lambda proxy altogether
-   - Use: http://43.208.201.191:8081/api/v1/
+   - Use: http://<EC2_HOST>:8081/api/v1/
 
 ## Conclusion
-The Lambda proxy approach is hitting network connectivity issues between Lambda and EC2. The simplest solution is to use the EC2 API directly at http://43.208.201.191:8081/api/v1/ since it's already working.
+The Lambda proxy approach is hitting network connectivity issues between Lambda and EC2. The simplest solution is to use the EC2 API directly at http://<EC2_HOST>:8081/api/v1/ since it's already working.

@@ -16595,7 +16595,7 @@ Let me check the recent commits to see what needs to be rewound:
 
 ### User
 Tool result: 02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
 3175eb8 Add new root README after reorganization
 3a35f85 Security fix: Remove exposed credentials and reorganize project
 a4e1783 Major update: Add comprehensive deployment infrastructure and service implementations
@@ -16776,7 +16776,7 @@ Great! The commit has been created on the dev branch. Let's verify:
 ### User
 Tool result: e8caa48 Add sensor ID mapping and conversation viewer
 02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
 3175eb8 Add new root README after reorganization
 3a35f85 Security fix: Remove exposed credentials and reorganize project
 
@@ -17184,7 +17184,7 @@ The dev branch is now tracking the remote branch, so future pushes can be done w
 Tool result: 73df548 Add API documentation and deployment scripts
 e8caa48 Add sensor ID mapping and conversation viewer
 02cb71a URGENT SECURITY FIX: Remove all exposed passwords
-f46ac49 Update EC2 IP to 43.208.201.191 with centralized configuration
+f46ac49 Update EC2 IP to <EC2_HOST> with centralized configuration
 3175eb8 Add new root README after reorganization
 
 ### Assistant
@@ -24199,7 +24199,7 @@ Check AWS CloudTrail and billing for any suspicious activity over the next few d
 Your git history is now clean! The most urgent task remaining is changing those database passwords.
 
 ### User
-Ok. Now we would need to change the EC2 IP again to 43.208.201.191. This is for all EC2 database and .pem. Can we implement this in .env file instead, so that for next chage of EC2 IP, we only need to update .env once for the change to take effect for entire codebase.
+Ok. Now we would need to change the EC2 IP again to <EC2_HOST>. This is for all EC2 database and .pem. Can we implement this in .env file instead, so that for next chage of EC2 IP, we only need to update .env once for the change to take effect for entire codebase.
 
 ### Assistant
 Excellent idea! Let's implement a centralized EC2 configuration in the main `.env` file that all services can reference. This will make future IP changes much easier.
@@ -24251,7 +24251,7 @@ Tool result: The file /Users/subhajlimanond/dev/munbon2-backend/.env has been up
      1→# Environment variables for Docker Compose with EC2 Database
      2→
      3→# EC2 Configuration (CENTRAL - Update IP here for entire codebase)
-     4→EC2_HOST=43.208.201.191
+     4→EC2_HOST=<EC2_HOST>
      5→EC2_SSH_KEY_PATH=./th-lab01.pem
      6→EC2_SSH_USER=ubuntu
      7→
@@ -24333,7 +24333,7 @@ Tool result: EC2 IP Migration Script
 
 This script will update all hardcoded EC2 IPs to use environment variables
 
-Using EC2_HOST from .env: 43.208.201.191
+Using EC2_HOST from .env: <EC2_HOST>
 
 Finding files with hardcoded IP 43.209.22.250...
 Found      224 files with hardcoded IP
@@ -24586,7 +24586,7 @@ Let's test the connection to the new EC2 IP:
 
 ### User
 Tool result: EC2 Configuration Loaded:
-  EC2_HOST: 43.208.201.191
+  EC2_HOST: <EC2_HOST>
   POSTGRES_HOST: ${EC2_HOST}
   TIMESCALE_HOST: ${EC2_HOST}
 
@@ -24594,7 +24594,7 @@ Tool result: EC2 Configuration Loaded:
 Let me test the database connection directly:
 
 ### User
-Tool result: Connection to 43.208.201.191 port 5432 [tcp/postgresql] succeeded!
+Tool result: Connection to <EC2_HOST> port 5432 [tcp/postgresql] succeeded!
 
 ### Assistant
 Great! The port is open. Let's test the actual PostgreSQL connection:
@@ -24611,7 +24611,7 @@ Excellent! Let's also test the SSH connection:
 ### User
 Tool result: SSH connection successful
 ip-172-31-1-209
-Warning: Permanently added '43.208.201.191' (ED25519) to the list of known hosts.
+Warning: Permanently added '<EC2_HOST>' (ED25519) to the list of known hosts.
 
 ### Assistant
 Perfect! Now let's commit all these changes:
@@ -24620,7 +24620,7 @@ Perfect! Now let's commit all these changes:
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
 
 ### User
-Tool result: [main f46ac49] Update EC2 IP to 43.208.201.191 with centralized configuration
+Tool result: [main f46ac49] Update EC2 IP to <EC2_HOST> with centralized configuration
  203 files changed, 518 insertions(+), 318 deletions(-)
  create mode 100755 load-ec2-config.sh
  create mode 100755 update-ec2-ip.sh
@@ -24640,15 +24640,15 @@ I've successfully implemented a centralized EC2 configuration system:
 ### What Was Done:
 
 1. **Created Centralized Configuration** in `.env`:
-   - `EC2_HOST=43.208.201.191` - Single place to update IP
+   - `EC2_HOST=<EC2_HOST>` - Single place to update IP
    - All database configs reference `${EC2_HOST}`
    - Added convenient `DATABASE_URL` and `TIMESCALE_URL`
 
 2. **Updated 224 Files**:
-   - All hardcoded IPs changed from `43.209.22.250` to `43.208.201.191`
-   - Shell scripts now use `${EC2_HOST:-43.208.201.191}`
-   - TypeScript/JavaScript use `process.env.EC2_HOST || '43.208.201.191'`
-   - Python files use `os.environ.get('EC2_HOST', '43.208.201.191')`
+   - All hardcoded IPs changed from `43.209.22.250` to `<EC2_HOST>`
+   - Shell scripts now use `${EC2_HOST:-<EC2_HOST>}`
+   - TypeScript/JavaScript use `process.env.EC2_HOST || '<EC2_HOST>'`
+   - Python files use `os.environ.get('EC2_HOST', '<EC2_HOST>')`
 
 3. **Created Helper Scripts**:
    - `update-ec2-ip.sh` - Updates hardcoded IPs (for future use)
@@ -24681,7 +24681,7 @@ Since the password is exposed, change it immediately on your EC2:
 
 ```bash
 # SSH into EC2
-ssh -i th-lab01.pem ubuntu@43.208.201.191
+ssh -i th-lab01.pem ubuntu@$EC2_HOST
 
 # Change PostgreSQL password
 sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'new-secure-password-here';"
@@ -24836,7 +24836,7 @@ Tool result: To https://github.com/SubhajL/munbon2-backend.git
 openssl rand -base64 32
 
 # SSH into EC2 and change it
-ssh -i th-lab01.pem ubuntu@43.208.201.191
+ssh -i th-lab01.pem ubuntu@$EC2_HOST
 sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'your-new-strong-password';"
 exit
 ```
@@ -29670,7 +29670,7 @@ Let me chronologically analyze this conversation to ensure I capture all essenti
 
 4. **Docker Cleanup**: User requested removal of all Docker files and moving markdown files to docs/
 
-5. **EC2 IP Update**: User requested updating EC2 IP from 43.209.22.250 to 43.208.201.191 with centralized configuration
+5. **EC2 IP Update**: User requested updating EC2 IP from 43.209.22.250 to <EC2_HOST> with centralized configuration
 
 6. **GitGuardian Alert**: Security service detected PostgreSQL credentials in the commits I made
 
@@ -29689,7 +29689,7 @@ Summary:
    - Fix exposed AWS and database credentials on GitHub
    - Remove all Docker files from the project
    - Move all markdown files to a docs/ folder while maintaining directory structure
-   - Update EC2 IP address from 43.209.22.250 to 43.208.201.191 with centralized configuration
+   - Update EC2 IP address from 43.209.22.250 to <EC2_HOST> with centralized configuration
    - Address GitGuardian security alert about exposed PostgreSQL credentials
    - Verify and document all API endpoints, particularly noting missing ROS service endpoints
 
@@ -29720,7 +29720,7 @@ Summary:
      - Updated with centralized EC2 configuration
      ```bash
      # EC2 Configuration (CENTRAL - Update IP here for entire codebase)
-     EC2_HOST=43.208.201.191
+     EC2_HOST=$EC2_HOST
      EC2_SSH_KEY_PATH=./th-lab01.pem
      EC2_SSH_USER=ubuntu
      ```
@@ -29780,7 +29780,7 @@ Summary:
    - "The last step did not work again!!! Please think thoroughly."
    - "Please implement this for us!!!!"
    - "This is just in. I thought we fixed this on github!!!!"
-   - "Ok. Now we would need to change the EC2 IP again to 43.208.201.191. This is for all EC2 database and .pem. Can we implement this in .env file instead, so that for next chage of EC2 IP, we only need to update .env once for the change to take effect for entire codebase."
+   - "Ok. Now we would need to change the EC2 IP again to <EC2_HOST>. This is for all EC2 database and .pem. Can we implement this in .env file instead, so that for next chage of EC2 IP, we only need to update .env once for the change to take effect for entire codebase."
    - "Wow. We are not going anywhere. Just send the last 2-3 hours fixing errors. Be more careful next time. Otherwise any gains from using AI for coding will be lost in trying to fix stupid things."
    - "'/Users/subhajlimanond/dev/munbon2-backend/docs/API_MANUAL_FRONTEND.md' Based on this API Manual, it seems there are no endpoint services for ROS services that frontend can be used. Is this correct?"
    - "Ultrathink to confirm with codebase to list all endpoints for all services, and update the API manual thoroughly."
@@ -34422,14 +34422,14 @@ I've read and understood the context about Data Ingestion services. This instanc
 I'm ready to help with any tasks related to these data ingestion services.
 
 ### User
-For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, 43.208.201.191. Please \
+For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, <EC2_HOST>. Please \
 1. create a new endpoint for moisture data on EC2 at above IP and port similar to old one (can take legacy security and deciphering)\
-2. Change the endpoints and data ingestion workers to work with this new IP at 43.208.201.191.\
+2. Change the endpoints and data ingestion workers to work with this new IP at <EC2_HOST>.\
 \
 Have you finished this?
 
 ### Assistant
-I'll help you set up the moisture data ingestion endpoint on the new EC2 IP address (43.208.201.191). Let me create a plan and start working on this.
+I'll help you set up the moisture data ingestion endpoint on the new EC2 IP address (<EC2_HOST>). Let me create a plan and start working on this.
 
 ### User
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
@@ -34488,11 +34488,11 @@ Great! I found a deployment script for moisture to the new EC2. Let me check its
 Tool result:      1→#!/bin/bash
      2→
      3→# Deployment script for moisture HTTP server on NEW EC2 instance
-     4→# This script deploys the moisture endpoint to the new EC2 IP: 43.208.201.191
+     4→# This script deploys the moisture endpoint to the new EC2 IP: <EC2_HOST>
      5→
      6→set -e
      7→
-     8→EC2_HOST="43.208.201.191"
+     8→EC2_HOST="<EC2_HOST>"
      9→EC2_USER="ubuntu"
     10→PEM_FILE="$HOME/dev/th-lab01.pem"
     11→
@@ -34602,7 +34602,7 @@ Tool result:      1→#!/bin/bash
    115→    status: 'healthy',
    116→    service: 'moisture-http-endpoint',
    117→    timestamp: new Date().toISOString(),
-   118→    ec2_ip: '43.208.201.191'
+   118→    ec2_ip: '<EC2_HOST>'
    119→  });
    120→});
    121→
@@ -34614,7 +34614,7 @@ Tool result:      1→#!/bin/bash
    127→      health: '/health',
    128→      moisture: '/api/sensor-data/moisture/:token'
    129→    },
-   130→    ec2_ip: '43.208.201.191'
+   130→    ec2_ip: '<EC2_HOST>'
    131→  });
    132→});
    133→
@@ -34622,8 +34622,8 @@ Tool result:      1→#!/bin/bash
    135→
    136→app.listen(PORT, '0.0.0.0', () => {
    137→  logger.info(`🚀 Moisture HTTP server listening on port ${PORT}`);
-   138→  logger.info(`📡 Moisture endpoint: http://43.208.201.191:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
-   139→  logger.info(`🏥 Health check: http://43.208.201.191:${PORT}/health`);
+   138→  logger.info(`📡 Moisture endpoint: http://<EC2_HOST>:${PORT}/api/sensor-data/moisture/munbon-m2m-moisture`);
+   139→  logger.info(`🏥 Health check: http://<EC2_HOST>:${PORT}/health`);
    140→});
    141→EOF
    142→
@@ -34798,7 +34798,7 @@ Tool result:      1→#!/bin/bash
      4→
      5→set -e
      6→
-     7→EC2_IP="43.208.201.191"
+     7→EC2_IP="<EC2_HOST>"
      8→REGION="ap-southeast-1"
      9→
     10→echo "🔍 Finding EC2 instance and its security group..."
@@ -34953,7 +34953,7 @@ Now let me run the deployment script to set up the moisture endpoint on the new 
 ### User
 Tool result: Pseudo-terminal will not be allocated because stdin is not a terminal.
 
-🚀 Starting deployment of Moisture HTTP Server to NEW EC2: 43.208.201.191
+🚀 Starting deployment of Moisture HTTP Server to NEW EC2: <EC2_HOST>
 🔍 Checking EC2 connectivity...
 ✅ EC2 is accessible
 📦 Preparing moisture HTTP server...
@@ -35312,7 +35312,7 @@ I think port 8080 is for moisture endpoint to receive data from moisture sensor.
 ### Assistant
 Thank you for that clarification! You're right - port 8080 is specifically for the moisture endpoint to receive data from moisture sensors, and there was a moisture data consuming worker on EC2 before the IP change. 
 
-Let me check the current status and update the configuration for the new IP (43.208.201.191):
+Let me check the current status and update the configuration for the new IP (<EC2_HOST>):
 
 ### User
 Tool result: Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
@@ -35342,18 +35342,18 @@ Tool result: [TAILING] Tailing last 5 lines for [moisture-http] process (change 
 0|moisture | 2025-08-19 13:44:34: (Use `node --trace-warnings ...` to show where the warning was created)
 
 /home/ubuntu/munbon2-backend/services/sensor-data/logs/moisture-http-out.log last 5 lines:
-0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m📡 Moisture endpoint: http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
-0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m🏥 Health check: http://43.208.201.191:8080/health[39m
+0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m📡 Moisture endpoint: http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
+0|moisture | 2025-08-19 08:56:38: [08:56:38.533] [32mINFO[39m (423250): [36m🏥 Health check: http://<EC2_HOST>:8080/health[39m
 0|moisture | 2025-08-19 13:44:35: [13:44:34.860] [32mINFO[39m (570660): [36m🚀 Moisture HTTP server listening on port 8080[39m
-0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m📡 Moisture endpoint: http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
-0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m🏥 Health check: http://43.208.201.191:8080/health[39m
+0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m📡 Moisture endpoint: http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture[39m
+0|moisture | 2025-08-19 13:44:35: [13:44:34.861] [32mINFO[39m (570660): [36m🏥 Health check: http://<EC2_HOST>:8080/health[39m
 
 ### Assistant
 The service is running! Let me check if the security group allows port 8080:
 
 ### User
 Tool result: 🔍 Finding EC2 instance and its security group...
-❌ Could not find EC2 instance with IP 43.208.201.191
+❌ Could not find EC2 instance with IP <EC2_HOST>
 Trying alternative search...
 Available instances:
 
@@ -35361,7 +35361,7 @@ Available instances:
 Let me check if I can access the endpoint directly from EC2:
 
 ### User
-Tool result: {"status":"healthy","service":"moisture-http-endpoint","timestamp":"2025-08-19T14:32:25.011Z","ec2_ip":"43.208.201.191"}
+Tool result: {"status":"healthy","service":"moisture-http-endpoint","timestamp":"2025-08-19T14:32:25.011Z","ec2_ip":"<EC2_HOST>"}
 
 ### Assistant
 Perfect! The moisture endpoint is working on the EC2 instance. Now let me check the consumer/worker configuration:
@@ -35395,12 +35395,12 @@ Tool result:      1→#!/bin/bash
      3→# Export environment variables to use only EC2 database
      4→export NODE_ENV=production
      5→export ENABLE_DUAL_WRITE=false
-     6→export TIMESCALE_HOST=${EC2_HOST:-43.208.201.191}
+     6→export TIMESCALE_HOST=${EC2_HOST:-<EC2_HOST>}
      7→export TIMESCALE_PORT=5432
      8→export TIMESCALE_DB=sensor_data
      9→export TIMESCALE_USER=postgres
     10→export TIMESCALE_PASSWORD=REDACTED
-    11→export EC2_DB_HOST=${EC2_HOST:-43.208.201.191}
+    11→export EC2_DB_HOST=${EC2_HOST:-<EC2_HOST>}
     12→export EC2_DB_PORT=5432
     13→export EC2_DB_NAME=sensor_data
     14→export EC2_DB_USER=postgres
@@ -35512,12 +35512,12 @@ echo "  --group-rule-description 'Moisture sensor HTTP endpoint'"
 echo ""
 echo "To find your security group ID:"
 echo "1. Go to AWS Console > EC2 > Instances"
-echo "2. Select your instance with IP 43.208.201.191"
+echo "2. Select your instance with IP <EC2_HOST>"
 echo "3. Click on the Security tab"
 echo "4. Note the Security Group ID"
 echo ""
 echo "Alternatively, test from within EC2:"
-echo "ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191"
+echo "ssh -i ~/dev/th-lab01.pem ubuntu@<EC2_HOST>"
 echo "curl -X POST http://localhost:8080/api/sensor-data/moisture/munbon-m2m-moisture -H 'Content-Type: application/json' -d '{\"gateway_id\":\"TEST-001\"}'"
 
 ### Assistant
@@ -35644,10 +35644,10 @@ I see the issue - the current moisture endpoint is trying to send data to SQS, b
 [Request interrupted by user]
 
 ### User
-Please makes sure that the end database is also at 43.208.201.191 for both moisture and water level.
+Please makes sure that the end database is also at <EC2_HOST> for both moisture and water level.
 
 ### Assistant
-You're absolutely right! Both moisture and water level data should go to the database at 43.208.201.191. Let me create a corrected moisture endpoint that writes directly to the database at that IP:
+You're absolutely right! Both moisture and water level data should go to the database at <EC2_HOST>. Let me create a corrected moisture endpoint that writes directly to the database at that IP:
 
 ### User
 Tool result: Bad substitution: process.env.DB_HOST
@@ -35724,7 +35724,7 @@ found 0 vulnerabilities
 └────┴──────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
 [PM2] Saving current process list...
 [PM2] Successfully saved in /home/ubuntu/.pm2/dump.pm2
-✅ Moisture endpoint updated to write directly to database at 43.208.201.191
+✅ Moisture endpoint updated to write directly to database at <EC2_HOST>
 ┌────┬──────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
 │ id │ name             │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
 ├────┼──────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
@@ -36687,7 +36687,7 @@ Analysis:
 The conversation has two distinct phases:
 
 Phase 1: Data Ingestion Service and Moisture Endpoint (EC2 Migration)
-- User requested setting up moisture data ingestion on new EC2 IP (43.208.201.191)
+- User requested setting up moisture data ingestion on new EC2 IP (<EC2_HOST>)
 - Initial assumption was to use SQS, but user corrected that moisture uses direct HTTP to database
 - Deployed moisture HTTP endpoint on port 8080 and SQS consumer to EC2
 - User clarified architecture: moisture data goes directly to DB, water level uses Lambda/SQS
@@ -36701,8 +36701,8 @@ Phase 2: Hook Debugging and Conversation Management
 - User showed that all conversations display generic "Please read this context file..." summaries
 
 Key technical details:
-- EC2 IP changed from old IP to 43.208.201.191
-- Database at same IP (43.208.201.191) for both moisture and water level data
+- EC2 IP changed from old IP to <EC2_HOST>
+- Database at same IP (<EC2_HOST>) for both moisture and water level data
 - Moisture endpoint: port 8080, direct DB writes
 - Water level: Lambda → SQS → Consumer → DB
 - Hook configuration in .claude/settings.json
@@ -36710,7 +36710,7 @@ Key technical details:
 
 Summary:
 1. Primary Request and Intent:
-   - Set up moisture data ingestion endpoint on new EC2 IP (43.208.201.191) replacing old non-working IP
+   - Set up moisture data ingestion endpoint on new EC2 IP (<EC2_HOST>) replacing old non-working IP
    - Deploy moisture HTTP endpoint on port 8080 with direct database writes (not SQS)
    - Deploy SQS consumer worker for water level data processing
    - Debug 4 hooks that were not working properly in Claude configuration
@@ -36721,7 +36721,7 @@ Summary:
    - PM2 process management for Node.js services
    - Direct database writes vs SQS message queuing architecture
    - Claude Code hooks system and environment variables
-   - PostgreSQL/TimescaleDB at 43.208.201.191:5432
+   - PostgreSQL/TimescaleDB at <EC2_HOST>:5432
    - Conversation logging and naming strategies for multiple Claude instances
 
 3. Files and Code Sections:
@@ -36730,7 +36730,7 @@ Summary:
       - Replaced SQS integration with PostgreSQL pool connection
       ```typescript
       const dbPool = new Pool({
-        host: process.env.DB_HOST || '43.208.201.191',
+        host: process.env.DB_HOST || '<EC2_HOST>',
         port: parseInt(process.env.DB_PORT || '5432'),
         database: process.env.DB_NAME || 'sensor_data',
         user: process.env.DB_USER || 'postgres',
@@ -36781,10 +36781,10 @@ Summary:
    - Created conversation naming strategy and helper scripts for multi-instance management
 
 6. All user messages:
-   - "For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, 43.208.201.191. Please 1. create a new endpoint for moisture data on EC2 at above IP and port similar to old one (can take legacy security and deciphering) 2. Change the endpoints and data ingestion workers to work with this new IP at 43.208.201.191. Have you finished this?"
+   - "For data ingestion service for moisture data, we have it set up at the old IP on EC2 that no longer work, rendering port 8080 that receive moisture data from that now working. Now we have a new IP for EC2 namely, <EC2_HOST>. Please 1. create a new endpoint for moisture data on EC2 at above IP and port similar to old one (can take legacy security and deciphering) 2. Change the endpoints and data ingestion workers to work with this new IP at <EC2_HOST>. Have you finished this?"
    - "Did we not have the system running on EC2? using docker."
    - "Why SQS need to have EC2 credentials? Worker accesses 8080 port directly. Lambda/SQS are for water level endpoints; the worker will access SQS for water level endpoints."
-   - "Please makes sure that the end database is also at 43.208.201.191 for both moisture and water level."
+   - "Please makes sure that the end database is also at <EC2_HOST> for both moisture and water level."
    - "We were trying to debug 4 hooks but has not completed yet."
    - "But We have identified the issue to be wrong name and wrong file location to trigger hooks 3 and 4. Please confirm with Claude Code User Manual from internet."
    - "I have a question about /resume. Since I am running serveral Claude Instances, it is hard to know which converstations belong to which Claude instances. Is there a way to improve this?"
@@ -37743,7 +37743,7 @@ When you start a conversation in any instance, begin with:
 ```
 "[WATER_LEVEL] Fixing sensor threshold alerts"
 "[MOISTURE] Debug endpoint timeout on 8080"
-"[EC2_K3S] Deploy services to 43.208.201.191"
+"[EC2_K3S] Deploy services to <EC2_HOST>"
 ```
 
 ### 2. **Better Fix - Configure Context Files**

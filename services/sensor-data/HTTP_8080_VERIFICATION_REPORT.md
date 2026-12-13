@@ -1,6 +1,6 @@
 # HTTP 8080 Service Verification Report
 **Date**: October 23, 2025 02:00 UTC  
-**Service**: moisture-http-endpoint on EC2 (43.208.201.191:8080)  
+**Service**: moisture-http-endpoint on EC2 (<EC2_HOST>:8080)  
 **Status**: ✅ OPERATIONAL - No filtering on gateway 0001
 
 ---
@@ -24,7 +24,7 @@
 
 **Request:**
 ```bash
-POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture
+POST http://$EC2_HOST:8080/api/sensor-data/moisture/munbon-m2m-moisture
 Content-Type: application/json
 
 {
@@ -131,7 +131,7 @@ deep: NULL
 
 ## Service Health Check
 
-**Endpoint**: `GET http://43.208.201.191:8080/health`
+**Endpoint**: `GET http://<EC2_HOST>:8080/health`
 
 **Response:**
 ```json
@@ -140,7 +140,7 @@ deep: NULL
   "service": "moisture-http-endpoint",
   "database": "connected",
   "timestamp": "2025-10-23T01:56:22.612Z",
-  "ec2_ip": "43.208.201.191",
+  "ec2_ip": "<EC2_HOST>",
   "features": {
     "textPlainSupport": true,
     "jsonSupport": true
@@ -207,7 +207,7 @@ To check EC2 HTTP 8080 logs in the future, you need:
 
 ```bash
 # Option 1: SSH with proper key
-ssh -i /path/to/key.pem ubuntu@43.208.201.191
+ssh -i /path/to/key.pem ubuntu@$EC2_HOST
 pm2 logs moisture-http --lines 100
 
 # Option 2: Configure AWS CloudWatch
@@ -386,7 +386,7 @@ Live testing on October 23, 2025 at 02:00 UTC confirms:
 ---
 
 **Report Generated**: October 23, 2025 02:00 UTC  
-**Service Tested**: moisture-http-endpoint (EC2 43.208.201.191:8080)  
+**Service Tested**: moisture-http-endpoint (EC2 <EC2_HOST>:8080)  
 **Test Status**: ✅ All tests passed  
 **Code Status**: ✅ No issues found  
 **Hardware Status**: ⚠️ Gateway 0001 offline - requires physical inspection

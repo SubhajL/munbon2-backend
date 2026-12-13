@@ -143,7 +143,7 @@ moisture_deep_pct: NULL
    - Check router/network equipment
 
 3. **Configuration Check**
-   - Verify endpoint URL: `http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+   - Verify endpoint URL: `http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
    - Confirm authentication token is correct
    - Check firmware version
 
@@ -193,7 +193,7 @@ Columns:
 ### HTTP Endpoint
 
 Gateway transmits to:
-- **URL**: `POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-m2m-moisture`
+- **URL**: `POST http://<EC2_HOST>:8080/api/sensor-data/moisture/munbon-m2m-moisture`
 - **Content-Type**: `application/json` or `text/plain`
 - **Authentication**: Token in URL path
 
@@ -232,7 +232,7 @@ Gateway transmits to:
 
 ## Contact Points
 
-- **Database**: PostgreSQL on EC2 (43.208.201.191:5432)
+- **Database**: PostgreSQL on EC2 (<EC2_HOST>:5432)
 - **HTTP Endpoint**: Node.js service on EC2 port 8080
 - **Log Location**: `/var/log/moisture-http.log` (if configured)
 - **Service**: PM2 process "moisture-http"

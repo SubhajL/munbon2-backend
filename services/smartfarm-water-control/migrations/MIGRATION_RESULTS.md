@@ -1,6 +1,6 @@
 # Migration Execution Results
 **Date**: 2025-10-22  
-**Database**: munbon_dev @ 43.208.201.191  
+**Database**: munbon_dev @ <EC2_HOST>  
 **Status**: ✅ SUCCESS
 
 ## Migrations Applied
@@ -112,7 +112,7 @@ tail -f logs/smartfarm-water-control.log | grep "kc_value"
 
 If needed, rollback is available in the README:
 ```bash
-psql -h 43.208.201.191 -U postgres -d munbon_dev -f migrations/ROLLBACK.sql
+psql -h $EC2_HOST -U postgres -d munbon_dev -f migrations/ROLLBACK.sql
 ```
 
 ## Database Objects Created

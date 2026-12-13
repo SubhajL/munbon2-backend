@@ -3,7 +3,7 @@
 ## Recommended Tokens
 
 ### 1. Moisture Endpoint Tokens
-**Base URL**: `http://43.208.201.191:8080/api/sensor-data/moisture/:token`
+**Base URL**: `http://<EC2_HOST>:8080/api/sensor-data/moisture/:token`
 
 | Token | Purpose | Example Usage |
 |-------|---------|---------------|
@@ -12,7 +12,7 @@
 | `munbon-moisture-test` | Testing and development | Development/testing |
 
 ### 2. Water Level Endpoint Tokens
-**Base URL**: `http://43.208.201.191:8080/api/sensor-data/water-level/:token`
+**Base URL**: `http://<EC2_HOST>:8080/api/sensor-data/water-level/:token`
 
 | Token | Purpose | Example Usage |
 |-------|---------|---------------|
@@ -22,7 +22,7 @@
 | `munbon-level-test` | Testing and development | Development/testing |
 
 ### 3. AOS Weather Endpoint Tokens
-**Base URL**: `http://43.208.201.191:8080/api/sensor-data/aos/:token`
+**Base URL**: `http://<EC2_HOST>:8080/api/sensor-data/aos/:token`
 
 | Token | Purpose | Example Usage |
 |-------|---------|---------------|
@@ -48,12 +48,12 @@ Where:
 ### Moisture Data
 ```bash
 # Field moisture sensor
-curl -X POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-moisture-field \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/moisture/munbon-moisture-field \
   -H "Content-Type: application/json" \
   -d '{"gw_id":"0003","sensor":[{"sensor_id":"13","humid_hi":"75"}]}'
 
 # Gate area moisture sensor
-curl -X POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-moisture-gate \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/moisture/munbon-moisture-gate \
   -H "Content-Type: application/json" \
   -d '{"gw_id":"0004","sensor":[{"sensor_id":"14","humid_hi":"82"}]}'
 ```
@@ -61,12 +61,12 @@ curl -X POST http://43.208.201.191:8080/api/sensor-data/moisture/munbon-moisture
 ### Water Level Data
 ```bash
 # Gate water level
-curl -X POST http://43.208.201.191:8080/api/sensor-data/water-level/munbon-level-gate \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/water-level/munbon-level-gate \
   -H "Content-Type: application/json" \
   -d '{"sensorId":"AWD-B75A","data":{"level":150,"voltage":390}}'
 
 # Canal water level
-curl -X POST http://43.208.201.191:8080/api/sensor-data/water-level/munbon-level-canal \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/water-level/munbon-level-canal \
   -H "Content-Type: application/json" \
   -d '{"sensorId":"AWD-C001","data":{"level":200,"voltage":385}}'
 ```
@@ -74,12 +74,12 @@ curl -X POST http://43.208.201.191:8080/api/sensor-data/water-level/munbon-level
 ### AOS Weather Data
 ```bash
 # Field weather station
-curl -X POST http://43.208.201.191:8080/api/sensor-data/aos/munbon-aos-field \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/aos/munbon-aos-field \
   -H "Content-Type: application/json" \
   -d '{"station_id":"AOS-F01","data":{"temperature_celsius":28.5,"rainfall_mm":2.5}}'
 
 # Gate weather station
-curl -X POST http://43.208.201.191:8080/api/sensor-data/aos/munbon-aos-gate \
+curl -X POST http://$EC2_HOST:8080/api/sensor-data/aos/munbon-aos-gate \
   -H "Content-Type: application/json" \
   -d '{"station_id":"AOS-G01","data":{"temperature_celsius":29.2,"humidity_percentage":75}}'
 ```

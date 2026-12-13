@@ -61,7 +61,7 @@ Upload files for processing:
 
 Or manually:
 ```bash
-scp -i ~/dev/th-lab01.pem your_file.gpkg ubuntu@43.208.201.191:/home/ubuntu/geopackage-uploads/
+scp -i ~/dev/th-lab01.pem your_file.gpkg ubuntu@$EC2_HOST:/home/ubuntu/geopackage-uploads/
 ```
 
 ### 3. Monitor Status
@@ -86,22 +86,22 @@ Environment variables (set in `ecosystem.geopackage.config.js`):
 
 View worker status:
 ```bash
-ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'pm2 status geopackage-processor'
+ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST 'pm2 status geopackage-processor'
 ```
 
 View logs:
 ```bash
-ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'pm2 logs geopackage-processor'
+ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST 'pm2 logs geopackage-processor'
 ```
 
 Restart worker:
 ```bash
-ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'pm2 restart geopackage-processor'
+ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST 'pm2 restart geopackage-processor'
 ```
 
 Stop worker:
 ```bash
-ssh -i ~/dev/th-lab01.pem ubuntu@43.208.201.191 'pm2 stop geopackage-processor'
+ssh -i ~/dev/th-lab01.pem ubuntu@$EC2_HOST 'pm2 stop geopackage-processor'
 ```
 
 ## Database Schema
