@@ -1135,6 +1135,7 @@ class _CandidateRoutingContext:
         self.filesystem_root: _CandidateDirectory | None = None
         self.worktree_directory: _CandidateDirectory | None = None
         self.git_directory: _CandidateDirectory | None = None
+        self.anchors: list[_CandidateDirectory] = []
         self.binding: _CandidateGitBinding | None = None
         self.index_pin: _CandidateIndexPin | None = None
 
@@ -1195,6 +1196,59 @@ def _candidate_open_error(exc: OSError) -> ScanFailure:
     )
 
 
+_CANDIDATE_IDENTITY_FIELDS = 3
+
+
+def _candidate_relaxed_directories(
+    context: _CandidateRoutingContext,
+) -> frozenset[tuple[int, int]]:
+    """Directories outside every anchor, anchor parent and anchor subtree.
+
+    Anchors (worktree, Git and common directories, or standalone index parent),
+    their direct parents and everything reached downward from an anchor keep the
+    full timestamped check: a directory's own ctime records its rename, and its
+    parent's records entries swapped beneath it. Higher routing ancestors and
+    external core.worktree symlink parents only route to the repository, so
+    unrelated churn there must not fail the scan; their identity is still checked.
+    """
+
+    anchors = {
+        (directory.state[0], directory.state[1]) for directory in context.anchors
+    }
+    if not anchors:
+        return frozenset()
+    strict = set(anchors)
+    children: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for edge in context.edges.values():
+        if not edge.directory or edge.name in {".", ".."}:
+            continue
+        parent = (edge.parent.state[0], edge.parent.state[1])
+        child = (edge.state[0], edge.state[1])
+        children.setdefault(parent, []).append(child)
+        if child in anchors:
+            strict.add(parent)
+    pending = list(anchors)
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in strict:
+                strict.add(child)
+                pending.append(child)
+    return frozenset(context.directories) - strict
+
+
+def _candidate_state_unchanged(
+    relaxed: frozenset[tuple[int, int]],
+    recorded: tuple[int, ...] | None,
+    actual: tuple[int, ...] | None,
+) -> bool:
+    if recorded is None or actual is None:
+        return recorded == actual
+    if (recorded[0], recorded[1]) in relaxed:
+        fields = _CANDIDATE_IDENTITY_FIELDS
+        return recorded[:fields] == actual[:fields]
+    return recorded == actual
+
+
 def _candidate_register_directory(
     context: _CandidateRoutingContext, descriptor: int
 ) -> _CandidateDirectory:
@@ -1208,7 +1262,8 @@ def _candidate_register_directory(
     identity = (value.st_dev, value.st_ino)
     previous = context.directories.get(identity)
     if previous is not None:
-        if previous.state != state:
+        relaxed = _candidate_relaxed_directories(context)
+        if not _candidate_state_unchanged(relaxed, previous.state, state):
             raise ScanFailure("UNSUPPORTED_ENTRY")
         context.discard_last()
         return previous
@@ -1320,18 +1375,29 @@ def _candidate_observe_entry(
 
 
 def _candidate_readlink(
-    parent: _CandidateDirectory, name: str, state: tuple[int, ...]
+    context: _CandidateRoutingContext,
+    parent: _CandidateDirectory,
+    name: str,
+    state: tuple[int, ...],
 ) -> bytes:
+    relaxed = _candidate_relaxed_directories(context)
     try:
-        if _candidate_stat_state(_candidate_fstat(parent.descriptor)) != parent.state:
+        if not _candidate_state_unchanged(
+            relaxed,
+            parent.state,
+            _candidate_stat_state(_candidate_fstat(parent.descriptor)),
+        ):
             raise ScanFailure("UNSUPPORTED_ENTRY")
         target = os.fsencode(os.readlink(name, dir_fd=parent.descriptor))
         after = _candidate_lstat(parent, name)
         if (
             after is None
             or _candidate_stat_state(after) != state
-            or _candidate_stat_state(_candidate_fstat(parent.descriptor))
-            != parent.state
+            or not _candidate_state_unchanged(
+                relaxed,
+                parent.state,
+                _candidate_stat_state(_candidate_fstat(parent.descriptor)),
+            )
         ):
             raise ScanFailure("UNSUPPORTED_ENTRY")
         return target
@@ -1362,9 +1428,11 @@ def _candidate_configured_worktree(
         if component in {"", "."}:
             continue
         try:
-            if (
-                _candidate_stat_state(_candidate_fstat(current.descriptor))
-                != current.state
+            relaxed = _candidate_relaxed_directories(context)
+            if not _candidate_state_unchanged(
+                relaxed,
+                current.state,
+                _candidate_stat_state(_candidate_fstat(current.descriptor)),
             ):
                 raise ScanFailure("UNSUPPORTED_ENTRY")
             value = _candidate_observe_entry(context, current, component)
@@ -1375,7 +1443,7 @@ def _candidate_configured_worktree(
                 symlink_hops += 1
                 if symlink_hops > 40:
                     raise ScanFailure("INVALID_REPOSITORY")
-                link_target = _candidate_readlink(current, component, state)
+                link_target = _candidate_readlink(context, current, component, state)
                 if not link_target:
                     raise ScanFailure("INVALID_REPOSITORY")
                 context.symlinks.append(
@@ -1394,10 +1462,13 @@ def _candidate_configured_worktree(
                     else "UNSUPPORTED_ENTRY"
                 )
             child = _candidate_open_directory(context, current, component)
-            if (
-                child.state != state
-                or _candidate_stat_state(_candidate_fstat(current.descriptor))
-                != current.state
+            relaxed = _candidate_relaxed_directories(context)
+            if not _candidate_state_unchanged(
+                relaxed, child.state, state
+            ) or not _candidate_state_unchanged(
+                relaxed,
+                current.state,
+                _candidate_stat_state(_candidate_fstat(current.descriptor)),
             ):
                 raise ScanFailure("UNSUPPORTED_ENTRY")
             current = child
@@ -1498,10 +1569,12 @@ def _candidate_read_carrier(carrier: _CandidateCarrier, *, gitfile: bool) -> str
 def _verify_candidate_routing(context: _CandidateRoutingContext) -> None:
     """Recheck held states and every named edge without re-querying Git."""
     try:
+        relaxed = _candidate_relaxed_directories(context)
         for directory in context.directories.values():
-            if (
-                _candidate_stat_state(_candidate_fstat(directory.descriptor))
-                != directory.state
+            if not _candidate_state_unchanged(
+                relaxed,
+                directory.state,
+                _candidate_stat_state(_candidate_fstat(directory.descriptor)),
             ):
                 raise ScanFailure("UNSUPPORTED_ENTRY")
         for edge in context.edges.values():
@@ -1512,10 +1585,14 @@ def _verify_candidate_routing(context: _CandidateRoutingContext) -> None:
             )
             descriptor = os.open(edge.name, flags, dir_fd=edge.parent.descriptor)
             try:
-                if (
-                    _candidate_stat_state(_candidate_fstat(descriptor)) != edge.state
-                    or _candidate_stat_state(_candidate_fstat(edge.descriptor))
-                    != edge.state
+                if not _candidate_state_unchanged(
+                    relaxed,
+                    edge.state,
+                    _candidate_stat_state(_candidate_fstat(descriptor)),
+                ) or not _candidate_state_unchanged(
+                    relaxed,
+                    edge.state,
+                    _candidate_stat_state(_candidate_fstat(edge.descriptor)),
                 ):
                     raise ScanFailure("UNSUPPORTED_ENTRY")
             finally:
@@ -1523,14 +1600,16 @@ def _verify_candidate_routing(context: _CandidateRoutingContext) -> None:
         for parent, name, expected in context.observations:
             value = _candidate_lstat(parent, name)
             actual = _candidate_stat_state(value) if value is not None else None
-            if actual != expected:
+            if not _candidate_state_unchanged(relaxed, expected, actual):
                 raise ScanFailure("UNSUPPORTED_ENTRY")
         for parent, name in context.absences:
             if _candidate_lstat(parent, name) is not None:
                 raise ScanFailure("UNSUPPORTED_ENTRY")
         for symlink in context.symlinks:
             if (
-                _candidate_readlink(symlink.parent, symlink.name, symlink.state)
+                _candidate_readlink(
+                    context, symlink.parent, symlink.name, symlink.state
+                )
                 != symlink.target
             ):
                 raise ScanFailure("UNSUPPORTED_ENTRY")
@@ -1553,9 +1632,10 @@ def _verify_candidate_routing(context: _CandidateRoutingContext) -> None:
             assert context.binding is not None
             _verify_candidate_index(context.binding.index_path, context.index_pin)
         for directory in context.directories.values():
-            if (
-                _candidate_stat_state(_candidate_fstat(directory.descriptor))
-                != directory.state
+            if not _candidate_state_unchanged(
+                relaxed,
+                directory.state,
+                _candidate_stat_state(_candidate_fstat(directory.descriptor)),
             ):
                 raise ScanFailure("UNSUPPORTED_ENTRY")
     except Exception as exc:
@@ -1574,6 +1654,7 @@ def _pin_candidate_routing(repository: str) -> _CandidateRoutingContext:
             context, filesystem_root, Path("/"), str(root)
         )
         context.worktree_directory = worktree
+        context.anchors.append(worktree)
         git_directory, gitfile = _candidate_open_carrier(
             context, worktree, ".git", directory_allowed=True
         )
@@ -1587,6 +1668,7 @@ def _pin_candidate_routing(repository: str) -> _CandidateRoutingContext:
         else:
             raise ScanFailure("INVALID_REPOSITORY")
         context.git_directory = git_directory
+        context.anchors.append(git_directory)
         _, common_carrier = _candidate_open_carrier(context, git_directory, "commondir")
         if common_carrier is None:
             common_dir = git_dir
@@ -1596,6 +1678,7 @@ def _pin_candidate_routing(repository: str) -> _CandidateRoutingContext:
             common_directory, common_dir = _candidate_walk_directory(
                 context, git_directory, git_dir, target
             )
+        context.anchors.append(common_directory)
         context.binding = _CandidateGitBinding(
             root, git_dir, common_dir, git_dir / "index"
         )
@@ -1651,6 +1734,8 @@ def _pin_candidate_index(
             parent, _ = _candidate_walk_directory(
                 context, start, start_path, str(path.parent)
             )
+            if standalone:
+                context.anchors.append(parent)
         before = _candidate_observe_entry(context, parent, path.name)
         if before is not None and not stat.S_ISREG(before.st_mode):
             raise ScanFailure("UNSUPPORTED_ENTRY")
