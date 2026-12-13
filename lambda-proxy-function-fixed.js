@@ -6,7 +6,18 @@ const https = require('https');
 const http = require('http');
 
 // Configuration
-const EC2_API_BASE = 'http://43.208.201.191:8081';
+const EC2_API_BASE = (() => {
+    const base = process.env.EC2_API_BASE;
+    const normalizedBase = base ? base.trim().replace(/\/+$/, '') : '';
+    if (normalizedBase) {
+        return normalizedBase;
+    }
+    const host = process.env.EC2_HOST;
+    if (!host || !host.trim()) {
+        throw new Error('EC2_API_BASE or EC2_HOST must be set');
+    }
+    return `http://${host.trim()}:8081`;
+})();
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || 'lambda-internal-key-2025';
 
 exports.handler = async (event, context) => {

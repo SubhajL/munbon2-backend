@@ -7,6 +7,12 @@
 
 const http = require('http');
 
+const ec2Host = process.env.EC2_HOST;
+if (!ec2Host || !ec2Host.trim()) {
+  throw new Error('EC2_HOST must be set');
+}
+const resolvedEc2Host = ec2Host.trim();
+
 // Test data matching the expected format
 const moistureData = {
   gw_id: "999",
@@ -39,7 +45,7 @@ function sendMoistureData() {
   const data = JSON.stringify(moistureData);
   
   const options = {
-    hostname: process.env.EC2_HOST || '43.208.201.191',
+    hostname: resolvedEc2Host,
     port: 8080,
     path: '/api/sensor-data/moisture/munbon-m2m-moisture',
     method: 'POST',
@@ -107,7 +113,7 @@ async function checkDatabases() {
   
   // Note: EC2 database check would need proper credentials
   console.log('\nTo check EC2 database manually, run:');
-  console.log(`PGPASSWORD='<password>' psql -h 43.209.22.250 -p 5432 -U postgres -d sensor_data -c "SELECT sensor_id, time, moisture_surface_pct, moisture_deep_pct FROM moisture_readings WHERE sensor_id = '${sensorId}' ORDER BY time DESC LIMIT 1"`);
+  console.log(`PGPASSWORD="$EC2_DB_PASSWORD" psql -h ${resolvedEc2Host} -p 5432 -U postgres -d sensor_data -c "SELECT sensor_id, time, moisture_surface_pct, moisture_deep_pct FROM moisture_readings WHERE sensor_id = '${sensorId}' ORDER BY time DESC LIMIT 1"`);
 }
 
 // Send the test data

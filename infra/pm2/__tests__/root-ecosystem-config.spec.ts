@@ -6,8 +6,11 @@ const REQUIRED_NAMES = [
   'POSTGRES_URL',
   'GIS_DATABASE_URL',
   'TIMESCALE_URL',
+  'TIMESCALE_HOST',
   'TIMESCALE_PASSWORD',
+  'MSSQL_HOST',
   'MSSQL_PASSWORD',
+  'ROS_API_URL',
 ] as const;
 
 const SYNTHETIC_ENV: Record<string, string> = Object.fromEntries(
@@ -41,6 +44,11 @@ describe('root ecosystem.config.js requiredEnv', () => {
 
   it('loads when every required value is present', () => {
     expect(() => loadRootEcosystem()).not.toThrow();
+  });
+
+  it.each(REQUIRED_NAMES)('rejects unset %s', name => {
+    delete process.env[name];
+    expect(() => loadRootEcosystem()).toThrow(new RegExp(`${name} must be set`));
   });
 
   it.each(REQUIRED_NAMES.flatMap(name => ['   ', '\t', '\n'].map(blank => [name, blank])))(

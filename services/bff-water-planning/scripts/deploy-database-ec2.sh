@@ -4,6 +4,8 @@
 # This script sets up the database schema on the EC2 PostgreSQL instance
 
 set -e  # Exit on error
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 database host}"
+if [[ -z "${EC2_HOST//[[:space:]]/}" ]]; then echo "EC2_HOST must be set and non-blank" >&2; exit 1; fi
 
 # Color codes for output
 RED='\033[0;31m'
@@ -12,7 +14,7 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 # EC2 Database Configuration
-DB_HOST="${EC2_HOST:-43.208.201.191}"
+DB_HOST="$EC2_HOST"
 DB_PORT="5432"
 DB_NAME="munbon_dev"
 DB_USER="postgres"
@@ -217,13 +219,16 @@ import asyncpg
 import os
 
 async def test_connection():
+    host = os.environ.get('EC2_HOST', '').strip()
+    if not host:
+        raise SystemExit('EC2_HOST: set EC2_HOST to the EC2 database host before running this diagnostic')
     password = os.environ.get('EC2_DB_PASSWORD')
     if not password:
         raise SystemExit('EC2_DB_PASSWORD: provide the approved credential before running this diagnostic')
     try:
         # Connection parameters
         conn = await asyncpg.connect(
-            host=os.environ.get('EC2_HOST') or '43.208.201.191',
+            host=host,
             port=5432,
             user='postgres',
             password=password,
@@ -332,12 +337,12 @@ echo -e "${GREEN}Database deployment completed!${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo ""
 echo "Next steps:"
-echo "  - Supply EC2_DB_PASSWORD in the environment before running the Python diagnostic."
+echo "  - Supply EC2_HOST and EC2_DB_PASSWORD in the environment before running the Python diagnostic."
 echo "1. Test the connection: python3 scripts/test-ec2-connection.py"
 echo "2. Update .env.ec2-deploy with correct service URLs"
 echo "3. Deploy the service to EC2"
 echo ""
 echo "To run the service with EC2 database:"
-echo "  export $(cat .env.ec2-deploy | xargs)"
+echo '  set -a; source .env.ec2-deploy; set +a'
 echo "  python src/main.py"
 echo ""

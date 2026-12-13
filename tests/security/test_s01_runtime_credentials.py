@@ -229,8 +229,13 @@ def test_pm2_launchers_take_unified_api_inputs_only_from_the_environment(
 def _external_env(
     mssql_credential: str | None = RUNTIME_INPUTS["MSSQL_PASSWORD"],
     api_keys: str | None = SYNTHETIC_KEY_LIST,
+    db_host: str | None = "db.example.invalid",
 ) -> dict[str, str]:
-    optional = (("MSSQL_PASSWORD", mssql_credential), ("EXTERNAL_API_KEYS", api_keys))
+    optional = (
+        ("DB_HOST", db_host),
+        ("MSSQL_PASSWORD", mssql_credential),
+        ("EXTERNAL_API_KEYS", api_keys),
+    )
     return dict(
         [("DB_PASSWORD", "<REDACTED>")]
         + [(name, value) for name, value in optional if value is not None]
@@ -248,6 +253,14 @@ class TestExternalApi:
         result = _load(EXTERNAL_API, tmp_path, env, siblings=True)
         assert result.returncode != 0
         assert re.search(r"^Error: .*\bMSSQL_PASSWORD\b", result.stderr, re.M)
+
+    @pytest.mark.parametrize("source", EXTERNAL_API_SOURCES, ids=lambda p: p.stem)
+    @pytest.mark.parametrize("value", [None, "", "   "])
+    def test_fails_closed_without_db_host(self, tmp_path, source, value):
+        env = _external_env(db_host=value)
+        result = _load(source, tmp_path, env, siblings=True)
+        assert result.returncode != 0
+        assert re.search(r"^Error: .*\bDB_HOST\b", result.stderr, re.M)
 
 
 def _probe_api_keys(

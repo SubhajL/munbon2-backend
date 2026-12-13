@@ -6,8 +6,12 @@ const { Client } = require('pg');
 require('dotenv').config({ path: path.join(__dirname, '../../.env') });
 
 // Database configuration from environment variables
+const timescaleHost = process.env.TIMESCALE_HOST;
+if (!timescaleHost || !timescaleHost.trim()) {
+  throw new Error('TIMESCALE_HOST must be set');
+}
 const config = {
-  host: process.env.TIMESCALE_HOST || '43.208.201.191',
+  host: timescaleHost.trim(),
   port: process.env.TIMESCALE_PORT || 5432,
   database: process.env.TIMESCALE_DB || 'sensor_data',
   user: process.env.TIMESCALE_USER || 'postgres',
