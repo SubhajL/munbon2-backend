@@ -4,9 +4,10 @@ set -euo pipefail
 # Run moisture migrations and checks on TimescaleDB
 # Usage: ./run-moisture-migrations.sh [check|convert]
 
+TIMESCALE_HOST="${TIMESCALE_HOST:?Set TIMESCALE_HOST to the TimescaleDB host}"
 cd "$(dirname "$0")"
 
-DB_HOST="${TIMESCALE_HOST:-43.208.201.191}"
+DB_HOST="${TIMESCALE_HOST}"
 DB_PORT="${TIMESCALE_PORT:-5432}"
 DB_NAME="${TIMESCALE_DB:-sensor_data}"
 DB_USER="${TIMESCALE_USER:-postgres}"

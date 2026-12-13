@@ -1,11 +1,11 @@
 #!/bin/bash
 
+EC2_IP="${EC2_IP:?Set EC2_IP to the GIS EC2 host}"
 echo "=== Deploying Shapefile Queue Processor to EC2 ==="
 echo "Date: $(date)"
 echo ""
 
 # Configuration
-EC2_IP="43.208.201.191"
 SSH_KEY="~/dev/th-lab01.pem"
 EC2_USER="ubuntu"
 SERVICE_NAME="shapefile-queue-processor"

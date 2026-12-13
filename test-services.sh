@@ -4,6 +4,7 @@
 
 set -e  # Exit on error
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 echo "=========================================="
 echo "MUNBON2 SERVICE TESTING SCRIPT V2"
 echo "=========================================="
@@ -72,7 +73,7 @@ echo "1. Testing Database Connections..."
 echo "=========================================="
 
 # Test PostgreSQL
-if pg_isready -h 43.208.201.191 -p 5432 -U postgres > /dev/null 2>&1; then
+if pg_isready -h ${EC2_HOST} -p 5432 -U postgres > /dev/null 2>&1; then
     echo -e "${GREEN}✓ PostgreSQL is accessible${NC}"
     ((PASSED++))
 else

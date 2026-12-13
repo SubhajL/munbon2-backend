@@ -1,8 +1,9 @@
 #!/bin/bash
 
 # Start all backend services using Docker Compose
-# Connects to EC2 PostgreSQL database at ${EC2_HOST:-43.208.201.191}:5432
+# Connects to EC2 PostgreSQL database at <EC2_HOST>:5432
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 : "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 set -e
 
@@ -58,7 +59,7 @@ docker container prune -f 2>/dev/null || true
 
 # Test EC2 database connectivity
 echo -e "\n${BLUE}Testing EC2 database connectivity...${NC}"
-if PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST:-43.208.201.191} -p 5432 -U postgres -d postgres -c "SELECT version();" > /dev/null 2>&1; then
+if PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -p 5432 -U postgres -d postgres -c "SELECT version();" > /dev/null 2>&1; then
     echo -e "${GREEN}✓ EC2 database connection successful${NC}"
 else
     echo -e "${RED}✗ Cannot connect to EC2 database. Please check your connection.${NC}"

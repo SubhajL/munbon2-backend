@@ -3,13 +3,14 @@
 # Test script for updated Lambda endpoints
 # Run this after port 8081 is open and Lambda functions are updated
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 echo "🧪 Testing Updated Lambda Endpoints"
 echo "==================================="
 echo ""
 
 # Configuration
 API_GATEWAY_BASE="https://5e3l647kpd.execute-api.ap-southeast-1.amazonaws.com/prod/api/v1"
-EC2_API_BASE="http://43.208.201.191:8081/api/v1"
+EC2_API_BASE="http://${EC2_HOST}:8081/api/v1"
 API_KEY="rid-ms-prod-key1"
 
 # Colors

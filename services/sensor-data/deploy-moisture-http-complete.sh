@@ -5,11 +5,12 @@
 
 set -e
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the sensor-data EC2 (dashed IP or host suffix) host}"
 echo "🚀 Complete Moisture HTTP Server Deployment"
 echo "==========================================="
 
 # Configuration
-EC2_HOST="ec2-${EC2_HOST:-43.208.201.191}.ap-southeast-7.compute.amazonaws.com"
+EC2_HOST="ec2-${EC2_HOST}.ap-southeast-7.compute.amazonaws.com"
 EC2_USER="ec2-user"
 HTTP_PORT=8080
 

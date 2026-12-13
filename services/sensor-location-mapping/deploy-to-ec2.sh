@@ -4,7 +4,7 @@
 set -e
 
 # Configuration
-EC2_HOST="${EC2_HOST:-43.208.201.191}"
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the sensor-location-mapping EC2 host}"
 EC2_USER="ubuntu"
 SSH_KEY="$HOME/dev/th-lab01.pem"
 SERVICE_NAME="sensor-location-mapping"

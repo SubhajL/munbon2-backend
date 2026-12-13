@@ -1,11 +1,11 @@
 #!/bin/bash
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the sensor-data EC2 host}"
 echo "=================================================="
 echo "EC2 HTTP 8080 Log Analysis for Gateway 0001"
 echo "=================================================="
 echo ""
 
-EC2_HOST="43.208.201.191"
 SSH_KEY="$HOME/.ssh/munbon-ec2.pem"
 
 # Check if SSH key exists

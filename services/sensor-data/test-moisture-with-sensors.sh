@@ -1,9 +1,10 @@
 #!/bin/bash
 
 # Test moisture data WITH sensor data (Case 1)
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the sensor-data EC2 host}"
 echo "Testing moisture data WITH sensor readings..."
 
-curl -X POST http://${EC2_HOST:-43.208.201.191}:8080/api/sensor-data/moisture/munbon-m2m-moisture \
+curl -X POST http://${EC2_HOST}:8080/api/sensor-data/moisture/munbon-m2m-moisture \
   -H "Content-Type: application/json" \
   -d '{
   "gw_id": "0001",

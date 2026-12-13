@@ -1,13 +1,13 @@
 #!/bin/bash
 set -e
 
+SERVER="${SERVER:?Set SERVER to the smartfarm EC2 host}"
 echo "============================================"
 echo "Deploying Timezone Conversion to Production"
 echo "============================================"
 echo ""
 
 # Configuration
-SERVER="43.208.201.191"
 USER="ubuntu"
 APP_PATH="/home/ubuntu/munbon2-backend-smartfarm/services/smartfarm-water-control"
 

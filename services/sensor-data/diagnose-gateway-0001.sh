@@ -1,5 +1,6 @@
 #!/bin/bash
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the sensor-data EC2 host}"
 : "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 echo "=================================================="
 echo "Gateway 0001 Diagnostic Report"
@@ -8,7 +9,7 @@ echo ""
 
 echo "1. DATABASE CHECK - Last 7 days of moisture data by gateway"
 echo "-----------------------------------------------------------"
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   LEFT(sensor_id, 4) as gateway,
   COUNT(*) as total_records,
@@ -26,7 +27,7 @@ ORDER BY last_reading DESC;
 echo ""
 echo "2. GATEWAY 0001 - Detailed sensor breakdown"
 echo "-----------------------------------------------------------"
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   COUNT(*) as records,
@@ -43,7 +44,7 @@ ORDER BY last_seen DESC;
 echo ""
 echo "3. GATEWAY 0002 - Detailed sensor breakdown"
 echo "-----------------------------------------------------------"
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   COUNT(*) as records,
@@ -71,7 +72,7 @@ grep -A 5 "Skip.*sensor" services/sensor-data/src/simple-http-server-fixed.js
 echo ""
 echo "6. SENSOR REGISTRY CHECK - Gateway 0001 status"
 echo "-----------------------------------------------------------"
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   sensor_type,
@@ -89,7 +90,7 @@ LIMIT 10;
 echo ""
 echo "7. TIMELINE ANALYSIS - When did gateway 0001 stop?"
 echo "-----------------------------------------------------------"
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   DATE(time) as date,
   LEFT(sensor_id, 4) as gateway,
