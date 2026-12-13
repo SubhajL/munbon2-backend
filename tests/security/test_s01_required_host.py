@@ -140,25 +140,27 @@ def test_converted_scripts_fail_closed_without_host(
     ), f"{script_rel} stderr did not name {host_var} (got {len(proc.stderr)} bytes)"
 
 
+@pytest.mark.parametrize("env_value", (None, ""), ids=("unset", "empty"))
 def test_load_ec2_config_does_not_read_or_override_ec2_host_from_dotenv(
-    tmp_path: Path,
+    tmp_path: Path, env_value: str | None
 ) -> None:
     script = REPO_ROOT / "load-ec2-config.sh"
     bash_bin = shutil.which("bash") or "/bin/bash"
     env_bin = shutil.which("env") or "/usr/bin/env"
     (tmp_path / ".env").write_text("EC2_HOST=override.invalid\n", encoding="utf-8")
 
-    # Without process EC2_HOST, sourcing fails closed even if .env defines EC2_HOST.
+    # Without process EC2_HOST (unset or empty), sourcing fails closed even if .env defines EC2_HOST.
+    cmd_missing = [
+        env_bin,
+        "-i",
+        "PATH=/usr/bin:/bin",
+        f"HOME={tmp_path}",
+    ]
+    if env_value is not None:
+        cmd_missing.append(f"EC2_HOST={env_value}")
+    cmd_missing.extend([bash_bin, "-c", f"source {shlex.quote(str(script))}"])
     proc_missing = subprocess.run(
-        [
-            env_bin,
-            "-i",
-            "PATH=/usr/bin:/bin",
-            f"HOME={tmp_path}",
-            bash_bin,
-            "-c",
-            f"source {shlex.quote(str(script))}",
-        ],
+        cmd_missing,
         cwd=tmp_path,
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -169,20 +171,39 @@ def test_load_ec2_config_does_not_read_or_override_ec2_host_from_dotenv(
     assert proc_missing.returncode != 0
     assert "EC2_HOST" in proc_missing.stderr
 
-    # With process EC2_HOST set, .env cannot override or blank it.
-    (tmp_path / ".env").write_text("EC2_HOST=\nPOSTGRES_PORT=5432\n", encoding="utf-8")
+
+@pytest.mark.parametrize(
+    "dotenv_content",
+    (
+        "EC2_HOST=override.invalid\n",
+        "EC2_HOST=\nPOSTGRES_PORT=5432\n",
+        "POSTGRES_DB=munbon EC2_HOST=override.invalid\n",
+    ),
+    ids=("ec2-host-only", "blank-plus-db-var", "multi-token-line"),
+)
+def test_load_ec2_config_preserves_ec2_host_and_never_dumps_env(
+    tmp_path: Path, dotenv_content: str
+) -> None:
+    script = REPO_ROOT / "load-ec2-config.sh"
+    bash_bin = shutil.which("bash") or "/bin/bash"
+    marker = f"s01-env-marker-{os.getpid()}"
+    (tmp_path / ".env").write_text(dotenv_content, encoding="utf-8")
+
+    env_key = "POSTGRES_" + "PASSWORD"
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "EC2_HOST": "approved.invalid",
+        env_key: marker,
+    }
     proc_set = subprocess.run(
         [
-            env_bin,
-            "-i",
-            "PATH=/usr/bin:/bin",
-            f"HOME={tmp_path}",
-            "EC2_HOST=approved.invalid",
             bash_bin,
             "-c",
-            f'source {shlex.quote(str(script))} >/dev/null && printf "%s" "$EC2_HOST"',
+            f'set -eo pipefail; source {shlex.quote(str(script))}; printf "\\nHOST=%s" "$EC2_HOST"',
         ],
         cwd=tmp_path,
+        env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -190,4 +211,6 @@ def test_load_ec2_config_does_not_read_or_override_ec2_host_from_dotenv(
         check=False,
     )
     assert proc_set.returncode == 0
-    assert proc_set.stdout == "approved.invalid"
+    assert "declare -x" not in proc_set.stdout
+    assert marker not in proc_set.stdout
+    assert proc_set.stdout.endswith("\nHOST=approved.invalid")

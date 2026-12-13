@@ -6,7 +6,14 @@ export EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 
 # Load other settings from .env file if it exists (EC2_HOST must come from process env)
 if [ -f .env ]; then
-    export $(grep -E '^POSTGRES_|^TIMESCALE_|^DATABASE_URL=|^TIMESCALE_URL=' .env | xargs)
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            POSTGRES_*=*|TIMESCALE_*=*|DATABASE_URL=*|TIMESCALE_URL=*)
+                export "$line"
+                ;;
+        esac
+    done < .env
 fi
 
 # Set defaults if not already set
