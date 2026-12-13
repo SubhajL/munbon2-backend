@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib.util
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +16,7 @@ import pytest
 from test_s01_runtime_credentials import _fake_tools, _records
 
 ROOT = Path(__file__).resolve().parents[2]
+SCANNER_PATH = ROOT / "tools/security/scan_tracked_secrets.py"
 SMOKE_SCRIPT = ROOT / "services/sensor-data/test-deployed-api.sh"
 LEGACY_DIGEST_DOMAIN = b"munbon-legacy-literal/v1\x00"
 KEY_ALPHABET = rb"[a-z0-9-]"
@@ -64,20 +68,38 @@ AUTHENTICATED_CALLS = 11
 UNAUTHENTICATED_CALLS = 1
 
 
+@functools.lru_cache(maxsize=1)
+def _scanner_module():
+    spec = importlib.util.spec_from_file_location(
+        "s01_external_api_keys_scanner", SCANNER_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.lru_cache(maxsize=None)
+def _key_matcher(digests: frozenset[str], lengths: tuple[int, ...]):
+    scanner = _scanner_module()
+    raw_digests = frozenset(bytes.fromhex(digest) for digest in digests)
+    return scanner.LegacyMatcher(
+        tuple(
+            scanner.LegacyLiteralGroup(
+                length,
+                re.compile(KEY_ALPHABET + b"{%d,}" % length),
+                raw_digests,
+            )
+            for length in lengths
+        )
+    )
+
+
 def _carries_literal(
     data: bytes, digests: frozenset[str], lengths: tuple[int, ...]
 ) -> bool:
-    seed = hashlib.sha256(LEGACY_DIGEST_DOMAIN)
-    runs = re.compile(KEY_ALPHABET + b"{%d,}" % min(lengths))
-    for run in runs.finditer(data):
-        text = run.group()
-        for length in lengths:
-            for start in range(len(text) - length + 1):
-                window = seed.copy()
-                window.update(text[start : start + length])
-                if window.hexdigest() in digests:
-                    return True
-    return False
+    return _scanner_module()._legacy_match(data, _key_matcher(digests, lengths))
 
 
 def _tracked_contents(
@@ -147,6 +169,10 @@ class TestCarriesLiteral:
     )
     def test_matches_only_a_contiguous_case_exact_occurrence(self, data, expected):
         assert _carries_literal(data, SYNTHETIC_DIGESTS, SYNTHETIC_LENGTHS) is expected
+
+    def test_matches_non_first_length_in_lengths_tuple(self):
+        lengths = (len(SYNTHETIC_LITERAL) + 1, len(SYNTHETIC_LITERAL))
+        assert _carries_literal(SYNTHETIC_LITERAL, SYNTHETIC_DIGESTS, lengths) is True
 
 
 def _git(repo: Path, *args: str) -> None:
