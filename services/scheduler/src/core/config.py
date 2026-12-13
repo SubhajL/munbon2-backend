@@ -1,6 +1,11 @@
-from typing import List, Optional
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import AliasChoices, Field, field_validator
+import json
+from typing import Any, List, Optional, Tuple, Type, Union, cast
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 
 # Well-known weak/default signing secrets that must never sign a live token.
 _WEAK_JWT_SECRET_DENYLIST = frozenset(
@@ -40,6 +45,40 @@ def assert_strong_secret(v: str, field: str) -> str:
     return v
 
 
+class _CorsNormalizedSource(PydanticBaseSettingsSource):
+    """Normalize CORS_ORIGINS / ALLOWED_ORIGINS per source so Init > Env > DotEnv."""
+
+    def __init__(
+        self,
+        settings_cls: Type[BaseSettings],
+        inner: PydanticBaseSettingsSource,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._inner = inner
+
+    def get_field_value(self, field, field_name):  # pragma: no cover
+        return self._inner.get_field_value(field, field_name)
+
+    def __call__(self) -> dict[str, Any]:
+        data = dict(self._inner())
+        chosen = None
+        found = False
+        for key in (
+            "cors_origins",
+            "CORS_ORIGINS",
+            "allowed_origins",
+            "ALLOWED_ORIGINS",
+        ):
+            if key in data:
+                if not found:
+                    chosen = data[key]
+                    found = True
+                data.pop(key)
+        if found:
+            data["cors_origins"] = chosen
+        return data
+
+
 class Settings(BaseSettings):
     # Service Configuration
     service_name: str = "scheduler"
@@ -49,7 +88,6 @@ class Settings(BaseSettings):
     # Backwards-compatibility aliases
     app_name: str = "scheduler"
     app_version: str = "0.1.0"
-    allowed_origins: List[str] = ["*"]
 
     # Database
     # The runtime MUST serve the SAME database the migration runner + PM2 target.
@@ -157,15 +195,73 @@ class Settings(BaseSettings):
     cache_ttl_seconds: int = 3600
     max_batch_size: int = 100
 
+    # Optional S2S internal auth for flow-monitoring calls (Slice P1-1)
+    flow_monitoring_internal_auth: Optional[SecretStr] = Field(
+        default=None, validation_alias="FLOW_MONITORING_INTERNAL_TOKEN"
+    )
+
+    @field_validator("flow_monitoring_internal_auth", mode="before")
+    @classmethod
+    def normalize_flow_internal_auth(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
     # CORS
-    cors_origins: List[str] = ["*"]
+    cors_origins: Union[List[str], str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("CORS_ORIGINS", "ALLOWED_ORIGINS"),
+    )
+
+    @property
+    def allowed_origins(self) -> List[str]:
+        return cast(List[str], self.cors_origins)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> Tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            _CorsNormalizedSource(settings_cls, init_settings),
+            _CorsNormalizedSource(settings_cls, env_settings),
+            _CorsNormalizedSource(settings_cls, dotenv_settings),
+            _CorsNormalizedSource(settings_cls, file_secret_settings),
+        )
 
     @field_validator("cors_origins", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v):
+        if v is None:
+            return []
         if isinstance(v, str):
-            return [i.strip() for i in v.split(",") if i.strip()]
-        return v
+            stripped = v.strip()
+            if not stripped:
+                items = []
+            elif stripped.startswith(("[", "{")):
+                parsed = json.loads(stripped)
+                if not isinstance(parsed, list):
+                    raise ValueError("cors_origins JSON value must be a list")
+                items = parsed
+            else:
+                items = stripped.split(",")
+        elif isinstance(v, (list, tuple)):
+            items = list(v)
+        else:
+            raise ValueError("cors_origins must be a list or comma-separated string")
+
+        if not all(isinstance(item, str) for item in items):
+            raise ValueError("cors_origins entries must be strings")
+        origins = [item.strip() for item in items if item.strip()]
+        if "*" in origins or any(o.lower() == "null" for o in origins):
+            raise ValueError(
+                "Wildcard '*' and 'null' are forbidden in cors_origins when allow_credentials=True"
+            )
+        return origins
 
     model_config = SettingsConfigDict(
         env_file=".env",

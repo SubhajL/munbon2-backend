@@ -7,7 +7,14 @@ from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core.deps import get_db, get_current_user, get_redis
+from core.deps import (
+    get_db,
+    get_current_user,
+    get_redis,
+    require_admin,
+    require_field_team,
+    require_operator,
+)
 from core.redis import RedisClient
 from core.logger import get_logger
 from models.schedule import ScheduledOperation, WeeklySchedule
@@ -20,7 +27,11 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.get("/schedule/{schedule_id}", response_model=List[OperationResponse])
+@router.get(
+    "/schedule/{schedule_id}",
+    response_model=List[OperationResponse],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_schedule_operations(
     schedule_id: UUID,
     team_id: Optional[str] = Query(None, description="Filter by team"),
@@ -61,7 +72,11 @@ async def get_schedule_operations(
     return [OperationResponse.from_orm(op) for op in operations]
 
 
-@router.get("/{operation_id}", response_model=OperationResponse)
+@router.get(
+    "/{operation_id}",
+    response_model=OperationResponse,
+    dependencies=[Depends(require_field_team)],
+)
 async def get_operation(
     operation_id: UUID,
     db: AsyncSession = Depends(get_db),
@@ -86,7 +101,11 @@ async def get_operation(
     return OperationResponse.from_orm(operation)
 
 
-@router.patch("/{operation_id}/status", response_model=OperationResponse)
+@router.patch(
+    "/{operation_id}/status",
+    response_model=OperationResponse,
+    dependencies=[Depends(require_field_team)],
+)
 async def update_operation_status(
     operation_id: UUID,
     status_update: OperationStatus,
@@ -178,7 +197,11 @@ async def update_operation_status(
     return OperationResponse.from_orm(operation)
 
 
-@router.patch("/{operation_id}", response_model=OperationResponse)
+@router.patch(
+    "/{operation_id}",
+    response_model=OperationResponse,
+    dependencies=[Depends(require_admin)],
+)
 async def update_operation(
     operation_id: UUID,
     update_data: OperationUpdate,
@@ -219,7 +242,11 @@ async def update_operation(
     return OperationResponse.from_orm(operation)
 
 
-@router.get("/gate/{gate_id}/history", response_model=List[GateOperationHistory])
+@router.get(
+    "/gate/{gate_id}/history",
+    response_model=List[GateOperationHistory],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_gate_operation_history(
     gate_id: str,
     start_date: Optional[date] = Query(None),
@@ -264,7 +291,11 @@ async def get_gate_operation_history(
     return history
 
 
-@router.get("/today", response_model=List[OperationSummary])
+@router.get(
+    "/today",
+    response_model=List[OperationSummary],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_todays_operations(
     team_id: Optional[str] = Query(None, description="Filter by team"),
     db: AsyncSession = Depends(get_db),
@@ -322,7 +353,11 @@ async def get_todays_operations(
     return summaries
 
 
-@router.post("/{operation_id}/reschedule", response_model=OperationResponse)
+@router.post(
+    "/{operation_id}/reschedule",
+    response_model=OperationResponse,
+    dependencies=[Depends(require_operator)],
+)
 async def reschedule_operation(
     operation_id: UUID,
     new_date: date = Query(...),
@@ -375,7 +410,11 @@ async def reschedule_operation(
     return OperationResponse.from_orm(operation)
 
 
-@router.get("/performance/summary", response_model=Dict[str, Any])
+@router.get(
+    "/performance/summary",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_operation_performance_summary(
     schedule_id: Optional[UUID] = Query(None),
     start_date: Optional[date] = Query(None),

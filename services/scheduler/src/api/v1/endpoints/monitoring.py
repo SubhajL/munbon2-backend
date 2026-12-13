@@ -6,7 +6,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.deps import get_db, get_current_user, get_redis, verify_websocket_token
+from core.deps import (
+    expand_effective_roles,
+    get_db,
+    get_current_user,
+    get_redis,
+    require_field_team,
+    require_operator,
+    verify_websocket_token,
+)
 from core.redis import RedisClient
 from core.logger import get_logger
 from models.schedule import WeeklySchedule, ScheduledOperation
@@ -19,7 +27,11 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.get("/active-schedule", response_model=Optional[ScheduleStatus])
+@router.get(
+    "/active-schedule",
+    response_model=Optional[ScheduleStatus],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_active_schedule_status(
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
@@ -99,7 +111,11 @@ async def get_active_schedule_status(
     )
 
 
-@router.get("/operations/progress", response_model=List[OperationProgress])
+@router.get(
+    "/operations/progress",
+    response_model=List[OperationProgress],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_operations_progress(
     schedule_id: Optional[UUID] = Query(None),
     date_filter: Optional[date] = Query(None),
@@ -167,7 +183,11 @@ async def get_operations_progress(
     return progress_list
 
 
-@router.get("/teams/status", response_model=List[TeamStatus])
+@router.get(
+    "/teams/status",
+    response_model=List[TeamStatus],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_teams_status(
     redis: RedisClient = Depends(get_redis),
     db: AsyncSession = Depends(get_db),
@@ -243,8 +263,7 @@ async def get_teams_status(
 async def websocket_endpoint(
     websocket: WebSocket,
     token: str = Query(...),
-    db: AsyncSession = Depends(get_db),
-    redis: RedisClient = Depends(get_redis)
+    redis: RedisClient = Depends(get_redis),
 ):
     """
     WebSocket endpoint for real-time updates.
@@ -256,9 +275,17 @@ async def websocket_endpoint(
     - System alerts
     """
     
-    # Verify token
+    # Verify token and minimum field_team role before accepting handshake
     user = await verify_websocket_token(token, redis)
-    if not user:
+    roles = user.get("roles") if user else None
+    safe_roles = (
+        [role for role in roles if isinstance(role, str)]
+        if isinstance(roles, list)
+        else []
+    )
+    if not (
+        user and safe_roles and "field_team" in expand_effective_roles(safe_roles)
+    ):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     
@@ -272,6 +299,7 @@ async def websocket_endpoint(
         "system_alerts",
     ]
     
+    pubsub = None
     try:
         # Create pubsub connection
         pubsub = await redis.subscribe(channels)
@@ -297,10 +325,15 @@ async def websocket_endpoint(
     except Exception as e:
         logger.error(f"WebSocket error: {str(e)}")
     finally:
-        await pubsub.unsubscribe()
+        if pubsub is not None:
+            await pubsub.unsubscribe()
 
 
-@router.get("/alerts", response_model=List[AlertMessage])
+@router.get(
+    "/alerts",
+    response_model=List[AlertMessage],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_active_alerts(
     severity: Optional[str] = Query(None, enum=["info", "warning", "error", "critical"]),
     limit: int = Query(50, ge=1, le=200),
@@ -329,7 +362,11 @@ async def get_active_alerts(
     return alerts
 
 
-@router.post("/alerts", response_model=AlertMessage)
+@router.post(
+    "/alerts",
+    response_model=AlertMessage,
+    dependencies=[Depends(require_operator)],
+)
 async def create_alert(
     alert: AlertMessage,
     redis: RedisClient = Depends(get_redis),
@@ -356,7 +393,11 @@ async def create_alert(
     return alert
 
 
-@router.get("/performance/realtime", response_model=PerformanceMetrics)
+@router.get(
+    "/performance/realtime",
+    response_model=PerformanceMetrics,
+    dependencies=[Depends(require_field_team)],
+)
 async def get_realtime_performance(
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
@@ -460,7 +501,11 @@ async def get_realtime_performance(
     )
 
 
-@router.get("/deviations", response_model=List[Dict[str, Any]])
+@router.get(
+    "/deviations",
+    response_model=List[Dict[str, Any]],
+    dependencies=[Depends(require_field_team)],
+)
 async def get_schedule_deviations(
     threshold_minutes: int = Query(30, description="Deviation threshold in minutes"),
     db: AsyncSession = Depends(get_db),

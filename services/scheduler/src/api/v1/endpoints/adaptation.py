@@ -3,10 +3,17 @@ from datetime import datetime, date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, and_, update
+from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.deps import get_db, get_current_user, get_redis
+from core.deps import (
+    get_db,
+    get_current_user,
+    get_redis,
+    require_admin,
+    require_operator,
+    require_supervisor,
+)
 from core.redis import RedisClient
 from core.logger import get_logger
 from models.schedule import WeeklySchedule, ScheduledOperation
@@ -22,7 +29,11 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.post("/gate-failure", response_model=AdaptationResponse)
+@router.post(
+    "/gate-failure",
+    response_model=AdaptationResponse,
+    dependencies=[Depends(require_supervisor)],
+)
 async def handle_gate_failure(
     event: GateFailureEvent,
     db: AsyncSession = Depends(get_db),
@@ -96,7 +107,11 @@ async def handle_gate_failure(
     )
 
 
-@router.post("/weather-change", response_model=AdaptationResponse)
+@router.post(
+    "/weather-change",
+    response_model=AdaptationResponse,
+    dependencies=[Depends(require_supervisor)],
+)
 async def handle_weather_change(
     event: WeatherChangeEvent,
     db: AsyncSession = Depends(get_db),
@@ -163,7 +178,11 @@ async def handle_weather_change(
     )
 
 
-@router.post("/demand-change", response_model=AdaptationResponse)
+@router.post(
+    "/demand-change",
+    response_model=AdaptationResponse,
+    dependencies=[Depends(require_supervisor)],
+)
 async def handle_demand_change(
     event: DemandChangeEvent,
     db: AsyncSession = Depends(get_db),
@@ -230,7 +249,11 @@ async def handle_demand_change(
     )
 
 
-@router.post("/reoptimize", response_model=Dict[str, Any])
+@router.post(
+    "/reoptimize",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_supervisor)],
+)
 async def reoptimize_schedule(
     request: ReoptimizationRequest,
     db: AsyncSession = Depends(get_db),
@@ -304,101 +327,41 @@ async def reoptimize_schedule(
     }
 
 
-@router.post("/emergency-override", response_model=Dict[str, Any])
+@router.post(
+    "/emergency-override",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_admin)],
+)
 async def emergency_override(
     override: EmergencyOverride,
-    db: AsyncSession = Depends(get_db),
-    redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """
-    Emergency override for immediate gate control.
-    
-    Bypasses schedule for emergency situations:
-    - Flooding risk
-    - Infrastructure damage
-    - Safety concerns
-    """
-    
-    # Validate authorization
-    roles = set(current_user.get("roles", []))
-    if not roles.intersection({"admin", "emergency_operator"}):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions for emergency override"
-        )
-    
-    # Log emergency action
-    logger.warning(
-        f"EMERGENCY OVERRIDE: Gate {override.gate_id} to {override.target_opening}% "
-        f"by {current_user.get('username')} - Reason: {override.reason}"
+    """Fail-closed legacy emergency override (disabled; use control-plan hold/revoke)."""
+    actor = (
+        current_user.get("sub")
+        or current_user.get("user_id")
+        or current_user.get("username")
+        or "unknown"
     )
-    
-    # Send immediate command to Flow Monitoring Service
-    flow_client = FlowMonitoringClient()
-    
-    try:
-        # Execute override
-        result = await flow_client.emergency_gate_control(
-            gate_id=override.gate_id,
-            target_opening=override.target_opening,
-            override_safety=override.override_safety_checks,
-            operator=current_user.get("username", "unknown"),
-            reason=override.reason
-        )
-        
-        # Update any affected scheduled operations
-        await db.execute(
-            update(ScheduledOperation)
-            .where(
-                and_(
-                    ScheduledOperation.gate_id == override.gate_id,
-                    ScheduledOperation.operation_date == date.today(),
-                    ScheduledOperation.status.in_(["scheduled", "in_progress"])
-                )
-            )
-            .values(
-                status="overridden",
-                override_reason=override.reason,
-                updated_by=current_user.get("username", "unknown")
-            )
-        )
-        
-        await db.commit()
-        
-        # Send alerts
-        alert = {
-            "type": "emergency_override",
-            "severity": "critical",
-            "gate_id": override.gate_id,
-            "action": f"Gate set to {override.target_opening}%",
-            "operator": current_user.get("username"),
-            "reason": override.reason,
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-        
-        await redis.publish("system_alerts", alert)
-        
-        return {
-            "status": "executed",
-            "gate_id": override.gate_id,
-            "previous_opening": result.get("previous_opening"),
-            "new_opening": override.target_opening,
-            "execution_time": result.get("execution_time"),
-            "alerts_sent": True,
-            "operator": current_user.get("username"),
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-        
-    except Exception as e:
-        logger.error(f"Emergency override failed: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Emergency override failed: {str(e)}"
-        )
+    logger.warning(
+        "Blocked legacy emergency override for gate {} by {}",
+        override.gate_id,
+        actor,
+    )
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail=(
+            "Legacy emergency override is disabled; use the authorized "
+            "control-plan hold/revoke workflow"
+        ),
+    )
 
 
-@router.get("/adaptation-history", response_model=List[Dict[str, Any]])
+@router.get(
+    "/adaptation-history",
+    response_model=List[Dict[str, Any]],
+    dependencies=[Depends(require_operator)],
+)
 async def get_adaptation_history(
     schedule_id: Optional[UUID] = Query(None),
     event_type: Optional[str] = Query(None),
@@ -437,7 +400,11 @@ async def get_adaptation_history(
     return filtered
 
 
-@router.get("/recommendations", response_model=List[Dict[str, Any]])
+@router.get(
+    "/recommendations",
+    response_model=List[Dict[str, Any]],
+    dependencies=[Depends(require_operator)],
+)
 async def get_adaptation_recommendations(
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
