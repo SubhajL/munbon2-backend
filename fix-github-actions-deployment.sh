@@ -1,5 +1,6 @@
 #!/bin/bash
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 echo "=== GitHub Actions Deployment Fix ==="
 echo ""
 echo "Common failure reasons and fixes:"
@@ -22,7 +23,7 @@ echo ""
 
 echo -e "${YELLOW}2. If secrets are missing, add them:${NC}"
 echo ""
-echo "   ${BLUE}EC2_HOST:${NC} ${EC2_HOST:-43.208.201.191}"
+echo "   ${BLUE}EC2_HOST:${NC} ${EC2_HOST}"
 echo "   ${BLUE}EC2_USER:${NC} ubuntu"
 echo "   ${BLUE}EC2_SSH_KEY:${NC} Copy entire content from th-lab01.pem including:"
 echo "   [the first line of the key file, the header line]"
@@ -31,7 +32,7 @@ echo "   [the last line of the key file, the footer line]"
 echo ""
 
 echo -e "${YELLOW}3. Test SSH connection locally:${NC}"
-echo "   ssh -i th-lab01.pem ubuntu@${EC2_HOST:-43.208.201.191}"
+echo "   ssh -i th-lab01.pem ubuntu@${EC2_HOST}"
 echo ""
 
 echo -e "${YELLOW}4. Manual deployment option:${NC}"
@@ -39,7 +40,7 @@ echo "   If GitHub Actions keeps failing, deploy manually:"
 echo ""
 cat << 'EOF'
 # SSH to EC2
-ssh -i th-lab01.pem ubuntu@${EC2_HOST:-43.208.201.191}
+ssh -i th-lab01.pem ubuntu@<EC2_HOST>
 
 # Once connected, run:
 cd munbon2-backend

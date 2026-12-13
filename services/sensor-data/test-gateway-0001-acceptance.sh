@@ -1,11 +1,11 @@
 #!/bin/bash
 
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the sensor-data EC2 host}"
 : "${EC2_PASSWORD:?Set EC2_PASSWORD to an approved database password before running this script.}"
 echo "Testing if HTTP 8080 accepts gateway 0001 data"
 echo "================================================"
 echo ""
 
-EC2_HOST="43.208.201.191"
 ENDPOINT="http://${EC2_HOST}:8080/api/sensor-data/moisture/munbon-m2m-moisture"
 
 echo "1. Testing Gateway 0001 with real sensor data"
@@ -38,7 +38,7 @@ echo ""
 echo "2. Verifying the data was written to database"
 echo "-----------------------------------------------------------"
 sleep 2
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   time,
@@ -83,7 +83,7 @@ echo ""
 echo "4. Verifying Gateway 0002 data"
 echo "-----------------------------------------------------------"
 sleep 2
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   time,
@@ -127,7 +127,7 @@ echo ""
 echo "6. Check if 0001-0000 was written"
 echo "-----------------------------------------------------------"
 sleep 2
-PGPASSWORD="$EC2_PASSWORD" psql -h 43.208.201.191 -U postgres -d sensor_data -c "
+PGPASSWORD="$EC2_PASSWORD" psql -h ${EC2_HOST} -U postgres -d sensor_data -c "
 SELECT 
   sensor_id,
   time,

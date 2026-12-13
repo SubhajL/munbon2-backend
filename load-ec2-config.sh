@@ -2,13 +2,21 @@
 # Source this file in your scripts to get EC2 configuration
 # Usage: source ./load-ec2-config.sh
 
-# Load from .env file if it exists
+export EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
+
+# Load other settings from .env file if it exists (EC2_HOST must come from process env)
 if [ -f .env ]; then
-    export $(grep -E '^EC2_HOST=|^POSTGRES_|^TIMESCALE_|^DATABASE_URL=|^TIMESCALE_URL=' .env | xargs)
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            POSTGRES_*=*|TIMESCALE_*=*|DATABASE_URL=*|TIMESCALE_URL=*)
+                export "$line"
+                ;;
+        esac
+    done < .env
 fi
 
 # Set defaults if not already set
-export EC2_HOST="${EC2_HOST:-43.208.201.191}"
 export EC2_SSH_USER="${EC2_SSH_USER:-ubuntu}"
 export EC2_SSH_KEY_PATH="${EC2_SSH_KEY_PATH:-./th-lab01.pem}"
 

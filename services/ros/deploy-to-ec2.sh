@@ -4,6 +4,7 @@
 set -e
 
 # Colors
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the ROS EC2 host}"
 GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 YELLOW='\033[1;33m'
@@ -11,7 +12,6 @@ RED='\033[0;31m'
 NC='\033[0m'
 
 # EC2 details
-EC2_HOST="${EC2_HOST:-43.208.201.191}"
 EC2_USER="ubuntu"
 SSH_KEY="$HOME/dev/th-lab01.pem"
 

@@ -4,7 +4,7 @@ set -euo pipefail
 # Simple dispatcher to run sensor-data tests on EC2 over SSH
 # Usage:
 #   scripts/dispatch-sensor-data-tests-ec2.sh \
-#     --host 43.208.201.191 --key ~/dev/th-lab01.pem --user ubuntu \
+#     --host <EC2_HOST> --key ~/dev/th-lab01.pem --user ubuntu \
 #     --repo /home/ubuntu/munbon2-backend
 
 HOST=""

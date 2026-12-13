@@ -2,6 +2,7 @@
 
 # Wave 1.11 guard: the old leaked credential was rotated; a real one MUST come
 # from the environment, and the redaction sentinel must never reach a live system.
+EC2_HOST="${EC2_HOST:?Set EC2_HOST to the EC2 host}"
 if [[ -z "${DB_PASSWORD//[[:space:]]/}" ]]; then echo "DB_PASSWORD must be set and non-blank" >&2; exit 1; fi
 if [[ -z "${MSSQL_PASSWORD//[[:space:]]/}" ]]; then echo "MSSQL_PASSWORD must be set and non-blank" >&2; exit 1; fi
 api_key_char='[0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._~+/=-]'
@@ -20,7 +21,6 @@ echo "====================================="
 source load-ec2-config.sh
 
 # Configuration
-EC2_HOST=${EC2_HOST:-43.208.201.191}
 EC2_USER="ubuntu"
 KEY_PATH="~/dev/th-lab01.pem"
 REMOTE_APP_DIR="/home/ubuntu/external-api-v2"

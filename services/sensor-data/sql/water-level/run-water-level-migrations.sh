@@ -4,10 +4,11 @@
 # This script executes the SQL files in order to set up water level smoothing infrastructure
 
 # Set working directory
+TIMESCALE_HOST="${TIMESCALE_HOST:?Set TIMESCALE_HOST to the TimescaleDB host}"
 cd "$(dirname "$0")"
 
 # Database connection parameters
-DB_HOST="${TIMESCALE_HOST:-43.208.201.191}"
+DB_HOST="${TIMESCALE_HOST}"
 DB_PORT="${TIMESCALE_PORT:-5432}"
 DB_NAME="${TIMESCALE_DB:-sensor_data}"
 DB_USER="${TIMESCALE_USER:-postgres}"
