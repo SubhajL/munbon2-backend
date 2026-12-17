@@ -658,3 +658,27 @@ def test_ros_historical_pass_cites_retained_test_log():
         assert (
             "`external:munbon-plan-audit-20261031-111230/ros-roster-source.log`" in refs
         )
+
+
+def test_register_sync_tracks_p07_closure_live_codeowners_and_two_stage_fallback():
+    records = load_completion_register()
+    assert records["P07"]["Source"] == "source-complete"
+    assert "#3 -> #2 -> #1" in records["P07"]["Disposition"]
+    assert "pending" not in records["P07"]["Disposition"].lower()
+    assert "Step 0.3 hygiene three-run" not in records["P01"]["Next gate"]
+    assert "require_code_owner_reviews: true" in records["O-PROT-1"]["Disposition"]
+    assert "enforce_admins: false" in records["O-PROT-1"]["Disposition"]
+    for open_id in ("O-SEC", "O-HIST", "O-CI", "O-PROT-1"):
+        assert records[open_id]["Local"] == "pending"
+        assert records[open_id]["Production"] == "unaccepted"
+    body = REGISTER.read_text(encoding="utf-8")
+    for token in (
+        "superseded in sequencing",
+        "v0.9-dark-pm2-hardened",
+        "release/dark-pm2-hardened",
+        "PR #223",
+        "PR #224",
+        "PR #225",
+        "PR #226",
+    ):
+        assert token in body
