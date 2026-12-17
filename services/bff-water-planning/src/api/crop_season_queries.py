@@ -6,9 +6,15 @@ from strawberry.scalars import JSON
 from schemas.crop_season import CropSeasonConfigType
 from context import GraphQLContext
 from core import get_logger
-from database import Database
 
 logger = get_logger(__name__)
+
+
+def _require_context_db(info: strawberry.Info[GraphQLContext]):
+    db = getattr(info.context, "db", None)
+    if db is None:
+        raise RuntimeError("Database manager is unavailable in GraphQL context")
+    return db
 
 
 @strawberry.type 
@@ -21,7 +27,7 @@ class CropSeasonQueries:
         info: strawberry.Info[GraphQLContext]
     ) -> Optional[CropSeasonConfigType]:
         """Get the currently active crop season configuration"""
-        db = Database()
+        db = _require_context_db(info)
         
         async with db.get_connection() as conn:
             query = "SELECT * FROM ros_gis.v_active_crop_season"
@@ -63,7 +69,7 @@ class CropSeasonQueries:
         config_id: str
     ) -> Optional[CropSeasonConfigType]:
         """Get a specific crop season configuration by ID"""
-        db = Database()
+        db = _require_context_db(info)
         
         async with db.get_connection() as conn:
             query = "SELECT * FROM ros_gis.crop_season_config WHERE config_id = $1"
@@ -82,7 +88,7 @@ class CropSeasonQueries:
         limit: int = 10
     ) -> List[CropSeasonConfigType]:
         """List all crop season configurations"""
-        db = Database()
+        db = _require_context_db(info)
         seasons = []
         
         async with db.get_connection() as conn:
@@ -113,7 +119,7 @@ class CropSeasonQueries:
         config_id: str
     ) -> List[JSON]:
         """Get change history for a crop season configuration"""
-        db = Database()
+        db = _require_context_db(info)
         history = []
         
         async with db.get_connection() as conn:

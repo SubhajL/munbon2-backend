@@ -1,22 +1,28 @@
-from fastapi import APIRouter, Query, HTTPException, Depends
-from typing import Dict, List, Literal, Optional
 from datetime import date, datetime, timedelta
+from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from core import get_logger
-from services.daily_demand_calculator import DailyDemandCalculator
-from database import Database
-from api.water_demand_queries import WaterDemandQueries
-from api.crop_season_queries import CropSeasonQueries
+from api.auth import (
+    NoStoreAPIRoute,
+    get_database_manager,
+    require_operator_principal,
+)
 from clients.water_requirement_client import (
     WaterRequirementClient,
     WaterRequirementClientError,
 )
+from core import get_logger
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/api/v1/water-demand", tags=["water-demand"])
+router = APIRouter(
+    prefix="/api/v1/water-demand",
+    tags=["water-demand"],
+    route_class=NoStoreAPIRoute,
+    dependencies=[Depends(require_operator_principal)],
+)
 
 
 def get_water_requirement_client() -> WaterRequirementClient:
@@ -159,11 +165,10 @@ async def get_section_daily_demand(
 async def get_legacy_section_daily_demand(
     section_id: str,
     date: date = Query(..., description="Date for demand data"),
-    method: Optional[str] = Query(None, regex="^(ros|rid_ms|awd|combined)$")
+    method: Optional[str] = Query(None, regex="^(ros|rid_ms|awd|combined)$"),
+    db=Depends(get_database_manager),
 ) -> DemandResponse:
     """Get daily water demand for a specific section"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -210,16 +215,9 @@ async def get_legacy_section_daily_demand(
         )
 
 
-@router.get("/sections/{section_id}/weekly")
-async def get_section_weekly_demand(
-    section_id: str,
-    week_start: date = Query(..., description="Start date of the week"),
-    method: Optional[str] = Query(None, regex="^(ros|rid_ms|awd|combined)$")
-) -> Dict:
-    """Get weekly water demand for a specific section"""
-    db = Database()
+async def _fetch_section_weekly_demand(db, section_id: str, week_start: date) -> Dict:
     week_end = week_start + timedelta(days=6)
-    
+
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -235,15 +233,14 @@ async def get_section_weekly_demand(
             GROUP BY dd.date
             ORDER BY dd.date
         """
-        
+
         results = await conn.fetch(query, section_id, week_start, week_end)
-        
-        # Calculate totals
+
         total_ros = sum(r['ros_demand_m3'] or 0 for r in results)
         total_rid_ms = sum(r['rid_ms_demand_m3'] or 0 for r in results)
         total_awd = sum(r['awd_demand_m3'] or 0 for r in results)
         total_combined = sum(r['combined_demand_m3'] or 0 for r in results)
-        
+
         return {
             "section_id": section_id,
             "week_start": week_start,
@@ -265,14 +262,24 @@ async def get_section_weekly_demand(
         }
 
 
+@router.get("/sections/{section_id}/weekly")
+async def get_section_weekly_demand(
+    section_id: str,
+    week_start: date = Query(..., description="Start date of the week"),
+    method: Optional[str] = Query(None, regex="^(ros|rid_ms|awd|combined)$"),
+    db=Depends(get_database_manager),
+) -> Dict:
+    """Get weekly water demand for a specific section"""
+    return await _fetch_section_weekly_demand(db, section_id, week_start)
+
+
 @router.get("/sections/{section_id}/accumulated-weekly")
 async def get_section_accumulated_weekly(
     section_id: str,
-    week_start: date = Query(..., description="Start date of the week")
+    week_start: date = Query(..., description="Start date of the week"),
+    db=Depends(get_database_manager),
 ) -> AccumulatedDemandResponse:
     """Get accumulated weekly demand for a section"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -295,7 +302,7 @@ async def get_section_accumulated_weekly(
         
         if not result:
             # Calculate on the fly if not pre-accumulated
-            week_data = await get_section_weekly_demand(section_id, week_start)
+            week_data = await _fetch_section_weekly_demand(db, section_id, week_start)
             return AccumulatedDemandResponse(
                 section_id=section_id,
                 period="weekly",
@@ -324,11 +331,10 @@ async def get_section_accumulated_weekly(
 @router.get("/sections/{section_id}/seasonal")
 async def get_section_seasonal_demand(
     section_id: str,
-    season_id: Optional[str] = Query(None, description="Season config ID")
+    season_id: Optional[str] = Query(None, description="Season config ID"),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get seasonal demand for a section"""
-    db = Database()
-    
     # Get active season if not specified
     if not season_id:
         async with db.get_connection() as conn:
@@ -393,14 +399,7 @@ async def get_section_seasonal_demand(
 
 
 # Zone Level Endpoints
-@router.get("/zones/{zone_id}/daily")
-async def get_zone_daily_demand(
-    zone_id: int,
-    date: date = Query(..., description="Date for demand data")
-) -> Dict:
-    """Get daily water demand for all sections in a zone"""
-    db = Database()
-    
+async def _fetch_zone_daily_demand(db, zone_id: int, target_date: date) -> Dict:
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -416,17 +415,17 @@ async def get_zone_daily_demand(
             WHERE s.zone = $1
             GROUP BY s.section_id, s.section_name
         """
-        
-        results = await conn.fetch(query, zone_id, date)
-        
+
+        results = await conn.fetch(query, zone_id, target_date)
+
         total_ros = sum(r['ros_demand_m3'] or 0 for r in results)
         total_rid_ms = sum(r['rid_ms_demand_m3'] or 0 for r in results)
         total_combined = sum(r['combined_demand_m3'] or 0 for r in results)
         total_area = sum(r['area_rai'] or 0 for r in results)
-        
+
         return {
             "zone_id": zone_id,
-            "date": date,
+            "date": target_date,
             "total_ros_m3": float(total_ros),
             "total_rid_ms_m3": float(total_rid_ms),
             "total_combined_m3": float(total_combined),
@@ -445,19 +444,29 @@ async def get_zone_daily_demand(
         }
 
 
+@router.get("/zones/{zone_id}/daily")
+async def get_zone_daily_demand(
+    zone_id: int,
+    date: date = Query(..., description="Date for demand data"),
+    db=Depends(get_database_manager),
+) -> Dict:
+    """Get daily water demand for all sections in a zone"""
+    return await _fetch_zone_daily_demand(db, zone_id, date)
+
+
 @router.get("/zones/{zone_id}/weekly")
 async def get_zone_weekly_demand(
     zone_id: int,
-    week_start: date = Query(..., description="Start date of the week")
+    week_start: date = Query(..., description="Start date of the week"),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get weekly water demand for all sections in a zone"""
     week_end = week_start + timedelta(days=6)
     daily_demands = []
-    
-    # Get daily demands for each day
+
     current_date = week_start
     while current_date <= week_end:
-        daily_data = await get_zone_daily_demand(zone_id, current_date)
+        daily_data = await _fetch_zone_daily_demand(db, zone_id, current_date)
         daily_demands.append({
             "date": current_date,
             "ros_m3": daily_data["total_ros_m3"],
@@ -465,7 +474,7 @@ async def get_zone_weekly_demand(
             "combined_m3": daily_data["total_combined_m3"]
         })
         current_date += timedelta(days=1)
-    
+
     return {
         "zone_id": zone_id,
         "week_start": week_start,
@@ -480,11 +489,10 @@ async def get_zone_weekly_demand(
 @router.get("/zones/{zone_id}/seasonal")
 async def get_zone_seasonal_demand(
     zone_id: int,
-    season_id: Optional[str] = Query(None, description="Season config ID")
+    season_id: Optional[str] = Query(None, description="Season config ID"),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get seasonal demand for all sections in a zone"""
-    db = Database()
-    
     # Get season dates
     if not season_id:
         async with db.get_connection() as conn:
@@ -497,6 +505,8 @@ async def get_zone_seasonal_demand(
                 "SELECT * FROM ros_gis.crop_season_config WHERE config_id = $1",
                 season_id
             )
+            if not season:
+                raise HTTPException(status_code=404, detail="Season not found")
     
     async with db.get_connection() as conn:
         query = """
@@ -539,13 +549,7 @@ async def get_zone_seasonal_demand(
 
 
 # Munbon Level Endpoints
-@router.get("/munbon/daily")
-async def get_munbon_daily_demand(
-    date: date = Query(..., description="Date for demand data")
-) -> Dict:
-    """Get daily water demand for entire Munbon area"""
-    db = Database()
-    
+async def _fetch_munbon_daily_demand(db, target_date: date) -> Dict:
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -561,11 +565,11 @@ async def get_munbon_daily_demand(
             JOIN ros_gis.sections s ON s.section_id = dd.section_id
             WHERE dd.date = $1
         """
-        
-        result = await conn.fetchrow(query, date)
-        
+
+        result = await conn.fetchrow(query, target_date)
+
         return {
-            "date": date,
+            "date": target_date,
             "zone_count": result['zone_count'] or 0,
             "section_count": result['section_count'] or 0,
             "plot_count": result['plot_count'] or 0,
@@ -576,17 +580,27 @@ async def get_munbon_daily_demand(
         }
 
 
+@router.get("/munbon/daily")
+async def get_munbon_daily_demand(
+    date: date = Query(..., description="Date for demand data"),
+    db=Depends(get_database_manager),
+) -> Dict:
+    """Get daily water demand for entire Munbon area"""
+    return await _fetch_munbon_daily_demand(db, date)
+
+
 @router.get("/munbon/weekly")
 async def get_munbon_weekly_demand(
-    week_start: date = Query(..., description="Start date of the week")
+    week_start: date = Query(..., description="Start date of the week"),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get weekly water demand for entire Munbon area"""
     week_end = week_start + timedelta(days=6)
     daily_demands = []
-    
+
     current_date = week_start
     while current_date <= week_end:
-        daily_data = await get_munbon_daily_demand(current_date)
+        daily_data = await _fetch_munbon_daily_demand(db, current_date)
         daily_demands.append({
             "date": current_date,
             "ros_m3": daily_data["total_ros_m3"],
@@ -594,7 +608,7 @@ async def get_munbon_weekly_demand(
             "combined_m3": daily_data["total_combined_m3"]
         })
         current_date += timedelta(days=1)
-    
+
     return {
         "week_start": week_start,
         "week_end": week_end,
@@ -607,11 +621,10 @@ async def get_munbon_weekly_demand(
 
 @router.get("/munbon/seasonal")
 async def get_munbon_seasonal_demand(
-    season_id: Optional[str] = Query(None, description="Season config ID")
+    season_id: Optional[str] = Query(None, description="Season config ID"),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get seasonal demand for entire Munbon area"""
-    db = Database()
-    
     # Get season
     if not season_id:
         async with db.get_connection() as conn:
@@ -624,7 +637,9 @@ async def get_munbon_seasonal_demand(
                 "SELECT * FROM ros_gis.crop_season_config WHERE config_id = $1",
                 season_id
             )
-    
+            if not season:
+                raise HTTPException(status_code=404, detail="Season not found")
+
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -650,8 +665,8 @@ async def get_munbon_seasonal_demand(
             "total_ros_m3": sum(r['total_ros'] or 0 for r in results),
             "total_rid_ms_m3": sum(r['total_rid_ms'] or 0 for r in results),
             "total_combined_m3": sum(r['total_combined'] or 0 for r in results),
-            "zone_count": max(r['zone_count'] or 0 for r in results),
-            "section_count": max(r['section_count'] or 0 for r in results),
+            "zone_count": max((r['zone_count'] or 0 for r in results), default=0),
+            "section_count": max((r['section_count'] or 0 for r in results), default=0),
             "monthly_breakdown": [
                 {
                     "month": r['month'].strftime('%Y-%m'),
@@ -669,10 +684,10 @@ async def get_munbon_seasonal_demand(
 async def get_map_data(
     date: date = Query(..., description="Date for demand data"),
     feature_type: str = Query("section", regex="^(section|zone)$"),
-    bbox: Optional[str] = Query(None, description="Bounding box: minLon,minLat,maxLon,maxLat")
+    bbox: Optional[str] = Query(None, description="Bounding box: minLon,minLat,maxLon,maxLat"),
+    db=Depends(get_database_manager),
 ) -> List[SpatialDemandResponse]:
     """Get spatial demand data for map visualization"""
-    db = Database()
     bbox_coords = None
     
     if bbox:
@@ -763,11 +778,10 @@ async def get_map_data(
 async def compare_methods(
     section_id: str,
     start_date: date = Query(...),
-    end_date: date = Query(...)
+    end_date: date = Query(...),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Compare ROS vs RID-MS methods for a section"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -824,17 +838,19 @@ class AWDDemandResponse(BaseModel):
 @router.get("/sections/{section_id}/awd-status")
 async def get_section_awd_status(
     section_id: str,
-    date: date = Query(..., description="Date for AWD status")
+    date: date = Query(..., description="Date for AWD status"),
+    db=Depends(get_database_manager),
 ) -> AWDDemandResponse:
     """Get AWD status and demand for a section"""
     from services.awd_integration import AWDIntegrationService
-    
-    db = Database()
+
     awd_service = AWDIntegrationService()
-    
-    # Get AWD status for the section
-    awd_status = await awd_service.get_section_awd_status(section_id)
-    
+    try:
+        # Get AWD status for the section
+        await awd_service.get_section_awd_status(section_id)
+    finally:
+        await awd_service.close()
+
     # Get demand data
     async with db.get_connection() as conn:
         query = """
@@ -876,11 +892,10 @@ async def get_section_awd_status(
 async def get_zone_awd_summary(
     zone_id: int,
     start_date: date = Query(...),
-    end_date: date = Query(...)
+    end_date: date = Query(...),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get AWD summary for a zone over a date range"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = """
             SELECT 
@@ -936,20 +951,19 @@ async def get_zone_awd_summary(
 
 @router.get("/munbon/awd-impact")
 async def get_munbon_awd_impact(
-    season_id: Optional[str] = Query(None, description="Crop season ID")
+    season_id: Optional[str] = Query(None, description="Crop season ID"),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Get AWD impact analysis for entire Munbon area"""
-    db = Database()
-    
-    # Get active season if not specified
-    if not season_id:
-        season_query = CropSeasonQueries()
-        active_season = await season_query.get_active_season(None)
-        if not active_season:
-            raise HTTPException(status_code=404, detail="No active crop season found")
-        season_id = active_season.config_id
-    
     async with db.get_connection() as conn:
+        if not season_id:
+            active_row = await conn.fetchrow(
+                "SELECT config_id FROM ros_gis.v_active_crop_season"
+            )
+            if not active_row:
+                raise HTTPException(status_code=404, detail="No active crop season found")
+            season_id = str(active_row["config_id"])
+
         # Get season date range
         season_query = """
             SELECT start_date, end_date, season_name 

@@ -24,51 +24,27 @@ logger = get_logger(__name__)
 
 class QueryOptimizer:
     """Optimizes database queries for performance"""
-    
-    def __init__(self):
+
+    def __init__(self, db_manager: Optional[DatabaseManager] = None, cache=None):
         self.logger = logger.bind(service="query_optimizer")
-        self.db = DatabaseManager()
-        self.cache = None
+        self.db = db_manager
+        self.cache = cache
         self._query_stats = defaultdict(lambda: {"count": 0, "total_time": 0})
+
+    def _require_db(self) -> DatabaseManager:
+        if self.db is None:
+            raise RuntimeError("QueryOptimizer requires an initialized DatabaseManager")
+        return self.db
     
     async def initialize(self) -> None:
         """Initialize query optimizer"""
         self.cache = await get_cache_manager()
-        
-        # Create optimized indexes if not exist
-        await self._ensure_indexes()
-    
+
     async def _ensure_indexes(self) -> None:
-        """Ensure performance indexes exist"""
-        try:
-            # These would normally be in migrations, but we ensure they exist
-            index_definitions = [
-                # Demands indexes
-                "CREATE INDEX IF NOT EXISTS idx_demands_section_week ON ros_gis.demands(section_id, calendar_week, calendar_year)",
-                "CREATE INDEX IF NOT EXISTS idx_demands_zone_week ON ros_gis.demands(zone, calendar_week, calendar_year)",
-                "CREATE INDEX IF NOT EXISTS idx_demands_created ON ros_gis.demands(created_at DESC)",
-                
-                # Section performance indexes
-                "CREATE INDEX IF NOT EXISTS idx_performance_section_date ON ros_gis.section_performance(section_id, date DESC)",
-                "CREATE INDEX IF NOT EXISTS idx_performance_efficiency ON ros_gis.section_performance(efficiency_percent)",
-                
-                # Gate mappings indexes
-                "CREATE INDEX IF NOT EXISTS idx_gate_mappings_gate ON ros_gis.gate_mappings(gate_id)",
-                "CREATE INDEX IF NOT EXISTS idx_gate_mappings_section ON ros_gis.gate_mappings(section_id)",
-                
-                # Spatial indexes
-                "CREATE INDEX IF NOT EXISTS idx_sections_geometry ON ros_gis.sections USING GIST(geometry)",
-                "CREATE INDEX IF NOT EXISTS idx_sections_zone_crop ON ros_gis.sections(zone, crop_type)"
-            ]
-            
-            async with self.db.get_connection() as conn:
-                for index_sql in index_definitions:
-                    await conn.execute(index_sql)
-                    
-            self.logger.info("Database indexes verified")
-            
-        except Exception as e:
-            self.logger.error("Failed to ensure indexes", error=str(e))
+        """Runtime index DDL is disabled; schema indexes are managed via migrations."""
+        raise NotImplementedError(
+            "Runtime index creation DDL is disabled; apply indexes via migrations"
+        )
     
     @cached("section_batch", ttl=3600)
     async def get_sections_batch(
@@ -79,7 +55,7 @@ class QueryOptimizer:
         """Get multiple sections in a single optimized query"""
         sections = {}
         
-        async with self.db.get_section_repository() as repo:
+        async with self._require_db().get_section_repository() as repo:
             # Build optimized query
             query = select(Section).where(Section.section_id.in_(section_ids))
             
@@ -112,15 +88,15 @@ class QueryOptimizer:
         year: int
     ) -> List[Dict]:
         """Get all demands for a zone with optimized query"""
-        # Check cache first
+        cache = self.cache or await get_cache_manager()
         cache_key = f"zone_{zone}_w{week}_y{year}"
-        cached_result = await self.cache.get("zone_demands", cache_key)
+        cached_result = await cache.get("zone_demands", cache_key)
         if cached_result:
             return cached_result
         
         demands = []
         
-        async with self.db.get_demand_repository() as repo:
+        async with self._require_db().get_demand_repository() as repo:
             # Single query with all needed data
             query = (
                 select(Demand)
@@ -153,7 +129,7 @@ class QueryOptimizer:
                 })
         
         # Cache the result
-        await self.cache.set("zone_demands", cache_key, demands, ttl=1800)
+        await cache.set("zone_demands", cache_key, demands, ttl=1800)
         
         return demands
     
@@ -166,7 +142,7 @@ class QueryOptimizer:
         performance_data = defaultdict(list)
         cutoff_date = datetime.utcnow().date() - timedelta(days=days)
         
-        async with self.db.get_section_performance_repository() as repo:
+        async with self._require_db().get_section_performance_repository() as repo:
             # Single query for all sections
             query = (
                 select(SectionPerformance)
@@ -201,7 +177,7 @@ class QueryOptimizer:
         """Get gate utilization with optimized queries"""
         utilization_data = []
         
-        async with self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             # Use raw SQL for complex aggregation
             query = """
                 SELECT 
@@ -249,7 +225,8 @@ class QueryOptimizer:
     async def bulk_insert_demands(self, demands: List[Dict]) -> bool:
         """Bulk insert demands with optimization"""
         try:
-            async with self.db.get_demand_repository() as repo:
+            cache = self.cache or await get_cache_manager()
+            async with self._require_db().get_demand_repository() as repo:
                 # Prepare demand objects
                 demand_objects = []
                 for demand in demands:
@@ -280,7 +257,7 @@ class QueryOptimizer:
                 # Invalidate relevant caches
                 zones = set(d['zone'] for d in demands)
                 for zone in zones:
-                    await self.cache.invalidate_zone_cache(zone)
+                    await cache.invalidate_zone_cache(zone)
                 
                 self.logger.info(
                     "Bulk inserted demands",
@@ -303,7 +280,7 @@ class QueryOptimizer:
         """Get sections with spatial filtering optimized"""
         sections = []
         
-        async with self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             # Build spatial query
             conditions = []
             params = []
@@ -366,7 +343,8 @@ class QueryOptimizer:
     
     async def analyze_query_performance(self) -> Dict[str, Any]:
         """Analyze query performance statistics"""
-        async with self.db.get_connection() as conn:
+        cache = self.cache or await get_cache_manager()
+        async with self._require_db().get_connection() as conn:
             # Get slow queries
             slow_queries_sql = """
                 SELECT 
@@ -395,13 +373,13 @@ class QueryOptimizer:
                         }
                         for row in slow_queries
                     ],
-                    "cache_stats": await self.cache.get_cache_stats(),
+                    "cache_stats": await cache.get_cache_stats(),
                     "internal_stats": dict(self._query_stats)
                 }
             except:
                 # pg_stat_statements might not be enabled
                 return {
-                    "cache_stats": await self.cache.get_cache_stats(),
+                    "cache_stats": await cache.get_cache_stats(),
                     "internal_stats": dict(self._query_stats)
                 }
     

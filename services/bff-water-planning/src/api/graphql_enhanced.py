@@ -90,7 +90,7 @@ class Query:
         
         # Parallel fetch all required data
         gis_service = SpatialMappingService()
-        ros_service = DemandAggregatorService()
+        ros_service = DemandAggregatorService(db_manager=context.db)
         awd_service = None  # Will be AWDService when integrated
         
         zone_data, sections, current_demands = await asyncio.gather(

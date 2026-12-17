@@ -4,15 +4,22 @@ from datetime import datetime
 import asyncio
 from uuid import uuid4
 
+from api.auth import require_graphql_role
+from context import GraphQLContext
+from core import get_logger
 from schemas.crop_season import (
     CropSeasonConfigType, CropSeasonConfigInput, CropSeasonInitResult,
     CropSeasonConfig, CoverageTypeEnum
 )
-from context import GraphQLContext
-from core import get_logger
-from database import Database
 
 logger = get_logger(__name__)
+
+
+def _require_context_db(info: strawberry.Info[GraphQLContext]):
+    db = getattr(info.context, "db", None)
+    if db is None:
+        raise RuntimeError("Database manager is unavailable in GraphQL context")
+    return db
 
 
 @strawberry.type
@@ -35,7 +42,8 @@ class CropSeasonMutations:
         4. Set it as active
         5. Initialize data structures for the season
         """
-        db = Database()
+        principal = require_graphql_role(info, "supervisor")
+        db = _require_context_db(info)
         warnings = []
         
         try:
@@ -86,7 +94,7 @@ class CropSeasonMutations:
                         config.weather_data_source,
                         config.rainfall_adjustment_enabled,
                         config.awd_integration_enabled,
-                        info.context.user_id or 'system',
+                        principal.subject,
                         True  # Set as active
                     )
                     
@@ -113,7 +121,7 @@ class CropSeasonMutations:
             return CropSeasonInitResult(
                 success=False,
                 config_id="",
-                message=f"Failed to initialize crop season: {str(e)}",
+                message="Failed to initialize crop season",
                 warnings=warnings if warnings else None
             )
     
@@ -125,7 +133,8 @@ class CropSeasonMutations:
         updates: CropSeasonConfigInput
     ) -> CropSeasonInitResult:
         """Update an existing crop season configuration"""
-        db = Database()
+        principal = require_graphql_role(info, "supervisor")
+        db = _require_context_db(info)
         
         try:
             async with db.get_connection() as conn:
@@ -188,7 +197,7 @@ class CropSeasonMutations:
                         config_id,
                         'updated',
                         {'fields': list(field_mapping.keys())},
-                        info.context.user_id or 'system'
+                        principal.subject
                     )
                 
                 return CropSeasonInitResult(
@@ -202,7 +211,7 @@ class CropSeasonMutations:
             return CropSeasonInitResult(
                 success=False,
                 config_id=config_id,
-                message=f"Failed to update configuration: {str(e)}"
+                message="Failed to update configuration"
             )
     
     @strawberry.mutation
@@ -212,7 +221,8 @@ class CropSeasonMutations:
         config_id: str
     ) -> CropSeasonInitResult:
         """Activate a specific crop season configuration"""
-        db = Database()
+        require_graphql_role(info, "supervisor")
+        db = _require_context_db(info)
         
         try:
             async with db.get_connection() as conn:
@@ -247,13 +257,13 @@ class CropSeasonMutations:
             return CropSeasonInitResult(
                 success=False,
                 config_id=config_id,
-                message=f"Failed to activate season: {str(e)}"
+                message="Failed to activate season"
             )
     
     async def _validate_config(
-        self, 
-        config: CropSeasonConfigInput, 
-        db: Database
+        self,
+        config: CropSeasonConfigInput,
+        db,
     ) -> List[str]:
         """Validate crop season configuration"""
         warnings = []

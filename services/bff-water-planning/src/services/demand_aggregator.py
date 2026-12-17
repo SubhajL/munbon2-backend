@@ -15,11 +15,11 @@ logger = get_logger(__name__)
 class DemandAggregatorService:
     """Aggregates section-level demands by delivery points"""
     
-    def __init__(self):
+    def __init__(self, db_manager=None):
         self.client = IntegrationClient()
         self.logger = logger.bind(service="demand_aggregator")
         self.cache = None
-        self.query_optimizer = QueryOptimizer()
+        self.query_optimizer = QueryOptimizer(db_manager=db_manager)
         self._initialized = False
     
     async def initialize(self):

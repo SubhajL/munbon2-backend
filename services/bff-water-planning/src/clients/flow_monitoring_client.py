@@ -10,11 +10,12 @@ from core import get_logger
 from config import settings
 
 logger = get_logger(__name__)
+_FLOW_INTERNAL_HEADER = "X-Munbon-Internal-Token"
 
 
 class FlowMonitoringClient:
     """Client for interacting with Flow Monitoring service"""
-    
+
     def __init__(self):
         # Use mock server URL if enabled, otherwise use actual flow monitoring service URL
         if settings.use_mock_server:
@@ -23,14 +24,26 @@ class FlowMonitoringClient:
             self.base_url = settings.flow_monitoring_url
         self.logger = logger.bind(client="flow_monitoring")
         self.timeout = httpx.Timeout(30.0, connect=5.0)
-    
+
+    def _internal_headers(self) -> Dict[str, str]:
+        if settings.use_mock_server:
+            return {}
+        internal_auth = getattr(settings, "flow_monitoring_internal_auth", None)
+        if internal_auth is None:
+            return {}
+        auth_val = internal_auth.get_secret_value().strip()
+        if not auth_val:
+            return {}
+        return {_FLOW_INTERNAL_HEADER: auth_val}
+
     async def get_current_flow(self, section_id: str) -> Optional[Dict]:
         """Get current flow readings for a section"""
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(
                     f"{self.base_url}/api/v1/flow/current",
-                    params={"section_id": section_id}
+                    params={"section_id": section_id},
+                    headers=self._internal_headers(),
                 )
                 response.raise_for_status()
                 return response.json()
@@ -56,7 +69,8 @@ class FlowMonitoringClient:
                         "start_date": start_date,
                         "end_date": end_date,
                         "interval": interval
-                    }
+                    },
+                    headers=self._internal_headers(),
                 )
                 response.raise_for_status()
                 return response.json()
@@ -75,7 +89,8 @@ class FlowMonitoringClient:
                 
                 response = await client.get(
                     f"{self.base_url}/api/v1/flow/balance/{section_id}",
-                    params=params
+                    params=params,
+                    headers=self._internal_headers(),
                 )
                 response.raise_for_status()
                 return response.json()
@@ -88,7 +103,10 @@ class FlowMonitoringClient:
         """Get all flow sensor information"""
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(f"{self.base_url}/api/v1/flow/sensors")
+                response = await client.get(
+                    f"{self.base_url}/api/v1/flow/sensors",
+                    headers=self._internal_headers(),
+                )
                 response.raise_for_status()
                 data = response.json()
                 return data.get("sensors", [])

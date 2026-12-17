@@ -1,6 +1,6 @@
 from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, SecretStr, field_validator
 
 
 class Settings(BaseSettings):
@@ -79,6 +79,25 @@ class Settings(BaseSettings):
         default="http://localhost:3099",
         env="MOCK_SERVER_URL"
     )
+    bff_legacy_sync_enabled: bool = Field(
+        default=False,
+        validation_alias="BFF_LEGACY_SYNC_ENABLED",
+    )
+    bff_daily_demand_scheduler_enabled: bool = Field(
+        default=False,
+        validation_alias="BFF_DAILY_DEMAND_SCHEDULER_ENABLED",
+    )
+    flow_monitoring_internal_auth: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias="FLOW_MONITORING_INTERNAL_TOKEN",
+    )
+
+    @field_validator("flow_monitoring_internal_auth", mode="before")
+    @classmethod
+    def normalize_flow_internal_auth(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
     
     # Spatial Configuration
     default_srid: int = 4326  # WGS84
@@ -133,11 +152,19 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        origins = [origin.strip() for origin in self.cors_origins.split(",")]
+        origins = [
+            origin.strip() for origin in self.cors_origins.split(",") if origin.strip()
+        ]
 
-        if self.environment == "production" and "*" in origins:
+        if not origins:
+            raise ValueError("CORS_ORIGINS must include at least one explicit origin.")
+
+        if any(origin.lower() == "null" for origin in origins):
+            raise ValueError("CORS_ORIGINS cannot include 'null'.")
+
+        if self.environment != "development" and "*" in origins:
             raise ValueError(
-                "CORS wildcard (*) is not allowed in production. "
+                "CORS wildcard (*) is not allowed outside development. "
                 "Set CORS_ORIGINS to explicit domain list."
             )
 

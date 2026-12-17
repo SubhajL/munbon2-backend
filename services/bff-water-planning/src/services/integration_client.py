@@ -1,12 +1,13 @@
 from typing import Dict, List, Optional, Any
 import httpx
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from core import get_logger
 from config import settings
 from clients import ROSClient, GISClient
 
 logger = get_logger(__name__)
+_FLOW_INTERNAL_HEADER = "X-Munbon-Internal-Token"
 
 
 class IntegrationClient:
@@ -18,18 +19,32 @@ class IntegrationClient:
         self.base_urls = {
             "flow_monitoring": settings.external_service_url,
             "scheduler": settings.scheduler_url if not settings.use_mock_server else settings.mock_server_url,
-            "weather": settings.weather_api_url
+            "weather": settings.weather_api_url,
+            "gis": settings.gis_service_url if not settings.use_mock_server else settings.mock_server_url,
+            "ros": settings.ros_service_url if not settings.use_mock_server else settings.mock_server_url,
         }
         # Initialize service clients
         self.ros_client = ROSClient()
         self.gis_client = GISClient()
+
+    def _flow_monitoring_headers(self) -> Dict[str, str]:
+        if settings.use_mock_server:
+            return {}
+        internal_auth = getattr(settings, "flow_monitoring_internal_auth", None)
+        if internal_auth is None:
+            return {}
+        auth_val = internal_auth.get_secret_value().strip()
+        if not auth_val:
+            return {}
+        return {_FLOW_INTERNAL_HEADER: auth_val}
     
     async def get_gate_states(self) -> Dict[str, Dict]:
         """Get current gate states from Flow Monitoring Service"""
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(
-                    f"{self.base_urls['flow_monitoring']}/api/v1/gates/state"
+                    f"{self.base_urls['flow_monitoring']}/api/v1/gates/state",
+                    headers=self._flow_monitoring_headers(),
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -43,7 +58,8 @@ class IntegrationClient:
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(
-                    f"{self.base_urls['flow_monitoring']}/api/v1/network/water-levels"
+                    f"{self.base_urls['flow_monitoring']}/api/v1/network/water-levels",
+                    headers=self._flow_monitoring_headers(),
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -76,7 +92,8 @@ class IntegrationClient:
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(
-                    f"{self.base_urls['flow_monitoring']}/api/v1/demands/week/{week}"
+                    f"{self.base_urls['flow_monitoring']}/api/v1/demands/week/{week}",
+                    headers=self._flow_monitoring_headers(),
                 )
                 response.raise_for_status()
                 return response.json()
@@ -91,7 +108,6 @@ class IntegrationClient:
                 response = await client.post(
                     f"{self.base_urls['gis']}/api/v1/ros-demands/bulk",
                     json={"demands": calculations},
-                    headers={"Authorization": "Bearer mock-token"}  # TODO: Use real auth
                 )
                 response.raise_for_status()
                 result = response.json()
@@ -121,7 +137,6 @@ class IntegrationClient:
                             "calendarYear": year,
                             "latest": "true"
                         },
-                        headers={"Authorization": "Bearer mock-token"}
                     )
                     
                     if response.status_code == 200:
@@ -284,10 +299,7 @@ class IntegrationClient:
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 boundaries = {}
-                
-                # Get JWT token if needed (mock for now)
-                headers = {"Authorization": "Bearer mock-token"}
-                
+
                 for section_id in section_ids:
                     try:
                         # Query GIS for parcels in this section
@@ -314,7 +326,6 @@ class IntegrationClient:
                                 "amphoe": amphoe,
                                 "limit": 100
                             },
-                            headers=headers
                         )
                         
                         if response.status_code == 200:
@@ -421,7 +432,8 @@ class IntegrationClient:
                 
                 response = await client.post(
                     f"{self.base_urls['flow_monitoring']}/api/v1/hydraulics/verify-schedule",
-                    json=payload
+                    json=payload,
+                    headers=self._flow_monitoring_headers(),
                 )
                 response.raise_for_status()
                 return response.json()
@@ -438,7 +450,8 @@ class IntegrationClient:
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(
-                    f"{self.base_urls['flow_monitoring']}/api/v1/sensors/mobile/status"
+                    f"{self.base_urls['flow_monitoring']}/api/v1/sensors/mobile/status",
+                    headers=self._flow_monitoring_headers(),
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -453,7 +466,8 @@ class IntegrationClient:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.post(
                     f"{self.base_urls['flow_monitoring']}/api/v1/performance/feedback",
-                    json=feedback
+                    json=feedback,
+                    headers=self._flow_monitoring_headers(),
                 )
                 response.raise_for_status()
                 return True

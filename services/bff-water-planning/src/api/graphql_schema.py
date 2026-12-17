@@ -1,6 +1,8 @@
 import strawberry
 from typing import List, Optional
 from datetime import datetime
+from api.auth import require_graphql_role
+from context import GraphQLContext
 from schemas.section import SectionType, SectionPerformanceType
 from schemas.demand import DemandSubmissionResult, WeeklyDemandInput
 from schemas.delivery import DeliveryPointType, PerformanceSummary
@@ -112,11 +114,13 @@ class Query:
 class Mutation:
     @strawberry.mutation
     async def submit_demands(
-        self, 
-        input: WeeklyDemandInput
+        self,
+        info: strawberry.Info[GraphQLContext],
+        input: WeeklyDemandInput,
     ) -> DemandSubmissionResult:
         """Submit weekly water demands for scheduling"""
-        aggregator = DemandAggregatorService()
+        require_graphql_role(info, "supervisor")
+        aggregator = DemandAggregatorService(db_manager=info.context.db)
         priority_engine = PriorityEngine()
         
         # Process and prioritize demands
@@ -147,12 +151,14 @@ class Mutation:
     @strawberry.mutation
     async def update_delivery_feedback(
         self,
+        info: strawberry.Info[GraphQLContext],
         week: str,
         section_id: str,
         delivered_m3: float,
-        efficiency: float
+        efficiency: float,
     ) -> bool:
         """Update delivery performance feedback"""
+        require_graphql_role(info, "supervisor")
         feedback_service = FeedbackService()
         success = await feedback_service.update_section_delivery(
             week=week,
@@ -163,8 +169,13 @@ class Mutation:
         return success
     
     @strawberry.mutation
-    async def recalculate_priorities(self, week: str) -> List[str]:
+    async def recalculate_priorities(
+        self,
+        info: strawberry.Info[GraphQLContext],
+        week: str,
+    ) -> List[str]:
         """Recalculate demand priorities based on latest data"""
+        require_graphql_role(info, "supervisor")
         priority_engine = PriorityEngine()
         updated_sections = await priority_engine.recalculate_week(week)
         return updated_sections
@@ -172,10 +183,12 @@ class Mutation:
     @strawberry.mutation
     async def update_section_mapping(
         self,
+        info: strawberry.Info[GraphQLContext],
         section_id: str,
-        new_gate_id: str
+        new_gate_id: str,
     ) -> bool:
         """Update the delivery gate for a section"""
+        require_graphql_role(info, "supervisor")
         spatial_service = SpatialMappingService()
         success = await spatial_service.update_section_gate(
             section_id, new_gate_id
