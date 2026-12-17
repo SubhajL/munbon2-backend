@@ -1,8 +1,10 @@
 """Immutable section-demand publication to flow-monitoring."""
 
-from typing import Mapping, Sequence
+from typing import Mapping, Optional, Sequence
 
 import httpx
+
+_FLOW_INTERNAL_HEADER = "X-Munbon-Internal-Token"
 
 
 def build_flow_demand_records(records: Sequence[Mapping]) -> list[dict]:
@@ -39,19 +41,31 @@ def build_flow_demand_records(records: Sequence[Mapping]) -> list[dict]:
 
 
 class FlowMonitoringDemandPublisher:
-    def __init__(self, base_url: str, client=None):
+    def __init__(
+        self,
+        base_url: str,
+        client=None,
+        internal_auth: Optional[str] = None,
+    ):
         self.base_url = base_url.rstrip("/")
         self.client = client
+        stripped = internal_auth.strip() if isinstance(internal_auth, str) else ""
+        self._internal_auth = stripped or None
 
     async def publish(self, records: Sequence[Mapping]) -> None:
         demands = build_flow_demand_records(records)
         if not demands:
             return
         url = f"{self.base_url}/api/v1/control/demands"
+        post_kwargs = {}
+        if self._internal_auth is not None:
+            post_kwargs["headers"] = {_FLOW_INTERNAL_HEADER: self._internal_auth}
         if self.client is not None:
-            response = await self.client.post(url, json={"demands": demands})
+            response = await self.client.post(
+                url, json={"demands": demands}, **post_kwargs
+            )
             response.raise_for_status()
             return
         async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(url, json={"demands": demands})
+            response = await client.post(url, json={"demands": demands}, **post_kwargs)
             response.raise_for_status()

@@ -206,7 +206,7 @@ module.exports = {
         SCHEDULER_URL: pick('SCHEDULER_URL') || serviceUrl(3021),
         ROS_SERVICE_URL: pick('ROS_SERVICE_URL') || serviceUrl(3047),
         GIS_SERVICE_URL: pick('GIS_SERVICE_URL') || serviceUrl(3007),
-        CORS_ORIGINS: pick('CORS_ORIGINS') || '*',
+        CORS_ORIGINS: pick('CORS_ORIGINS') || 'http://localhost:3000,http://127.0.0.1:3000',
         DAILY_REQUIREMENT_ENABLED: 'false',
         DAILY_REQUIREMENT_STARTUP_CATCHUP_ENABLED: 'false',
         DAILY_REQUIREMENT_SCHEDULE_ENABLED: 'false',

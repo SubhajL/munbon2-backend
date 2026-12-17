@@ -178,7 +178,7 @@ class DatabaseManager:
         WHERE section_id = $1
         """
 
-        async with self._pg_pool.acquire() as conn:
+        async with self.get_connection() as conn:
             row = await conn.fetchrow(query, section_id)
             if row:
                 return dict(row)
@@ -201,7 +201,7 @@ class DatabaseManager:
         ORDER BY section_id
         """
 
-        async with self._pg_pool.acquire() as conn:
+        async with self.get_connection() as conn:
             rows = await conn.fetch(query, zone)
             return [dict(row) for row in rows]
 
@@ -391,29 +391,40 @@ class DatabaseManager:
     @asynccontextmanager
     async def get_session(self):
         """Get database session for repository operations"""
+        if self.async_session is None:
+            raise RuntimeError(
+                "DatabaseManager is not initialized - call initialize() first"
+            )
         async with self.async_session() as session:
             yield session
 
+    @asynccontextmanager
     async def get_section_repository(self):
         """Get section repository with session"""
         async with self.get_session() as session:
             yield SectionRepository(session)
 
+    @asynccontextmanager
     async def get_demand_repository(self):
         """Get demand repository with session"""
         async with self.get_session() as session:
             yield DemandRepository(session)
 
+    @asynccontextmanager
     async def get_performance_repository(self):
         """Get performance repository with session"""
         async with self.get_session() as session:
             yield PerformanceRepository(session)
 
+    get_section_performance_repository = get_performance_repository
+
+    @asynccontextmanager
     async def get_gate_mapping_repository(self):
         """Get gate mapping repository with session"""
         async with self.get_session() as session:
             yield GateMappingRepository(session)
 
+    @asynccontextmanager
     async def get_gate_demand_repository(self):
         """Get gate demand repository with session"""
         async with self.get_session() as session:

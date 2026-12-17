@@ -1,6 +1,13 @@
+from dataclasses import dataclass
+from typing import Any, List, Optional
+
 import strawberry
-from typing import List, Optional
-from datetime import datetime
+from strawberry.extensions import MaskErrors
+from strawberry.fastapi import BaseContext
+from strawberry.types import Info
+
+from api.auth import require_graphql_role
+from schemas.auth import EffectivePrincipalProjection
 from schemas.section import SectionType, SectionPerformanceType
 from schemas.demand import DemandSubmissionResult, WeeklyDemandInput
 from schemas.delivery import DeliveryPointType, PerformanceSummary
@@ -9,8 +16,19 @@ from services import (
     DemandAggregatorService,
     SpatialMappingService,
     FeedbackService,
-    PriorityEngine
+    PriorityEngine,
 )
+
+
+@dataclass
+class GraphQLContext(BaseContext):
+    """Authenticated GraphQL request context."""
+
+    request: Any = None
+    principal: Optional[EffectivePrincipalProjection] = None
+    db: Any = None
+    background_tasks: Any = None
+    response: Any = None
 
 
 @strawberry.type
@@ -23,27 +41,23 @@ class Query:
         if section_data:
             return SectionType(**section_data)
         return None
-    
+
     @strawberry.field
     async def sections_by_zone(self, zone: int) -> List[SectionType]:
         """Get all sections in a specific zone"""
         spatial_service = SpatialMappingService()
         sections = await spatial_service.get_sections_by_zone(zone)
         return [SectionType(**s) for s in sections]
-    
+
     @strawberry.field
     async def section_performance(
-        self, 
-        section_id: str, 
-        weeks: int = 4
+        self, section_id: str, weeks: int = 4
     ) -> List[SectionPerformanceType]:
         """Get historical performance data for a section"""
         feedback_service = FeedbackService()
-        performances = await feedback_service.get_section_performance(
-            section_id, weeks
-        )
+        performances = await feedback_service.get_section_performance(section_id, weeks)
         return [SectionPerformanceType(**p) for p in performances]
-    
+
     @strawberry.field
     async def delivery_points(self) -> List[DeliveryPointType]:
         """Get all delivery points (gates) in the system"""
@@ -56,11 +70,11 @@ class Query:
                 location_lon=p["location"]["lon"],
                 sections_served=p["sections_served"],
                 max_flow_m3s=p["max_flow_m3s"],
-                current_flow_m3s=p.get("current_flow_m3s", 0)
+                current_flow_m3s=p.get("current_flow_m3s", 0),
             )
             for p in points
         ]
-    
+
     @strawberry.field
     async def gate_mappings(self) -> List[GateMappingType]:
         """Get gate utilization and section mappings"""
@@ -72,11 +86,11 @@ class Query:
                 gate_type=m["gate_type"],
                 sections_count=len(m["sections_served"]),
                 total_area_rai=m["total_area_rai"],
-                utilization_percent=m["utilization_percent"]
+                utilization_percent=m["utilization_percent"],
             )
             for m in mappings
         ]
-    
+
     @strawberry.field
     async def spatial_mapping(self, section_id: str) -> Optional[SpatialMappingType]:
         """Get spatial routing information for a section"""
@@ -87,23 +101,25 @@ class Query:
                 section_id=mapping["section_id"],
                 delivery_gate=mapping["delivery_gate"],
                 distance_km=mapping["distance_km"],
-                travel_time_hours=mapping["travel_time_hours"]
+                travel_time_hours=mapping["travel_time_hours"],
             )
         return None
-    
+
     @strawberry.field
-    async def weekly_performance_summary(self, week: str) -> Optional[PerformanceSummary]:
+    async def weekly_performance_summary(
+        self, week: str
+    ) -> Optional[PerformanceSummary]:
         """Get aggregated performance metrics for a week"""
         feedback_service = FeedbackService()
         summary = await feedback_service.get_weekly_summary(week)
         if summary:
             return PerformanceSummary(**summary)
         return None
-    
+
     @strawberry.field
-    async def demand_conflicts(self, week: str) -> List[str]:
+    async def demand_conflicts(self, info: Info, week: str) -> List[str]:
         """Check for demand conflicts in a given week"""
-        aggregator = DemandAggregatorService()
+        aggregator = DemandAggregatorService(db_manager=info.context.db)
         conflicts = await aggregator.check_conflicts(week)
         return conflicts
 
@@ -112,76 +128,94 @@ class Query:
 class Mutation:
     @strawberry.mutation
     async def submit_demands(
-        self, 
-        input: WeeklyDemandInput
+        self,
+        info: Info,
+        input: WeeklyDemandInput,
     ) -> DemandSubmissionResult:
         """Submit weekly water demands for scheduling"""
-        aggregator = DemandAggregatorService()
+        require_graphql_role(info, "supervisor")
+        aggregator = DemandAggregatorService(db_manager=info.context.db)
         priority_engine = PriorityEngine()
-        
+
         # Process and prioritize demands
-        prioritized_demands = await priority_engine.prioritize_demands(
-            input.demands
-        )
-        
+        prioritized_demands = await priority_engine.prioritize_demands(input.demands)
+
         # Aggregate by delivery points
         aggregated = await aggregator.aggregate_demands(
             week=input.week,
             demands=prioritized_demands,
             weather_adjustment=input.weather_adjustment,
-            rainfall_mm=input.rainfall_forecast_mm
+            rainfall_mm=input.rainfall_forecast_mm,
         )
-        
+
         # Submit to scheduler
         result = await aggregator.submit_to_scheduler(aggregated)
-        
+
         return DemandSubmissionResult(
             schedule_id=result["schedule_id"],
             status=result["status"],
             conflicts=result.get("conflicts", []),
             estimated_completion=result["estimated_completion"],
             total_sections=len(input.demands),
-            total_volume_m3=sum(d.volume_m3 for d in input.demands)
+            total_volume_m3=sum(d.volume_m3 for d in input.demands),
         )
-    
+
     @strawberry.mutation
     async def update_delivery_feedback(
         self,
+        info: Info,
         week: str,
         section_id: str,
         delivered_m3: float,
-        efficiency: float
+        efficiency: float,
     ) -> bool:
         """Update delivery performance feedback"""
+        require_graphql_role(info, "supervisor")
         feedback_service = FeedbackService()
         success = await feedback_service.update_section_delivery(
             week=week,
             section_id=section_id,
             delivered_m3=delivered_m3,
-            efficiency=efficiency
+            efficiency=efficiency,
         )
         return success
-    
+
     @strawberry.mutation
-    async def recalculate_priorities(self, week: str) -> List[str]:
+    async def recalculate_priorities(
+        self,
+        info: Info,
+        week: str,
+    ) -> List[str]:
         """Recalculate demand priorities based on latest data"""
+        require_graphql_role(info, "supervisor")
         priority_engine = PriorityEngine()
         updated_sections = await priority_engine.recalculate_week(week)
         return updated_sections
-    
+
     @strawberry.mutation
     async def update_section_mapping(
         self,
+        info: Info,
         section_id: str,
-        new_gate_id: str
+        new_gate_id: str,
     ) -> bool:
         """Update the delivery gate for a section"""
+        require_graphql_role(info, "supervisor")
         spatial_service = SpatialMappingService()
-        success = await spatial_service.update_section_gate(
-            section_id, new_gate_id
-        )
+        success = await spatial_service.update_section_gate(section_id, new_gate_id)
         return success
 
 
 # Create the GraphQL schema
-schema = strawberry.Schema(query=Query, mutation=Mutation)
+schema = strawberry.Schema(
+    query=Query,
+    mutation=Mutation,
+    extensions=[
+        MaskErrors(
+            should_mask_error=lambda error: (
+                error.original_error is not None
+                and not isinstance(error.original_error, PermissionError)
+            )
+        )
+    ],
+)
