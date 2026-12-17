@@ -2,14 +2,18 @@ from contextlib import asynccontextmanager
 import asyncio
 import httpx
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from typing import List, Optional
-from strawberry.fastapi import GraphQLRouter
-from prometheus_client import make_asgi_app
-import structlog
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from api.auth import (
+    NoStoreAPIRoute,
+    get_database_manager,
+    require_admin_principal,
+    require_operator_principal,
+)
 from config import settings
 from core import get_logger
 from db import DatabaseManager
@@ -50,14 +54,15 @@ async def lifespan(app: FastAPI):
     # (e.g. the daily-demand scheduler) can never LEAK the pooled client: cleanup
     # runs in `finally` whether startup completed or raised.
     try:
-        # Start ROS sync service if not using mock
-        if not settings.use_mock_server:
+        # Start ROS sync service only when explicitly enabled
+        if settings.bff_legacy_sync_enabled and not settings.use_mock_server:
             asyncio.create_task(ros_sync_service.start_periodic_sync())
             logger.info("ROS sync service started")
 
-        # Start daily demand scheduler
-        await daily_demand_scheduler.start_scheduler()
-        logger.info("Daily demand scheduler started")
+        # Start daily demand scheduler only when explicitly enabled
+        if settings.bff_daily_demand_scheduler_enabled:
+            await daily_demand_scheduler.start_scheduler()
+            logger.info("Daily demand scheduler started")
 
         # No weekly demand producer runs here: production is owned by
         # ros-gis-integration (ADR D5, Wave 2.6); the BFF serves read paths only.
@@ -95,55 +100,92 @@ async def lifespan(app: FastAPI):
         logger.info("Database connections closed")
 
 
-# Create FastAPI app
-app = FastAPI(
-    title="Water Planning BFF Service",
-    description="Backend for Frontend service optimizing water demand planning with AWD integration",
-    version="2.0.0",
-    lifespan=lifespan
-)
+def create_app() -> FastAPI:
+    """Create and configure the Water Planning BFF FastAPI application."""
+    is_dev = settings.environment == "development"
+    application = FastAPI(
+        title="Water Planning BFF Service",
+        description="Backend for Frontend service optimizing water demand planning with AWD integration",
+        version="2.0.0",
+        lifespan=lifespan,
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
+    )
 
-# Add CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-# Create and include GraphQL app with enhanced features
-graphql_app = create_graphql_app()
-app.include_router(graphql_app, prefix="")
-register_graphql_context_cleanup(app)
+    graphql_app = create_graphql_app()
+    application.include_router(graphql_app, prefix="")
+    register_graphql_context_cleanup(application)
 
-# Include admin routes
-app.include_router(admin.router, prefix="/api/v1")
+    application.include_router(admin.router, prefix="/api/v1")
 
-# Include REST API routes
-from api.routes import (
-    control_plans,
-    crop_season,
-    planning_depth_roster,
-    planning_depths,
-    planning_depths_v2,
-    water_demand,
-    water_demand_v2,
-)
-app.include_router(crop_season.router)
-app.include_router(water_demand.router)
-app.include_router(water_demand_v2.router)
-app.include_router(control_plans.router)
-app.include_router(planning_depth_roster.router)
-app.include_router(planning_depths.router)
-app.include_router(planning_depths_v2.router)
+    from api.routes import (
+        control_plans,
+        crop_season,
+        planning_depth_roster,
+        planning_depths,
+        planning_depths_v2,
+        water_demand,
+        water_demand_v2,
+    )
 
-# Add Prometheus metrics endpoint
-metrics_app = make_asgi_app()
-app.mount("/metrics", metrics_app)
+    application.include_router(crop_season.router)
+    application.include_router(water_demand.router)
+    application.include_router(water_demand_v2.router)
+    application.include_router(control_plans.router)
+    application.include_router(planning_depth_roster.router)
+    application.include_router(planning_depths.router)
+    application.include_router(planning_depths_v2.router)
+
+    metrics_router = APIRouter(
+        route_class=NoStoreAPIRoute,
+        dependencies=[Depends(require_admin_principal)],
+    )
+
+    @metrics_router.get("/metrics")
+    async def metrics_endpoint():
+        """Admin-gated Prometheus metrics endpoint."""
+        return Response(
+            content=generate_latest(),
+            media_type=CONTENT_TYPE_LATEST,
+        )
+
+    application.include_router(metrics_router)
+    application.add_api_route("/health", health_check, methods=["GET"])
+    application.add_api_route("/ready", readiness_check, methods=["GET"])
+
+    application.include_router(operator_router)
+    application.include_router(sync_router)
+
+    @application.exception_handler(Exception)
+    async def global_exception_handler(request: Request, exc: Exception):
+        logger.error(
+            "Unhandled exception",
+            path=request.url.path,
+            method=request.method,
+            error=str(exc),
+            exc_info=exc,
+        )
+        return JSONResponse(
+            status_code=500,
+            headers={"Cache-Control": "no-store"},
+            content={
+                "error": "Internal server error",
+                "message": "An error occurred",
+            },
+        )
+
+    return application
 
 
-@app.get("/health")
 async def health_check():
     """Process liveness ONLY — never claims dependency health. It makes NO DB or
     upstream claim (the old block hardcoded every upstream `True`); dependency
@@ -151,11 +193,10 @@ async def health_check():
     return {
         "status": "healthy",
         "service": settings.service_name,
-        "version": app.version,
+        "version": "2.0.0",
     }
 
 
-@app.get("/ready")
 async def readiness_check(request: Request):
     """Dependency-truth readiness: concurrently probe the required upstreams
     (scheduler /ready, flow /ready, ros /ready) over the pooled client, each
@@ -183,7 +224,19 @@ async def readiness_check(request: Request):
     return body
 
 
-@app.get("/")
+operator_router = APIRouter(
+    route_class=NoStoreAPIRoute,
+    dependencies=[Depends(require_operator_principal)],
+)
+sync_router = APIRouter(
+    prefix="/api/v1/sync",
+    tags=["sync"],
+    route_class=NoStoreAPIRoute,
+    dependencies=[Depends(require_admin_principal)],
+)
+
+
+@operator_router.get("/")
 async def root():
     """Root endpoint"""
     return {
@@ -195,12 +248,12 @@ async def root():
             "health": "/health",
             "metrics": "/metrics",
             "docs": "/docs",
-            "graphiql": "/graphql" if settings.environment == "development" else None
-        }
+            "graphiql": "/graphql" if settings.environment == "development" else None,
+        },
     }
 
 
-@app.get("/api/v1/status")
+@operator_router.get("/api/v1/status")
 async def service_status():
     """Detailed service status"""
     return {
@@ -214,97 +267,86 @@ async def service_status():
                 "crop_stage": settings.crop_stage_weight,
                 "moisture_deficit": settings.moisture_deficit_weight,
                 "economic_value": settings.economic_value_weight,
-                "stress_indicator": settings.stress_indicator_weight
-            }
+                "stress_indicator": settings.stress_indicator_weight,
+            },
         },
-        "mock_mode": settings.use_mock_server
+        "mock_mode": settings.use_mock_server,
     }
 
 
 # Example REST endpoints for compatibility
-@app.get("/api/v1/sections/{section_id}")
-async def get_section(section_id: str):
+@operator_router.get("/api/v1/sections/{section_id}")
+async def get_section(
+    section_id: str,
+    database_manager=Depends(get_database_manager),
+):
     """REST endpoint for section details"""
-    section = await db_manager.get_section(section_id)
+    section = await database_manager.get_section(section_id)
     if section:
         return section
     return JSONResponse(
-        status_code=404,
-        content={"error": f"Section {section_id} not found"}
+        status_code=404, content={"error": f"Section {section_id} not found"}
     )
 
 
-@app.get("/api/v1/zones/{zone}/sections")
-async def get_zone_sections(zone: int):
+@operator_router.get("/api/v1/zones/{zone}/sections")
+async def get_zone_sections(
+    zone: int,
+    database_manager=Depends(get_database_manager),
+):
     """REST endpoint for sections by zone"""
-    sections = await db_manager.get_sections_by_zone(zone)
-    return {
-        "zone": zone,
-        "sections": sections,
-        "count": len(sections)
-    }
+    sections = await database_manager.get_sections_by_zone(zone)
+    return {"zone": zone, "sections": sections, "count": len(sections)}
 
 
-@app.post("/api/v1/sync/trigger")
+@sync_router.post("/trigger")
 async def trigger_sync(section_ids: Optional[List[str]] = None):
     """Manually trigger ROS sync for specific sections or all"""
+    if not settings.bff_legacy_sync_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Legacy ROS sync is disabled",
+        )
     if section_ids:
         result = await ros_sync_service.sync_ros_calculations(section_ids)
     else:
         result = await ros_sync_service.sync_all_sections()
-    
+
     return result
 
 
-@app.get("/api/v1/sync/status")
+@sync_router.get("/status")
 async def get_sync_status():
     """Get current sync service status"""
     return await ros_sync_service.get_sync_status()
 
 
-@app.post("/api/v1/sync/start")
+@sync_router.post("/start")
 async def start_periodic_sync():
     """Start the periodic sync service"""
+    if not settings.bff_legacy_sync_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Legacy ROS sync is disabled",
+        )
     if ros_sync_service.is_running:
         return {
             "status": "already_running",
-            "message": "Sync service is already running"
+            "message": "Sync service is already running",
         }
-    
+
     asyncio.create_task(ros_sync_service.start_periodic_sync())
-    return {
-        "status": "started",
-        "message": "Periodic sync service started"
-    }
+    return {"status": "started", "message": "Periodic sync service started"}
 
 
-@app.post("/api/v1/sync/stop")
+@sync_router.post("/stop")
 async def stop_periodic_sync():
     """Stop the periodic sync service"""
     ros_sync_service.stop_periodic_sync()
-    return {
-        "status": "stopped",
-        "message": "Periodic sync service stopped"
-    }
+    return {"status": "stopped", "message": "Periodic sync service stopped"}
 
 
-# Error handling
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(
-        "Unhandled exception",
-        path=request.url.path,
-        method=request.method,
-        error=str(exc),
-        exc_info=exc
-    )
-    return JSONResponse(
-        status_code=500,
-        content={
-            "error": "Internal server error",
-            "message": str(exc) if settings.environment == "development" else "An error occurred"
-        }
-    )
+app = create_app()
 
 
 if __name__ == "__main__":
@@ -313,5 +355,5 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         reload=settings.environment == "development",
-        log_level=settings.log_level.lower()
+        log_level=settings.log_level.lower(),
     )

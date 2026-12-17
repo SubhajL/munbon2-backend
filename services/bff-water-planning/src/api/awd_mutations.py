@@ -3,6 +3,7 @@ from typing import Optional, List
 from datetime import datetime
 from strawberry.scalars import JSON
 
+from api.auth import require_graphql_role
 from context import GraphQLContext
 from services.awd_integration import AWDIntegrationService
 from core import get_logger
@@ -61,6 +62,7 @@ class AWDMutations:
         input: AWDMonitoringInput
     ) -> AWDStatus:
         """Update AWD monitoring data from field sensors"""
+        require_graphql_role(info, "supervisor")
         awd_service = AWDIntegrationService()
         
         try:
@@ -115,6 +117,7 @@ class AWDMutations:
         input: AWDActivationInput
     ) -> AWDActivationResult:
         """Activate AWD mode for a specific plot"""
+        require_graphql_role(info, "supervisor")
         awd_service = AWDIntegrationService()
         
         try:
@@ -164,7 +167,7 @@ class AWDMutations:
             return AWDActivationResult(
                 success=False,
                 plot_id=input.plot_id,
-                message=f"Error: {str(e)}",
+                message="Failed to activate AWD mode",
                 awd_parameters=None,
                 estimated_annual_savings_m3=None
             )
@@ -179,6 +182,7 @@ class AWDMutations:
         reason: str = ""
     ) -> bool:
         """Deactivate AWD mode for a plot"""
+        require_graphql_role(info, "supervisor")
         awd_service = AWDIntegrationService()
         
         try:
@@ -204,6 +208,7 @@ class AWDMutations:
         updates: List[AWDMonitoringInput]
     ) -> List[AWDStatus]:
         """Batch update AWD monitoring data"""
+        require_graphql_role(info, "supervisor")
         awd_service = AWDIntegrationService()
         results = []
         

@@ -503,8 +503,10 @@ class TestLifespanCleanup:
         monkeypatch.setattr(main.ros_sync_service, "stop_periodic_sync", lambda: None)
         monkeypatch.setattr(main.redis_config, "create_redis_client", _noop)
         monkeypatch.setattr(main.redis_config, "disconnect", _noop)
-        # Skip the fire-and-forget ROS sync task so no pending task is orphaned.
+        # Skip the fire-and-forget ROS sync task so no pending task is orphaned,
+        # and enable the daily demand scheduler so its startup failure is exercised.
         monkeypatch.setattr(main.settings, "use_mock_server", True)
+        monkeypatch.setattr(main.settings, "bff_daily_demand_scheduler_enabled", True)
 
         app = SimpleNamespace(state=SimpleNamespace())
         with pytest.raises(RuntimeError, match="startup failed"):

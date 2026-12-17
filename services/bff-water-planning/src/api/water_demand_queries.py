@@ -12,9 +12,15 @@ from schemas.time_based_demand import (
 from schemas.crop_season import CropSeasonConfigType, CropSeasonConfigInput, CropSeasonInitResult
 from context import GraphQLContext
 from core import get_logger
-from database import Database
 
 logger = get_logger(__name__)
+
+
+def _require_context_db(info: strawberry.Info[GraphQLContext]):
+    db = getattr(info.context, "db", None)
+    if db is None:
+        raise RuntimeError("Database manager is unavailable in GraphQL context")
+    return db
 
 
 @strawberry.type
@@ -41,7 +47,7 @@ class WaterDemandQueries:
             end_date: End date (optional, defaults based on period)
             method: Calculation method filter (ros, rid_ms, combined)
         """
-        db = Database()
+        db = _require_context_db(info)
         
         # Calculate end_date if not provided
         if not end_date:
@@ -142,7 +148,7 @@ class WaterDemandQueries:
             start_date: Optional start date filter
             limit: Maximum number of records
         """
-        db = Database()
+        db = _require_context_db(info)
         accumulated = []
         
         async with db.get_connection() as conn:
@@ -212,7 +218,7 @@ class WaterDemandQueries:
             start_date: Comparison period start
             end_date: Comparison period end
         """
-        db = Database()
+        db = _require_context_db(info)
         
         async with db.get_connection() as conn:
             query = """
@@ -305,7 +311,7 @@ class WaterDemandQueries:
         Args:
             season_config_id: Optional season config ID (defaults to active season)
         """
-        db = Database()
+        db = _require_context_db(info)
         
         async with db.get_connection() as conn:
             # Get season config
@@ -414,7 +420,7 @@ class WaterDemandQueries:
             feature_type: Aggregate by section or zone
             date: Date for demands (defaults to today)
         """
-        db = Database()
+        db = _require_context_db(info)
         spatial_demands = []
         
         if not date:
@@ -529,7 +535,7 @@ class WaterDemandQueries:
             end_date: Series end date
             interval: Data point interval
         """
-        db = Database()
+        db = _require_context_db(info)
         
         async with db.get_connection() as conn:
             if interval == "weekly":

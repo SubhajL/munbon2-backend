@@ -1,15 +1,25 @@
-from fastapi import APIRouter, HTTPException, Body
-from typing import List, Optional, Dict
 from datetime import date
-from pydantic import BaseModel
+from typing import Dict, List, Optional
 from uuid import uuid4
 
+from fastapi import APIRouter, Body, Depends, HTTPException
+from pydantic import BaseModel
+
+from api.auth import (
+    NoStoreAPIRoute,
+    get_database_manager,
+    require_operator_principal,
+    require_supervisor_principal,
+)
 from core import get_logger
-from database import Database
-from schemas.crop_season import CropSeasonConfig, CropSeasonConfigInput
+from schemas.planning_depth import EffectivePrincipalProjection
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/api/v1/crop-season", tags=["crop-season"])
+router = APIRouter(
+    prefix="/api/v1/crop-season",
+    tags=["crop-season"],
+    route_class=NoStoreAPIRoute,
+)
 
 
 # Request/Response Models
@@ -53,11 +63,11 @@ class SeasonConfigResponse(BaseModel):
 
 @router.post("/initialize")
 async def initialize_season(
-    request: InitializeSeasonRequest = Body(...)
+    request: InitializeSeasonRequest = Body(...),
+    principal: EffectivePrincipalProjection = Depends(require_supervisor_principal),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Initialize a new crop season with configuration"""
-    db = Database()
-    
     try:
         # Validate configuration
         if request.coverage_type == "zones" and not request.selected_zones:
@@ -119,8 +129,8 @@ async def initialize_season(
                 request.weather_data_source,
                 request.rainfall_adjustment_enabled,
                 request.awd_integration_enabled,
-                'api_user',  # Would get from auth context
-                True  # Set as active
+                principal.subject,
+                True,  # Set as active
             )
             
             logger.info(
@@ -138,16 +148,20 @@ async def initialize_season(
                 "end_date": request.end_date
             }
             
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to initialize crop season", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500, detail="Failed to initialize crop season"
+        ) from e
 
 
-@router.get("/active")
-async def get_active_season() -> SeasonConfigResponse:
+@router.get("/active", dependencies=[Depends(require_operator_principal)])
+async def get_active_season(
+    db=Depends(get_database_manager),
+) -> SeasonConfigResponse:
     """Get the currently active crop season configuration"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = "SELECT * FROM ros_gis.v_active_crop_season"
         result = await conn.fetchrow(query)
@@ -176,14 +190,13 @@ async def get_active_season() -> SeasonConfigResponse:
         )
 
 
-@router.get("/list")
+@router.get("/list", dependencies=[Depends(require_operator_principal)])
 async def list_seasons(
     year: Optional[int] = None,
-    limit: int = 10
+    limit: int = 10,
+    db=Depends(get_database_manager),
 ) -> List[SeasonConfigResponse]:
     """List all crop season configurations"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = """
             SELECT * FROM ros_gis.crop_season_config
@@ -221,11 +234,12 @@ async def list_seasons(
         ]
 
 
-@router.get("/{config_id}")
-async def get_season_by_id(config_id: str) -> SeasonConfigResponse:
+@router.get("/{config_id}", dependencies=[Depends(require_operator_principal)])
+async def get_season_by_id(
+    config_id: str,
+    db=Depends(get_database_manager),
+) -> SeasonConfigResponse:
     """Get a specific crop season configuration by ID"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         query = "SELECT * FROM ros_gis.crop_season_config WHERE config_id = $1"
         result = await conn.fetchrow(query, config_id)
@@ -254,14 +268,13 @@ async def get_season_by_id(config_id: str) -> SeasonConfigResponse:
         )
 
 
-@router.put("/{config_id}")
+@router.put("/{config_id}", dependencies=[Depends(require_supervisor_principal)])
 async def update_season_config(
     config_id: str,
-    updates: Dict = Body(...)
+    updates: Dict = Body(...),
+    db=Depends(get_database_manager),
 ) -> Dict:
     """Update an existing crop season configuration"""
-    db = Database()
-    
     # List of updatable fields
     updatable_fields = [
         'season_name', 'result_display_period', 'accumulation_period',
@@ -318,11 +331,12 @@ async def update_season_config(
         }
 
 
-@router.post("/{config_id}/activate")
-async def activate_season(config_id: str) -> Dict:
+@router.post("/{config_id}/activate", dependencies=[Depends(require_supervisor_principal)])
+async def activate_season(
+    config_id: str,
+    db=Depends(get_database_manager),
+) -> Dict:
     """Activate a specific crop season configuration"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         # Check if config exists
         check_query = "SELECT season_name FROM ros_gis.crop_season_config WHERE config_id = $1"
@@ -350,11 +364,12 @@ async def activate_season(config_id: str) -> Dict:
         }
 
 
-@router.delete("/{config_id}")
-async def delete_season(config_id: str) -> Dict:
+@router.delete("/{config_id}", dependencies=[Depends(require_supervisor_principal)])
+async def delete_season(
+    config_id: str,
+    db=Depends(get_database_manager),
+) -> Dict:
     """Delete a crop season configuration"""
-    db = Database()
-    
     async with db.get_connection() as conn:
         # Check if config exists and is not active
         check_query = """

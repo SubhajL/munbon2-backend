@@ -6,13 +6,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.auth import get_scheduler_principal_client
 from api.routes import water_demand
 from clients.water_requirement_client import (
     WaterRequirementClient,
     WaterRequirementClientError,
 )
+from schemas.planning_depth import EffectivePrincipalProjection
 
 SERVICE_DATE = date(2026, 7, 16)
+OPERATOR_AUTH_HEADER = {"Authorization": "Bearer operator-cred"}
+FIELD_TEAM_AUTH_HEADER = {"Authorization": "Bearer field-cred"}
 
 
 def _daily_payload() -> dict:
@@ -74,13 +78,57 @@ class _RequirementClient:
         }
 
 
-def _client(requirement_client: _RequirementClient) -> TestClient:
+class _StubPrincipalClient:
+    def __init__(self, roles=None):
+        self._roles = roles if roles is not None else ["field_team", "operator"]
+
+    async def load_effective_principal(self, _bearer_credential: str):
+        return EffectivePrincipalProjection(
+            subject="operator-1",
+            effective_roles=self._roles,
+        )
+
+
+def _client(
+    requirement_client: _RequirementClient,
+    roles=None,
+) -> TestClient:
     app = FastAPI()
     app.include_router(water_demand.router)
     app.dependency_overrides[
         water_demand.get_water_requirement_client
     ] = lambda: requirement_client
+    app.dependency_overrides[
+        get_scheduler_principal_client
+    ] = lambda: _StubPrincipalClient(roles=roles)
     return TestClient(app)
+
+
+def test_bff_daily_endpoint_requires_operator_auth():
+    requirement_client = _RequirementClient()
+
+    unauth = _client(requirement_client).get(
+        "/api/v1/water-demand/daily",
+        params={"date": SERVICE_DATE.isoformat(), "zone": 1},
+    )
+    assert unauth.status_code == 401
+    assert unauth.headers["cache-control"] == "no-store"
+
+    forbidden = _client(requirement_client, roles=["field_team"]).get(
+        "/api/v1/water-demand/daily",
+        params={"date": SERVICE_DATE.isoformat(), "zone": 1},
+        headers=FIELD_TEAM_AUTH_HEADER,
+    )
+    assert forbidden.status_code == 403
+    assert forbidden.headers["cache-control"] == "no-store"
+
+    section_unauth = _client(requirement_client).get(
+        "/api/v1/water-demand/sections/section-1/daily",
+        params={"date": SERVICE_DATE.isoformat()},
+    )
+    assert section_unauth.status_code == 401
+    assert section_unauth.headers["cache-control"] == "no-store"
+    assert requirement_client.calls == []
 
 
 def test_bff_daily_endpoint_preserves_canonical_fe_contract():
@@ -89,9 +137,11 @@ def test_bff_daily_endpoint_preserves_canonical_fe_contract():
     response = _client(requirement_client).get(
         "/api/v1/water-demand/daily",
         params={"date": SERVICE_DATE.isoformat(), "zone": 1},
+        headers=OPERATOR_AUTH_HEADER,
     )
 
     assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
     assert response.json() == _daily_payload()
     assert requirement_client.calls == [("daily", SERVICE_DATE, 1)]
 
@@ -112,6 +162,7 @@ def test_bff_returns_no_publication_instead_of_zero():
     response = _client(requirement_client).get(
         "/api/v1/water-demand/daily",
         params={"date": SERVICE_DATE.isoformat(), "zone": 1},
+        headers=OPERATOR_AUTH_HEADER,
     )
 
     assert response.status_code == 200
@@ -125,6 +176,7 @@ def test_bff_section_daily_endpoint_reads_canonical_version_history():
     response = _client(requirement_client).get(
         "/api/v1/water-demand/sections/section-1/daily",
         params={"date": SERVICE_DATE.isoformat()},
+        headers=OPERATOR_AUTH_HEADER,
     )
 
     assert response.status_code == 200
@@ -142,6 +194,7 @@ def test_bff_maps_canonical_service_failure_to_503_without_legacy_fallback():
     response = _client(requirement_client).get(
         "/api/v1/water-demand/daily",
         params={"date": SERVICE_DATE.isoformat(), "zone": 1},
+        headers=OPERATOR_AUTH_HEADER,
     )
 
     assert response.status_code == 503
@@ -158,6 +211,7 @@ def test_bff_rejects_malformed_canonical_contract_without_legacy_fallback():
     response = _client(requirement_client).get(
         "/api/v1/water-demand/daily",
         params={"date": SERVICE_DATE.isoformat(), "zone": 1},
+        headers=OPERATOR_AUTH_HEADER,
     )
 
     assert response.status_code == 502

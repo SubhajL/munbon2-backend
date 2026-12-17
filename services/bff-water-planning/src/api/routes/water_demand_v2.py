@@ -3,16 +3,34 @@ Water Demand API V2 - Using Pre-calculated Database Tables
 Queries from weekly_water_demands and crop_season_weekly_progress tables
 """
 
-from fastapi import APIRouter, Query, HTTPException, Depends
-from typing import List, Optional, Dict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from api.auth import (
+    NoStoreAPIRoute,
+    get_database_manager,
+    require_operator_principal,
+)
 from core import get_logger
-from db.weekly_demand_repository import weekly_demand_repo
+from db.weekly_demand_repository import WeeklyDemandRepository
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/api/v2/water-demand", tags=["water-demand-v2"])
+router = APIRouter(
+    prefix="/api/v2/water-demand",
+    tags=["water-demand-v2"],
+    route_class=NoStoreAPIRoute,
+    dependencies=[Depends(require_operator_principal)],
+)
+
+
+def get_weekly_demand_repository(
+    database_manager=Depends(get_database_manager),
+) -> WeeklyDemandRepository:
+    return WeeklyDemandRepository(database_manager)
 
 
 # Response Models
@@ -70,14 +88,15 @@ class ComparisonResponse(BaseModel):
 async def get_section_weekly_demand(
     section_id: str,
     week_date: Optional[date] = Query(None, description="Any date within the week"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> WeeklyDemandResponse:
     """Get pre-calculated weekly water demand for a section"""
     # Default to current week if not specified
     if not week_date:
         week_date = date.today()
     
-    demand = await weekly_demand_repo.get_weekly_demand(
+    demand = await repo.get_weekly_demand(
         area_id=section_id,
         area_type="section",
         week_date=week_date,
@@ -98,10 +117,11 @@ async def get_section_historical_demands(
     section_id: str,
     start_date: date = Query(..., description="Start date"),
     end_date: date = Query(..., description="End date"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> List[WeeklyDemandResponse]:
     """Get historical weekly demands for a section"""
-    demands = await weekly_demand_repo.get_historical_demands(
+    demands = await repo.get_historical_demands(
         area_id=section_id,
         area_type="section",
         start_date=start_date,
@@ -115,13 +135,14 @@ async def get_section_historical_demands(
 @router.get("/sections/{section_id}/compare-methods")
 async def compare_section_methods(
     section_id: str,
-    week_date: Optional[date] = Query(None, description="Any date within the week")
+    week_date: Optional[date] = Query(None, description="Any date within the week"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> ComparisonResponse:
     """Compare ROS vs RID-MS calculations for same section/week"""
     if not week_date:
         week_date = date.today()
     
-    comparison = await weekly_demand_repo.compare_calculation_methods(
+    comparison = await repo.compare_calculation_methods(
         area_id=section_id,
         area_type="section",
         week_date=week_date
@@ -134,10 +155,11 @@ async def compare_section_methods(
 async def get_section_season_progress(
     section_id: str,
     crop_type: Optional[str] = Query(None, description="Filter by crop type"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> List[SeasonProgressResponse]:
     """Get crop season progress for a section"""
-    progress = await weekly_demand_repo.get_season_progress(
+    progress = await repo.get_season_progress(
         area_id=section_id,
         area_type="section",
         crop_type=crop_type,
@@ -152,13 +174,14 @@ async def get_section_season_progress(
 async def get_zone_weekly_demand(
     zone_id: int,
     week_date: Optional[date] = Query(None, description="Any date within the week"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> WeeklyDemandResponse:
     """Get pre-calculated weekly water demand for a zone"""
     if not week_date:
         week_date = date.today()
     
-    demand = await weekly_demand_repo.get_weekly_demand(
+    demand = await repo.get_weekly_demand(
         area_id=str(zone_id),
         area_type="zone",
         week_date=week_date,
@@ -178,14 +201,15 @@ async def get_zone_weekly_demand(
 async def get_zone_sections_weekly(
     zone_id: int,
     week_date: Optional[date] = Query(None, description="Any date within the week"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> Dict:
     """Get weekly demands for all sections in a zone"""
     if not week_date:
         week_date = date.today()
     
     # Get zone total
-    zone_demand = await weekly_demand_repo.get_weekly_demand(
+    zone_demand = await repo.get_weekly_demand(
         area_id=str(zone_id),
         area_type="zone",
         week_date=week_date,
@@ -193,7 +217,7 @@ async def get_zone_sections_weekly(
     )
     
     # Get section demands
-    section_demands = await weekly_demand_repo.get_current_week_demands(
+    section_demands = await repo.get_current_week_demands(
         area_type="section",
         calculation_method=calculation_method,
         zone_filter=zone_id
@@ -213,10 +237,11 @@ async def get_zone_sections_weekly(
 async def get_zone_season_progress(
     zone_id: int,
     crop_type: Optional[str] = Query(None, description="Filter by crop type"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> List[SeasonProgressResponse]:
     """Get crop season progress for a zone"""
-    progress = await weekly_demand_repo.get_season_progress(
+    progress = await repo.get_season_progress(
         area_id=str(zone_id),
         area_type="zone",
         crop_type=crop_type,
@@ -230,13 +255,14 @@ async def get_zone_season_progress(
 @router.get("/munbon/weekly")
 async def get_munbon_weekly_demand(
     week_date: Optional[date] = Query(None, description="Any date within the week"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> WeeklyDemandResponse:
     """Get pre-calculated weekly water demand for entire Munbon"""
     if not week_date:
         week_date = date.today()
     
-    demand = await weekly_demand_repo.get_weekly_demand(
+    demand = await repo.get_weekly_demand(
         area_id="munbon",
         area_type="munbon",
         week_date=week_date,
@@ -254,15 +280,16 @@ async def get_munbon_weekly_demand(
 
 @router.get("/munbon/current-summary")
 async def get_munbon_current_summary(
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> Dict:
     """Get current season summary for Munbon"""
-    zone_summary = await weekly_demand_repo.get_current_season_summary(
+    zone_summary = await repo.get_current_season_summary(
         area_type="zone",
         calculation_method=calculation_method
     )
     
-    section_summary = await weekly_demand_repo.get_current_season_summary(
+    section_summary = await repo.get_current_season_summary(
         area_type="section",
         calculation_method=calculation_method
     )
@@ -279,10 +306,11 @@ async def get_munbon_current_summary(
 @router.get("/current-week/sections")
 async def get_current_week_sections(
     zone_filter: Optional[int] = Query(None, description="Filter by zone"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> List[WeeklyDemandResponse]:
     """Get all section demands for current week"""
-    demands = await weekly_demand_repo.get_current_week_demands(
+    demands = await repo.get_current_week_demands(
         area_type="section",
         calculation_method=calculation_method,
         zone_filter=zone_filter
@@ -293,10 +321,11 @@ async def get_current_week_sections(
 
 @router.get("/current-week/zones")
 async def get_current_week_zones(
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> List[WeeklyDemandResponse]:
     """Get all zone demands for current week"""
-    demands = await weekly_demand_repo.get_current_week_demands(
+    demands = await repo.get_current_week_demands(
         area_type="zone",
         calculation_method=calculation_method
     )
@@ -308,10 +337,11 @@ async def get_current_week_zones(
 @router.get("/stressed-areas")
 async def get_stressed_areas(
     stress_threshold: float = Query(0.7, ge=0.0, le=1.0, description="Stress indicator threshold"),
-    area_type: str = Query("section", regex="^(section|zone)$")
+    area_type: str = Query("section", regex="^(section|zone)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> List[Dict]:
     """Get areas with high water stress indicators"""
-    stressed_areas = await weekly_demand_repo.get_stressed_areas(
+    stressed_areas = await repo.get_stressed_areas(
         stress_threshold=stress_threshold,
         area_type=area_type
     )
@@ -326,10 +356,11 @@ async def update_delivery_data(
     area_type: str = Query(..., regex="^(section|zone)$"),
     week_date: date = Query(..., description="Any date within the week"),
     delivered_m3: float = Query(..., ge=0, description="Actual delivered volume"),
-    scheduled_m3: float = Query(..., ge=0, description="Scheduled delivery volume")
+    scheduled_m3: float = Query(..., ge=0, description="Scheduled delivery volume"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> Dict:
     """Update actual delivery data for tracking"""
-    await weekly_demand_repo.update_delivery_data(
+    await repo.update_delivery_data(
         area_id=area_id,
         area_type=area_type,
         week_date=week_date,
@@ -353,11 +384,12 @@ async def update_delivery_data(
 async def get_section_daily_estimate(
     section_id: str,
     target_date: date = Query(..., description="Date for demand estimate"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> Dict:
     """Get daily demand estimate from weekly data (weekly/7)"""
     # Get the weekly demand for the week containing the target date
-    weekly_demand = await weekly_demand_repo.get_weekly_demand(
+    weekly_demand = await repo.get_weekly_demand(
         area_id=section_id,
         area_type="section",
         week_date=target_date,
@@ -393,10 +425,11 @@ async def get_section_daily_estimate(
 async def get_zone_daily_estimate(
     zone_id: int,
     target_date: date = Query(..., description="Date for demand estimate"),
-    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$")
+    calculation_method: str = Query("ros", regex="^(ros|rid_ms|combined)$"),
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
 ) -> Dict:
     """Get daily demand estimate for zone from weekly data"""
-    weekly_demand = await weekly_demand_repo.get_weekly_demand(
+    weekly_demand = await repo.get_weekly_demand(
         area_id=str(zone_id),
         area_type="zone",
         week_date=target_date,
@@ -429,16 +462,18 @@ async def get_zone_daily_estimate(
 
 # Health Check
 @router.get("/health")
-async def health_check() -> Dict:
+async def health_check(
+    repo: WeeklyDemandRepository = Depends(get_weekly_demand_repository),
+) -> Dict:
     """Check if weekly demand data is available"""
     try:
         # Check if we have current week data
-        current_week_sections = await weekly_demand_repo.get_current_week_demands(
+        current_week_sections = await repo.get_current_week_demands(
             area_type="section",
             calculation_method="ros"
         )
         
-        current_week_zones = await weekly_demand_repo.get_current_week_demands(
+        current_week_zones = await repo.get_current_week_demands(
             area_type="zone",
             calculation_method="ros"
         )
@@ -450,8 +485,12 @@ async def health_check() -> Dict:
             "data_available": len(current_week_sections) > 0 or len(current_week_zones) > 0
         }
     except Exception as e:
-        return {
-            "status": "unhealthy",
-            "error": str(e),
-            "data_available": False
-        }
+        logger.error("Weekly demand v2 health check failed", error=str(e))
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unhealthy",
+                "error": "Weekly demand data check failed",
+                "data_available": False,
+            },
+        )

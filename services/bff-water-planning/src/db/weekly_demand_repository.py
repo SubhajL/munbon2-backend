@@ -8,17 +8,23 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from core import get_logger
-from db import DatabaseManager
 
 logger = get_logger(__name__)
 
 
 class WeeklyDemandRepository:
     """Repository for accessing weekly demand data"""
-    
-    def __init__(self):
+
+    def __init__(self, db_manager=None):
         self.logger = logger.bind(repository="weekly_demand")
-        self.db = DatabaseManager()
+        self.db = db_manager
+
+    def _require_db(self):
+        if self.db is None:
+            raise RuntimeError(
+                "WeeklyDemandRepository requires an initialized DatabaseManager"
+            )
+        return self.db
     
     async def get_weekly_demand(
         self,
@@ -45,7 +51,7 @@ class WeeklyDemandRepository:
             AND wd.calculation_method = $4
         """
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             row = await conn.fetchrow(
                 query,
                 area_id,
@@ -84,7 +90,7 @@ class WeeklyDemandRepository:
         
         query += " ORDER BY wd.area_id"
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             rows = await conn.fetch(query, *params)
         
         return [self._format_demand_row(row) for row in rows]
@@ -111,7 +117,7 @@ class WeeklyDemandRepository:
             ORDER BY wd.week_start_date
         """
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             rows = await conn.fetch(
                 query,
                 area_id,
@@ -147,7 +153,7 @@ class WeeklyDemandRepository:
             AND calculation_method IN ('ros', 'rid_ms', 'combined')
         """
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             rows = await conn.fetch(
                 query,
                 area_id,
@@ -214,7 +220,7 @@ class WeeklyDemandRepository:
         
         query += " ORDER BY p.week_start_date DESC"
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             rows = await conn.fetch(query, *params)
         
         return [self._format_progress_row(row) for row in rows]
@@ -245,7 +251,7 @@ class WeeklyDemandRepository:
             )
         """
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             row = await conn.fetchrow(query, area_type, calculation_method)
         
         if not row:
@@ -301,7 +307,7 @@ class WeeklyDemandRepository:
             ORDER BY p.stress_indicator DESC
         """
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             rows = await conn.fetch(query, stress_threshold, area_type)
         
         return [
@@ -343,7 +349,7 @@ class WeeklyDemandRepository:
             AND week_end_date >= $5
         """
         
-        async with await self.db.get_connection() as conn:
+        async with self._require_db().get_connection() as conn:
             await conn.execute(
                 query,
                 delivered_m3,
@@ -407,5 +413,4 @@ class WeeklyDemandRepository:
         }
 
 
-# Singleton instance
-weekly_demand_repo = WeeklyDemandRepository()
+# Repository instances are constructed per-request with app.state.db_manager.

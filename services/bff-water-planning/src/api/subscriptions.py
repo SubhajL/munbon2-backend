@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 from strawberry.scalars import JSON
 
+from api.auth import require_graphql_role
 from context import GraphQLContext
 from config import settings
 from core import get_logger
@@ -72,6 +73,7 @@ class Subscription:
         zone_id: Optional[str] = None
     ) -> AsyncGenerator[DemandUpdate, None]:
         """Subscribe to real-time demand calculation updates"""
+        require_graphql_role(info, "operator")
         redis_client = await redis.from_url(settings.redis_url)
         pubsub = redis_client.pubsub()
         
@@ -120,6 +122,7 @@ class Subscription:
         zone_id: str
     ) -> AsyncGenerator[AWDRecommendation, None]:
         """Subscribe to AWD recommendation changes"""
+        require_graphql_role(info, "operator")
         redis_client = await redis.from_url(settings.redis_url)
         pubsub = redis_client.pubsub()
         
@@ -160,6 +163,7 @@ class Subscription:
         job_id: str
     ) -> AsyncGenerator[CalculationProgress, None]:
         """Track progress of long-running calculations"""
+        require_graphql_role(info, "operator")
         redis_client = await redis.from_url(settings.redis_url)
         pubsub = redis_client.pubsub()
         
@@ -223,6 +227,7 @@ class Subscription:
         category_filter: Optional[str] = None
     ) -> AsyncGenerator[SystemAlert, None]:
         """Subscribe to system-wide alerts"""
+        require_graphql_role(info, "operator")
         redis_client = await redis.from_url(settings.redis_url)
         pubsub = redis_client.pubsub()
         
@@ -271,6 +276,7 @@ class Subscription:
         gate_id: str
     ) -> AsyncGenerator[JSON, None]:
         """Subscribe to real-time water flow measurements"""
+        require_graphql_role(info, "operator")
         redis_client = await redis.from_url(settings.redis_url)
         pubsub = redis_client.pubsub()
         

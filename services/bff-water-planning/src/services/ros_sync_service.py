@@ -113,7 +113,7 @@ class RosSyncService:
             self.logger.error("ROS sync failed", error=str(e))
             return {
                 "success": False,
-                "error": str(e),
+                "error": "ROS sync failed",
                 "timestamp": datetime.utcnow()
             }
     
@@ -179,7 +179,6 @@ class RosSyncService:
                         "year": datetime.now().year,
                         "week": datetime.now().isocalendar()[1]
                     },
-                    headers={"Authorization": "Bearer mock-token"}
                 )
                 
                 if response.status_code == 200:

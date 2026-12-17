@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from typing import Awaitable, Callable, Literal, Optional
+from typing import Literal
 
-from clients.scheduler_principal_client import (
-    SchedulerPrincipalAuthError,
-    SchedulerPrincipalClient,
-    SchedulerPrincipalContractError,
-    SchedulerPrincipalUnavailableError,
+from api.auth import (  # noqa: F401
+    NoStoreAPIRoute as NoStorePlanningDepthRoute,
+    get_bearer_token,
+    get_database_manager,
+    get_scheduler_principal_client,
+    load_operator_principal,
+    security,
 )
+from clients.scheduler_principal_client import SchedulerPrincipalClient
 from config import settings
 from db.planning_depth_repository import (
     PlanningDepthConflictError,
@@ -15,13 +18,8 @@ from db.planning_depth_repository import (
     get_active_planning_depth_submission,
     load_planning_depth_roster_snapshot,
 )
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from schemas.planning_depth import (
-    EffectivePrincipalProjection,
     PlanningDepthActiveSubmission,
     PlanningDepthSubmissionReceipt,
     PlanningDepthSubmissionRequest,
@@ -32,31 +30,6 @@ from services.planning_depth_submission import (
     consume_planning_depth_write_limit,
     expand_planning_depth_values,
 )
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import Response
-
-
-class NoStorePlanningDepthRoute(APIRoute):
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        route_handler = super().get_route_handler()
-
-        async def no_store_route_handler(request: Request) -> Response:
-            try:
-                response = await route_handler(request)
-            except RequestValidationError as exc:
-                response = await request_validation_exception_handler(request, exc)
-            except StarletteHTTPException as exc:
-                headers = dict(exc.headers or {})
-                headers["Cache-Control"] = "no-store"
-                raise HTTPException(
-                    status_code=exc.status_code,
-                    detail=exc.detail,
-                    headers=headers,
-                ) from exc
-            response.headers["Cache-Control"] = "no-store"
-            return response
-
-        return no_store_route_handler
 
 
 router = APIRouter(
@@ -64,63 +37,6 @@ router = APIRouter(
     tags=["planning-depth-submissions"],
     route_class=NoStorePlanningDepthRoute,
 )
-security = HTTPBearer(auto_error=False)
-
-
-def get_database_manager(request: Request):
-    manager = getattr(request.app.state, "db_manager", None)
-    if manager is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="planning_depth_database_unavailable",
-        )
-    return manager
-
-
-def get_scheduler_principal_client(request: Request) -> SchedulerPrincipalClient:
-    return SchedulerPrincipalClient(
-        http_client=getattr(request.app.state, "http_client", None)
-    )
-
-
-def get_bearer_token(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-) -> str:
-    if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
-    return credentials.credentials
-
-
-async def load_operator_principal(
-    bearer_token: str,
-    client: SchedulerPrincipalClient,
-) -> EffectivePrincipalProjection:
-    try:
-        principal = await client.load_effective_principal(bearer_token)
-    except SchedulerPrincipalAuthError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail=exc.detail,
-        ) from exc
-    except SchedulerPrincipalUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="scheduler_principal_unavailable",
-        ) from exc
-    except SchedulerPrincipalContractError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="scheduler_principal_contract_error",
-        ) from exc
-    if "operator" not in principal.effective_roles:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions",
-        )
-    return principal
 
 
 @router.post(
@@ -131,13 +47,13 @@ async def load_operator_principal(
 async def submit_planning_depth(
     request: PlanningDepthSubmissionRequest,
     response: Response,
-    bearer_token: str = Depends(get_bearer_token),
+    bearer_credential: str = Depends(get_bearer_token),
     principal_client: SchedulerPrincipalClient = Depends(
         get_scheduler_principal_client
     ),
     database_manager=Depends(get_database_manager),
 ):
-    principal = await load_operator_principal(bearer_token, principal_client)
+    principal = await load_operator_principal(bearer_credential, principal_client)
     if settings.planning_depth_writes_enabled != "true":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -203,13 +119,13 @@ async def submit_planning_depth(
 async def get_active_planning_depth(
     project_key: Literal["mun-bon"] = Query(),
     week_key: str = Query(pattern=r"^[0-9]{4}-W[0-9]{2}$"),
-    bearer_token: str = Depends(get_bearer_token),
+    bearer_credential: str = Depends(get_bearer_token),
     principal_client: SchedulerPrincipalClient = Depends(
         get_scheduler_principal_client
     ),
     database_manager=Depends(get_database_manager),
 ) -> PlanningDepthActiveSubmission:
-    await load_operator_principal(bearer_token, principal_client)
+    await load_operator_principal(bearer_credential, principal_client)
     try:
         async with database_manager.get_connection() as connection:
             active = await get_active_planning_depth_submission(

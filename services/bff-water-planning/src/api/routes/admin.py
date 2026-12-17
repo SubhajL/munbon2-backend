@@ -3,15 +3,27 @@ Admin API Routes
 Provides administrative endpoints for monitoring and management
 """
 
-from typing import Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
 from datetime import datetime
+from typing import Any, Dict
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
+
+from api.auth import (
+    NoStoreAPIRoute,
+    get_database_manager,
+    require_admin_principal,
+)
 from core import get_logger
-from services import get_cache_manager, QueryOptimizer
+from services import QueryOptimizer, get_cache_manager
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(
+    prefix="/admin",
+    tags=["admin"],
+    route_class=NoStoreAPIRoute,
+    dependencies=[Depends(require_admin_principal)],
+)
 
 
 @router.get("/cache/stats")
@@ -77,10 +89,13 @@ async def invalidate_zone_cache(zone: int) -> Dict[str, Any]:
 
 
 @router.get("/query/stats")
-async def get_query_statistics() -> Dict[str, Any]:
+async def get_query_statistics(
+    database_manager=Depends(get_database_manager),
+) -> Dict[str, Any]:
     """Get database query performance statistics"""
     try:
-        optimizer = QueryOptimizer()
+        cache = await get_cache_manager()
+        optimizer = QueryOptimizer(db_manager=database_manager, cache=cache)
         stats = await optimizer.analyze_query_performance()
         
         return {
@@ -98,58 +113,60 @@ async def get_query_statistics() -> Dict[str, Any]:
 
 @router.post("/optimize/indexes")
 async def optimize_database_indexes() -> Dict[str, Any]:
-    """Ensure all performance indexes are created"""
-    try:
-        optimizer = QueryOptimizer()
-        await optimizer._ensure_indexes()
-        
-        return {
-            "status": "success",
-            "message": "Database indexes optimized",
-            "timestamp": datetime.utcnow().isoformat()
-        }
-    except Exception as e:
-        logger.error("Failed to optimize indexes", error=str(e))
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to optimize indexes"
-        )
+    """Runtime DDL index creation is disabled; use schema migrations."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Runtime index optimization DDL is disabled; apply indexes via migrations",
+    )
 
 
 @router.get("/health/detailed")
-async def get_detailed_health() -> Dict[str, Any]:
+async def get_detailed_health(
+    database_manager=Depends(get_database_manager),
+) -> Dict[str, Any]:
     """Get detailed health status including cache and database"""
     try:
         # Check cache
         cache = await get_cache_manager()
-        cache_connected = cache._connected
+        cache_connected = bool(getattr(cache, "_connected", False))
         cache_stats = await cache.get_cache_stats() if cache_connected else None
-        
-        # Check database
-        optimizer = QueryOptimizer()
+
+        # Check database via injected lifespan pool
         db_healthy = True
         try:
-            await optimizer.db.get_connection()
-        except:
+            async with database_manager.get_connection() as conn:
+                await conn.fetchval("SELECT 1")
+        except Exception as db_exc:
+            logger.error("Detailed health DB check failed", error=str(db_exc))
             db_healthy = False
-        
-        return {
-            "status": "healthy" if cache_connected and db_healthy else "unhealthy",
+
+        healthy = cache_connected and db_healthy
+        payload = {
+            "status": "healthy" if healthy else "unhealthy",
             "components": {
                 "cache": {
                     "status": "connected" if cache_connected else "disconnected",
-                    "stats": cache_stats
+                    "stats": cache_stats,
                 },
                 "database": {
                     "status": "connected" if db_healthy else "disconnected"
-                }
+                },
             },
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.utcnow().isoformat(),
         }
+        if not healthy:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content=payload,
+            )
+        return payload
     except Exception as e:
         logger.error("Failed to get detailed health", error=str(e))
-        return {
-            "status": "error",
-            "error": str(e),
-            "timestamp": datetime.utcnow().isoformat()
-        }
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unhealthy",
+                "error": "Detailed health check failed",
+                "timestamp": datetime.utcnow().isoformat(),
+            },
+        )
