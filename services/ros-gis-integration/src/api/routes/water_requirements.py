@@ -8,11 +8,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from api.auth import NoStoreAPIRoute, require_operator_principal
 from db.water_requirement_repository import (
     get_daily_requirements,
     get_section_requirement_history,
 )
 from db.daily_requirement_run_store import SupersededRequirementRunError
+from schemas.auth import EffectivePrincipalProjection
 from services.daily_requirement_producer import RequirementInputError
 from services.daily_requirement_job import operational_date
 from services.requirement_source_loader import RequirementSourceError
@@ -22,7 +24,11 @@ NonBlankString = Annotated[str, StringConstraints(strip_whitespace=True, min_len
 BANGKOK = ZoneInfo("Asia/Bangkok")
 PUBLICATION_ROLLOVER_HOUR = 2
 
-router = APIRouter(prefix="/api/v1/water-requirements", tags=["water-requirements"])
+router = APIRouter(
+    prefix="/api/v1/water-requirements",
+    tags=["water-requirements"],
+    route_class=NoStoreAPIRoute,
+)
 
 
 class DeliveryWindow(BaseModel):
@@ -234,6 +240,7 @@ async def trigger_daily_requirement_run(
 async def create_section_crop_setting(
     section_id: str,
     request: SectionCropSettingRequest,
+    _principal: EffectivePrincipalProjection = Depends(require_operator_principal),
     conn=Depends(get_requirement_connection),
 ) -> SectionCropSettingResponse:
     section = await conn.fetchrow(

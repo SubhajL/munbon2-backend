@@ -1,6 +1,6 @@
 from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 
 
 class Settings(BaseSettings):
@@ -13,7 +13,11 @@ class Settings(BaseSettings):
 
     # API Configuration
     api_prefix: str = "/api/v1"
-    cors_origins: str = Field(default="*", env="CORS_ORIGINS")
+    cors_origins: str = Field(default="", env="CORS_ORIGINS")
+    ros_legacy_sync_enabled: bool = Field(default=False, env="ROS_LEGACY_SYNC_ENABLED")
+    flow_monitoring_internal_auth: Optional[SecretStr] = Field(
+        default=None, validation_alias="FLOW_MONITORING_INTERNAL_TOKEN"
+    )
 
     # Database Connections
     postgres_url: str = Field(
@@ -121,9 +125,32 @@ class Settings(BaseSettings):
         default="http://localhost:3021", env="SCHEDULER_SERVICE_URL"
     )
 
+    @field_validator("flow_monitoring_internal_auth", mode="before")
+    @classmethod
+    def _normalize_internal_auth(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            return value if value.get_secret_value().strip() else None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _validate_cors_origins(cls, value: str) -> str:
+        origins = [item.strip() for item in value.split(",") if item.strip()]
+        for origin in origins:
+            if origin == "*" or origin.lower() == "null":
+                raise ValueError("cors_origins must not contain wildcard '*' or 'null'")
+        return ",".join(origins)
+
     @property
     def cors_origins_list(self) -> List[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",")]
+        return [
+            origin.strip() for origin in self.cors_origins.split(",") if origin.strip()
+        ]
 
     @property
     def external_service_url(self) -> str:

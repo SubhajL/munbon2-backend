@@ -64,9 +64,9 @@ def _client(conn: _ReadConnection, now: datetime = NOW) -> TestClient:
     async def connection_override():
         yield conn
 
-    app.dependency_overrides[water_requirements.get_requirement_connection] = (
-        connection_override
-    )
+    app.dependency_overrides[
+        water_requirements.get_requirement_connection
+    ] = connection_override
     app.dependency_overrides[water_requirements.get_current_time] = lambda: now
     return TestClient(app)
 
@@ -367,9 +367,9 @@ def test_manual_run_endpoint_calls_the_registered_daily_requirement_job():
     async def connection_override():
         yield conn
 
-    app.dependency_overrides[water_requirements.get_requirement_connection] = (
-        connection_override
-    )
+    app.dependency_overrides[
+        water_requirements.get_requirement_connection
+    ] = connection_override
     app.dependency_overrides[water_requirements.get_daily_requirement_job] = lambda: job
     app.dependency_overrides[water_requirements.get_current_time] = lambda: NOW
 
@@ -410,15 +410,25 @@ class _CropSettingConnection:
 
 
 def _crop_client(conn):
+    from api.auth import require_operator_principal
+    from schemas.auth import EffectivePrincipalProjection
+
     app = FastAPI()
     app.include_router(water_requirements.router)
 
     async def connection_override():
         yield conn
 
-    app.dependency_overrides[water_requirements.get_requirement_connection] = (
-        connection_override
-    )
+    async def operator_override():
+        return EffectivePrincipalProjection(
+            subject="operator-test",
+            effective_roles=["field_team", "operator"],
+        )
+
+    app.dependency_overrides[
+        water_requirements.get_requirement_connection
+    ] = connection_override
+    app.dependency_overrides[require_operator_principal] = operator_override
     return TestClient(app)
 
 
