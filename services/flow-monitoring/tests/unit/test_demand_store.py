@@ -224,14 +224,44 @@ class TestInMemoryAppendOnlySemantics:
         with pytest.raises(VersionConflict):
             await store.put("demand", KEY, 2, "idem-1", RECORD_V1)
         assert await store.current("demand") == []
+        assert await store.current_page("demand") == ([], 0)
         assert await store.latest("demand", KEY) is None
+
+    @pytest.mark.asyncio
+    async def test_current_page_sorts_by_logical_key_and_paginates(self, store):
+        await store.put("demand", "k-c", 1, "idem-c", RECORD_V1)
+        await store.put("demand", "k-a", 1, "idem-a1", RECORD_V1)
+        await store.put("demand", "k-a", 2, "idem-a2", RECORD_V2)
+        await store.put("demand", "k-b", 1, "idem-b", RECORD_V1)
+
+        page1, total1 = await store.current_page("demand", limit=2, offset=0)
+        page2, total2 = await store.current_page("demand", limit=2, offset=2)
+        page3, total3 = await store.current_page("demand", limit=2, offset=4)
+
+        assert total1 == total2 == total3 == 3
+        assert [(item["logical_key"], item["version"]) for item in page1] == [
+            ("k-a", 2),
+            ("k-b", 1),
+        ]
+        assert [(item["logical_key"], item["version"]) for item in page2] == [
+            ("k-c", 1),
+        ]
+        assert page3 == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("limit", "offset"), [(0, 0), (-1, 0), (True, 0), (10, -1), (10, True)]
+    )
+    async def test_current_page_rejects_invalid_bounds(self, store, limit, offset):
+        with pytest.raises(DemandStoreError):
+            await store.current_page("demand", limit=limit, offset=offset)
 
 
 class TestInterfacePinning:
     """2.6b lesson: a fake encoding a wrong interface makes the suite false assurance."""
 
     @pytest.mark.parametrize(
-        "method", ["put", "latest", "get_version", "current", "history"]
+        "method", ["put", "latest", "get_version", "current", "current_page", "history"]
     )
     def test_postgres_store_pins_the_reference_interface(self, method):
         mem = getattr(InMemoryDemandStore, method)
@@ -285,8 +315,9 @@ class _StubConn:
     def __init__(self, state):
         self.state = state
 
-    def transaction(self):
+    def transaction(self, **kwargs):
         conn = self
+        self.state.setdefault("tx_kwargs", []).append(kwargs)
 
         class _Tx:
             async def __aenter__(self):
@@ -296,6 +327,11 @@ class _StubConn:
                 return False
 
         return _Tx()
+
+    async def fetchval(self, sql, *args):
+        self.state["calls"].append(("fetchval", sql, args))
+        self.state.get("maybe_raise", lambda stage: None)("fetchval")
+        return self.state.get("total_count", len(self.state.get("rows", [])))
 
     async def fetchrow(self, sql, *args):
         self.state["calls"].append(("fetchrow", sql, args))
@@ -559,6 +595,62 @@ class TestPostgresStoreBehaviour:
         ]
         fetches = [c for c in state["calls"] if c[0] == "fetch"]
         assert len(fetches) == 1 and "DISTINCT ON (logical_key)" in fetches[0][1]
+
+    @pytest.mark.asyncio
+    async def test_current_page_uses_repeatable_read_order_and_limit_offset(self):
+        import json
+
+        state = {
+            "total_count": 5,
+            "rows": [
+                {
+                    "logical_key": KEY,
+                    "version": 2,
+                    "content_hash": "x" * 64,
+                    "record": json.dumps(RECORD_V2),
+                }
+            ],
+        }
+        items, total = await _pg(state).current_page("demand", limit=2, offset=1)
+        assert total == 5
+        assert items == [
+            {
+                "logical_key": KEY,
+                "version": 2,
+                "content_hash": "x" * 64,
+                "record": RECORD_V2,
+            }
+        ]
+        assert state["tx_kwargs"] == [
+            {"isolation": "repeatable_read", "readonly": True}
+        ]
+        fetchvals = [c for c in state["calls"] if c[0] == "fetchval"]
+        assert len(fetchvals) == 1 and "COUNT(DISTINCT logical_key)" in fetchvals[0][1]
+        fetches = [c for c in state["calls"] if c[0] == "fetch"]
+        assert len(fetches) == 1
+        assert "ORDER BY logical_key ASC" in fetches[0][1]
+        assert "LIMIT $1 OFFSET $2" in fetches[0][1]
+        assert fetches[0][2] == (2, 1)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stage", ["acquire", "fetchval", "fetch"])
+    async def test_current_page_fails_closed(self, stage):
+        def maybe_raise(at):
+            if at == stage:
+                raise ConnectionError("down")
+
+        with pytest.raises(DemandStoreUnavailable):
+            await _pg({"maybe_raise": maybe_raise}).current_page(
+                "demand", limit=10, offset=0
+            )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("limit", "offset"), [(0, 0), (-1, 0), (True, 0), (10, -1), (10, True)]
+    )
+    async def test_current_page_rejects_invalid_bounds(self, limit, offset):
+        with pytest.raises(DemandStoreError):
+            await _pg({}).current_page("demand", limit=limit, offset=offset)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stage", ["acquire", "fetchrow"])

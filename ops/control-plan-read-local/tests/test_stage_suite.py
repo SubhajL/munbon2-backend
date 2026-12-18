@@ -12247,12 +12247,18 @@ def _irrigation_builder_required_names() -> set[str]:
             builder_source,
         )
     )
+    for block in re.findall(
+        r"requiredEnvEntries\(\s*\[([^\]]+)\]\s*\)",
+        builder_source,
+    ):
+        names.update(re.findall(r"['\"`]([A-Z0-9_]+)['\"`]", block))
     assert {
         "POSTGRES_URL",
         "TIMESCALE_URL",
         "POSTGRES_PASSWORD",
         "TIMESCALE_PASSWORD",
         "INFLUXDB_TOKEN",
+        "FLOW_MONITORING_INTERNAL_TOKEN",
     } <= names
     return names
 
@@ -12264,6 +12270,7 @@ def _irrigation_env_files() -> dict[str, dict[str, str]]:
             "TIMESCALE_URL": IRRIGATION_LOCAL_URL,
             "INFLUXDB_URL": "http://127.0.0.1:8086",
             "INFLUXDB_TOKEN": "__REDACTED__",
+            "FLOW_MONITORING_INTERNAL_TOKEN": "__REDACTED__",
         },
         "scheduler": {
             "POSTGRES_URL": IRRIGATION_LOCAL_URL,
@@ -12287,14 +12294,20 @@ def test_irrigation_preflight_environment_supplies_every_required_builder_value(
     required = _irrigation_builder_required_names()
     missing = sorted(name for name in required if not env.get(name, "").strip())
     assert "INFLUXDB_TOKEN" in required
+    assert "FLOW_MONITORING_INTERNAL_TOKEN" in required
     assert missing == []
     assert env["INFLUXDB_TOKEN"] == files["flow"]["INFLUXDB_TOKEN"]
+    assert (
+        env["FLOW_MONITORING_INTERNAL_TOKEN"]
+        == files["flow"]["FLOW_MONITORING_INTERNAL_TOKEN"]
+    )
 
 
 @pytest.mark.parametrize(
     ("source", "key"),
     [
         ("flow", "INFLUXDB_TOKEN"),
+        ("flow", "FLOW_MONITORING_INTERNAL_TOKEN"),
         ("flow", "TIMESCALE_URL"),
         ("bff", "POSTGRES_URL"),
         ("local-secrets", "DB_PASSWORD"),
@@ -12357,3 +12370,63 @@ def test_monitoring_preflight_passes_every_required_builder_value_to_repository_
 
     missing = sorted(name for name in required if not captured.get(name, "").strip())
     assert missing == []
+
+
+def test_fetch_all_flow_demands_paginates_across_multiple_pages_with_flow_auth():
+    seen_calls: list[tuple[str, str, str | None]] = []
+
+    class _StubClient:
+        def request(self, method, url, *, internal_trigger=None, **_kwargs):
+            seen_calls.append((method, url, internal_trigger))
+            if "offset=0" in url:
+                return stage_suite.HttpResult(
+                    status=200,
+                    body={"kind": "demand", "records": [{"id": i} for i in range(500)]},
+                    headers={"x-total-count": "550", "x-has-more": "true"},
+                )
+            return stage_suite.HttpResult(
+                status=200,
+                body={
+                    "kind": "demand",
+                    "records": [{"id": i} for i in range(500, 550)],
+                },
+                headers={"x-total-count": "550", "x-has-more": "false"},
+            )
+
+    result = stage_suite._fetch_all_flow_demands(
+        _StubClient(), flow_internal_auth="flow-secret-val"
+    )
+    assert result.status == 200
+    assert result.body["kind"] == "demand"
+    assert len(result.body["records"]) == 550
+    assert seen_calls == [
+        (
+            "GET",
+            "http://127.0.0.1:3011/api/v1/control/demands?kind=demand&limit=500&offset=0",
+            "flow-secret-val",
+        ),
+        (
+            "GET",
+            "http://127.0.0.1:3011/api/v1/control/demands?kind=demand&limit=500&offset=500",
+            "flow-secret-val",
+        ),
+    ]
+
+
+def test_run_local_ac_separates_ros_manual_and_flow_internal_auth():
+    body = MODULE_PATH.read_text(encoding="utf-8")
+    start = body.index("def run_local_ac(")
+    end = body.index("\ndef ", start + 1)
+    ac_body = body[start:end]
+    assert "FLOW_MONITORING_INTERNAL_TOKEN" in ac_body
+    assert "_fetch_all_flow_demands(" in ac_body
+    assert "http://127.0.0.1:3011/api/v1/control/model-snapshots" in ac_body
+    snapshot_idx = ac_body.index("http://127.0.0.1:3011/api/v1/control/model-snapshots")
+    assert (
+        "internal_trigger=flow_internal_auth"
+        in ac_body[snapshot_idx : snapshot_idx + 120]
+    )
+    ros_idx = ac_body.index("http://127.0.0.1:3047/api/v1/water-requirements/runs")
+    flow_demands_idx = ac_body.index("_fetch_all_flow_demands(")
+    assert "flow_internal_auth" not in ac_body[ros_idx:flow_demands_idx]
+    assert "manual_trigger" not in ac_body[flow_demands_idx:]

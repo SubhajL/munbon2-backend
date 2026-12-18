@@ -13,15 +13,18 @@ from schemas import (
     PaginationParams
 )
 from services.volume_service import VolumeService
+from api.dependencies import get_db_manager
 from db import DatabaseManager
+from db.influxdb_client import InfluxDBDisabledError
 from core.metrics import http_requests_total, http_request_duration_seconds
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 # Dependency injection
-async def get_volume_service():
-    db_manager = DatabaseManager()
+async def get_volume_service(
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> VolumeService:
     return VolumeService(db_manager)
 
 
@@ -65,6 +68,15 @@ async def get_cumulative_volume(
                 status="400"
             ).inc()
             raise HTTPException(status_code=400, detail=str(e))
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/volume/cumulative",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to calculate cumulative volume", error=str(e))
             http_requests_total.labels(
@@ -117,6 +129,15 @@ async def get_water_balance(
                 status="400"
             ).inc()
             raise HTTPException(status_code=400, detail=str(e))
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/volume/balance",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to calculate water balance", error=str(e))
             http_requests_total.labels(
@@ -156,6 +177,15 @@ async def get_daily_volumes(
                 message=f"Daily volumes for {days} days retrieved successfully"
             )
             
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/volume/daily",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to get daily volumes", error=str(e))
             http_requests_total.labels(

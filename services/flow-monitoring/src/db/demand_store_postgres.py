@@ -111,6 +111,13 @@ SELECT_CURRENT = (
     "SELECT DISTINCT ON (logical_key) logical_key, version, content_hash, record "
     "FROM {table} ORDER BY logical_key, version DESC"
 )
+COUNT_CURRENT = "SELECT COUNT(DISTINCT logical_key) FROM {table}"
+SELECT_CURRENT_PAGE = (
+    "SELECT logical_key, version, content_hash, record FROM ("
+    "SELECT DISTINCT ON (logical_key) logical_key, version, content_hash, record "
+    "FROM {table} ORDER BY logical_key ASC, version DESC"
+    ") AS latest ORDER BY logical_key ASC LIMIT $1 OFFSET $2"
+)
 SELECT_HISTORY = (
     "SELECT logical_key, version, content_hash, record FROM {table} "
     "WHERE logical_key = $1 ORDER BY version ASC"
@@ -278,6 +285,27 @@ class PostgresDemandStore:
             logger.error("demand store read failed", kind=kind, error=str(exc))
             raise DemandStoreUnavailable(f"demand store unavailable: {exc}") from exc
         return [_envelope(row) for row in rows]
+
+    async def current_page(
+        self, kind: str, *, limit: int = 500, offset: int = 0
+    ) -> tuple[list[dict], int]:
+        require_known_kind(kind)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise DemandStoreError("limit must be a positive integer")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise DemandStoreError("offset must be a non-negative integer")
+        table = TABLES[kind]
+        try:
+            async with self._pool.acquire() as conn:
+                async with conn.transaction(isolation="repeatable_read", readonly=True):
+                    total = await conn.fetchval(COUNT_CURRENT.format(table=table))
+                    rows = await conn.fetch(
+                        SELECT_CURRENT_PAGE.format(table=table), limit, offset
+                    )
+        except Exception as exc:
+            logger.error("demand store read failed", kind=kind, error=str(exc))
+            raise DemandStoreUnavailable("demand store unavailable") from exc
+        return [_envelope(row) for row in rows], int(total or 0)
 
     async def history(self, kind: str, logical_key: str) -> list[dict]:
         require_known_kind(kind)

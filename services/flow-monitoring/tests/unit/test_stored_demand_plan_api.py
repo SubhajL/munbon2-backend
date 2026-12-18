@@ -271,6 +271,7 @@ class TestStoredDemandPlanEndpoint:
         response = _plan(client, [ref])
 
         assert response.status_code == 503
+        assert response.json()["detail"] == "Demand store unavailable"
 
     def test_response_pins_exact_config_hashes(self):
         client, _ = _client()

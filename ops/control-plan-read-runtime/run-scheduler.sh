@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/runtime-lib.sh"
 
 load_runtime_env scheduler
-require_env POSTGRES_URL REDIS_URL JWT_SECRET_KEY JWT_ISSUER JWT_AUDIENCE JWT_CLAIM_POLICY_MODE
+require_env POSTGRES_URL REDIS_URL JWT_SECRET_KEY JWT_ISSUER JWT_AUDIENCE JWT_CLAIM_POLICY_MODE FLOW_MONITORING_INTERNAL_TOKEN
 SERVICE_ROOT="${REPO_ROOT}/services/scheduler"
 service_python "${SERVICE_ROOT}"
 cd "${SERVICE_ROOT}"

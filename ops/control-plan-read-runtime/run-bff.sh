@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/runtime-lib.sh"
 
 load_runtime_env bff
-require_env POSTGRES_URL REDIS_URL
+require_env POSTGRES_URL REDIS_URL FLOW_MONITORING_INTERNAL_TOKEN
 SERVICE_ROOT="${REPO_ROOT}/services/bff-water-planning"
 service_python "${SERVICE_ROOT}"
 cd "${SERVICE_ROOT}"

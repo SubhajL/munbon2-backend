@@ -9,9 +9,7 @@ from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 MAIN_PY = (SERVICE_ROOT / "src" / "main.py").read_text(encoding="utf-8")
-CONTROL_PY = (SERVICE_ROOT / "src" / "api" / "control.py").read_text(
-    encoding="utf-8"
-)
+CONTROL_PY = (SERVICE_ROOT / "src" / "api" / "control.py").read_text(encoding="utf-8")
 MIGRATIONS_DIR = SERVICE_ROOT / "migrations"
 
 
@@ -29,19 +27,53 @@ def test_lifespan_never_creates_prediction_schema():
     start = MAIN_PY.index("prediction_repository_probe")
     end = MAIN_PY.index("HydraulicService")
     wiring_block = MAIN_PY[start:end]
-    for forbidden in ("ensure_schema", "create_schema", "create_all",
-                      "CREATE TABLE"):
+    for forbidden in ("ensure_schema", "create_schema", "create_all", "CREATE TABLE"):
         assert forbidden not in wiring_block, (
             f"prediction wiring must not carry {forbidden!r} — the migration "
             "runner is the only schema owner"
         )
     assert "CREATE TABLE" not in MAIN_PY
+    assert ".ensure_schema(" not in MAIN_PY
+    src_root = SERVICE_ROOT / "src"
+    ensure_callers = [
+        p.relative_to(src_root).as_posix()
+        for p in src_root.rglob("*.py")
+        if "__pycache__" not in p.parts
+        and ".ensure_schema(" in p.read_text(encoding="utf-8")
+    ]
+    assert ensure_callers == []
+
+
+def test_demand_contract_migration_pair_is_tracked_and_safe():
+    up = MIGRATIONS_DIR / "0003_demand_contract_tables.up.sql"
+    down = MIGRATIONS_DIR / "0003_demand_contract_tables.down.sql"
+    assert up.is_file() and up.stat().st_size > 0
+    assert down.is_file() and down.stat().st_size > 0
+
+    up_sql = up.read_text(encoding="utf-8")
+    for table in (
+        "ros_gis.demand_records",
+        "ros_gis.allocation_records",
+        "ros_gis.delivery_observations",
+        "ros_gis.contract_idempotency_keys",
+    ):
+        assert table in up_sql
+
+    down_sql = down.read_text(encoding="utf-8")
+    assert "DROP SCHEMA" not in down_sql.upper()
+    assert "RAISE EXCEPTION" in down_sql
+    assert down_sql.index("ACCESS EXCLUSIVE") < down_sql.index("SELECT EXISTS")
+    for table in (
+        "ros_gis.contract_idempotency_keys",
+        "ros_gis.delivery_observations",
+        "ros_gis.allocation_records",
+        "ros_gis.demand_records",
+    ):
+        assert f"DROP TABLE IF EXISTS {table}" in down_sql
 
 
 def test_routes_depend_on_app_state_repository():
-    assert 'getattr(request.app.state, "prediction_repository", None)' in (
-        CONTROL_PY
-    )
+    assert 'getattr(request.app.state, "prediction_repository", None)' in (CONTROL_PY)
     assert '"/predictions/{prediction_run_id}"' in CONTROL_PY
 
 

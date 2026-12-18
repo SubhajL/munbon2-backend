@@ -66,6 +66,10 @@ function optionalHostEnv(names: readonly string[]): Record<string, string> {
   ) as Record<string, string>;
 }
 
+function requiredEnvEntries(names: readonly string[]): Record<string, string> {
+  return Object.fromEntries(names.map(name => [name, requiredEnv(name)]));
+}
+
 export function buildProcessConfig(spec: ServiceSpec): PM2ProcessConfig {
   const servicePath = path.join(REPO_ROOT, 'services', spec.name);
 
@@ -106,6 +110,7 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
       script: './start.sh',
       env: {
         PORT: '3011',
+        ENVIRONMENT: 'production',
         LOG_LEVEL: 'INFO',
         POSTGRES_URL: requiredEnv('POSTGRES_URL'),
         TIMESCALE_URL: requiredEnv('TIMESCALE_URL'),
@@ -114,10 +119,12 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         KAFKA_TOPIC_SENSORS: 'sensor-data',
         KAFKA_TOPIC_ANALYTICS: 'flow-analytics',
         KAFKA_CONSUMER_GROUP: 'flow-monitoring-consumer',
+        INFLUXDB_ENABLED: 'false',
         INFLUXDB_URL: 'http://localhost:8086',
         INFLUXDB_TOKEN: requiredEnv('INFLUXDB_TOKEN'),
         INFLUXDB_ORG: 'munbon',
         INFLUXDB_BUCKET: 'flow_monitoring',
+        ...requiredEnvEntries(['FLOW_MONITORING_INTERNAL_TOKEN']),
         // PR 4.4a-2: load the committed commandable=false engineering-prior
         // release (service-root-relative; the loader/validator are proven by the
         // flow suite). Never a commandable release — this plane is non-commanding.
@@ -158,6 +165,7 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         JWT_ACCESS_TOKEN_TYPE: 'access',
         JWT_CLAIM_POLICY_MODE: requiredEnv('JWT_CLAIM_POLICY_MODE'),
         CORS_ORIGINS: 'http://localhost:3000,http://localhost:3001',
+        ...requiredEnvEntries(['FLOW_MONITORING_INTERNAL_TOKEN']),
         // PR 7.2: independent Scheduler execution gate. Tracked deploy stays dark.
         CONTROL_EXECUTION_MODE: 'disabled',
         CONTROL_READBACK_RECONCILIATION_MODE: 'off',
@@ -196,6 +204,7 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         SENSOR_DATA_URL: 'http://localhost:3003',
         USE_MOCK_SERVER: 'false',
         CORS_ORIGINS: 'http://localhost:3000,http://localhost:3001',
+        ...requiredEnvEntries(['FLOW_MONITORING_INTERNAL_TOKEN']),
       },
     },
     {
@@ -217,6 +226,7 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         DAILY_REQUIREMENT_ENABLED: 'false',
         DAILY_REQUIREMENT_STARTUP_CATCHUP_ENABLED: 'false',
         DAILY_REQUIREMENT_SCHEDULE_ENABLED: 'false',
+        ...requiredEnvEntries(['FLOW_MONITORING_INTERNAL_TOKEN']),
       },
     },
     {

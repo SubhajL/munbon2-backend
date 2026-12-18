@@ -352,9 +352,72 @@ class TestGetDemands:
         resp = client.get("/api/v1/control/demands")
         assert resp.status_code == 200
         assert resp.json() == {"kind": "demand", "records": []}
+        assert resp.headers["x-total-count"] == "0"
+        assert resp.headers["x-has-more"] == "false"
 
     def test_unknown_kind_is_rejected(self, client):
         resp = client.get("/api/v1/control/demands", params={"kind": "weekly"})
+        assert resp.status_code == 422
+
+    def test_paginates_deterministically_and_preserves_287_row_default_page(
+        self, client
+    ):
+        batch = [
+            demand_record(
+                area_type="section",
+                area_id=f"S{idx:03d}",
+                idempotency_key=f"demand-S{idx:03d}-w27-v1",
+            )
+            for idx in range(287)
+        ]
+        post = client.post("/api/v1/control/demands", json={"demands": batch})
+        assert post.status_code == 200
+
+        full = client.get("/api/v1/control/demands", params={"kind": "demand"})
+        assert full.status_code == 200
+        assert len(full.json()["records"]) == 287
+        assert full.headers["x-total-count"] == "287"
+        assert full.headers["x-has-more"] == "false"
+
+        page1 = client.get(
+            "/api/v1/control/demands",
+            params={"kind": "demand", "limit": 200, "offset": 0},
+        )
+        assert page1.status_code == 200
+        assert len(page1.json()["records"]) == 200
+        assert page1.headers["x-total-count"] == "287"
+        assert page1.headers["x-has-more"] == "true"
+
+        page2 = client.get(
+            "/api/v1/control/demands",
+            params={"kind": "demand", "limit": 200, "offset": 200},
+        )
+        assert page2.status_code == 200
+        assert len(page2.json()["records"]) == 87
+        assert page2.headers["x-total-count"] == "287"
+        assert page2.headers["x-has-more"] == "false"
+
+        keys = [r["logical_key"] for r in page1.json()["records"]] + [
+            r["logical_key"] for r in page2.json()["records"]
+        ]
+        assert keys == sorted(keys)
+        assert len(set(keys)) == 287
+
+        past_end = client.get(
+            "/api/v1/control/demands",
+            params={"kind": "demand", "limit": 200, "offset": 300},
+        )
+        assert past_end.status_code == 200
+        assert past_end.json()["records"] == []
+        assert past_end.headers["x-total-count"] == "287"
+        assert past_end.headers["x-has-more"] == "false"
+
+    @pytest.mark.parametrize(
+        "params",
+        [{"limit": 0}, {"limit": 5001}, {"offset": -1}],
+    )
+    def test_invalid_pagination_params_return_422(self, client, params):
+        resp = client.get("/api/v1/control/demands", params=params)
         assert resp.status_code == 422
 
 
@@ -374,15 +437,20 @@ class TestStoreLifecycleFailureModes:
                 raise DemandStoreUnavailable("db down")
 
             async def current(self, kind):
-                raise DemandStoreUnavailable("db down")
+                raise DemandStoreUnavailable("db down: secret-host")
+
+            async def current_page(self, kind, *, limit=500, offset=0):
+                raise DemandStoreUnavailable("db down: secret-host")
 
         client, _ = _client(store=_DownStore())
         post = client.post(
             "/api/v1/control/demands", json={"demands": [demand_record()]}
         )
         assert post.status_code == 503
+        assert post.json()["detail"] == "Demand store unavailable"
         get = client.get("/api/v1/control/demands")
         assert get.status_code == 503
+        assert get.json()["detail"] == "Demand store unavailable"
 
 
 class TestOpenApiContractLock:

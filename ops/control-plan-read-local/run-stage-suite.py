@@ -39,6 +39,9 @@ class StageGateError(RuntimeError):
     """A local stage gate failed with a fixed safe code."""
 
 
+_FLOW_PREFLIGHT_KEYS = ("FLOW_MONITORING_INTERNAL_TOKEN",)
+
+
 def _irrigation_preflight_environment(
     scheduler_env: dict[str, str],
     bff_env: dict[str, str],
@@ -53,6 +56,7 @@ def _irrigation_preflight_environment(
             "POSTGRES_PASSWORD": secrets["DB_PASSWORD"],
             "TIMESCALE_PASSWORD": secrets["DB_PASSWORD"],
             "INFLUXDB_TOKEN": flow_env["INFLUXDB_TOKEN"],
+            **{key: flow_env[key] for key in _FLOW_PREFLIGHT_KEYS},
         }
     except KeyError:
         raise StageGateError("runtime_env_invalid") from None
@@ -2991,6 +2995,46 @@ def _fresh_write_activation_operator_session(
         raise
 
 
+def _fetch_all_flow_demands(
+    client: LocalHttpClient,
+    *,
+    flow_internal_auth: str,
+    page_size: int = 500,
+    max_pages: int = 200,
+) -> HttpResult:
+    all_records: list[Any] = []
+    offset = 0
+    last_headers: dict[str, str] = {}
+    for _ in range(max_pages):
+        page = client.request(
+            "GET",
+            "http://127.0.0.1:3011/api/v1/control/demands?"
+            + urlencode({"kind": "demand", "limit": page_size, "offset": offset}),
+            internal_trigger=flow_internal_auth,
+        )
+        if (
+            page.status != 200
+            or not isinstance(page.body, dict)
+            or page.body.get("kind") != "demand"
+            or not isinstance(page.body.get("records"), list)
+        ):
+            return page
+        records = page.body["records"]
+        all_records.extend(records)
+        last_headers = page.headers
+        has_more = page.headers.get("x-has-more", "").lower() == "true"
+        if not has_more:
+            return HttpResult(
+                status=200,
+                body={"kind": "demand", "records": all_records},
+                headers=last_headers,
+            )
+        if not records:
+            raise StageGateError("flow_publication_not_accepted")
+        offset += len(records)
+    raise StageGateError("flow_publication_not_accepted")
+
+
 def _validate_flow_publication(result: HttpResult, *, requirement_run_id: str) -> dict:
     try:
         records = result.body["records"]
@@ -3049,11 +3093,13 @@ def run_local_ac(context: StageContext) -> dict:
             context, client, verifier
         )
         steps["operator_login"] = login_evidence
-        manual_trigger = _load_env_file(
-            context.runtime_env_dir / "local-secrets.env"
-        ).get("DAILY_REQUIREMENT_MANUAL_TOKEN")
+        local_secrets = _load_env_file(context.runtime_env_dir / "local-secrets.env")
+        manual_trigger = local_secrets.get("DAILY_REQUIREMENT_MANUAL_TOKEN")
         if not manual_trigger:
             raise StageGateError("manual_trigger_unavailable")
+        flow_internal_auth = local_secrets.get("FLOW_MONITORING_INTERNAL_TOKEN")
+        if not flow_internal_auth:
+            raise StageGateError("flow_internal_auth_unavailable")
         missing_trigger = client.request(
             "POST",
             "http://127.0.0.1:3047/api/v1/water-requirements/runs",
@@ -3108,9 +3154,8 @@ def run_local_ac(context: StageContext) -> dict:
             as_of_date=as_of_date,
             run_id=run_id,
         )
-        flow_demands = client.request(
-            "GET",
-            "http://127.0.0.1:3011/api/v1/control/demands?kind=demand",
+        flow_demands = _fetch_all_flow_demands(
+            client, flow_internal_auth=flow_internal_auth
         )
         steps["flow_publication"] = _validate_flow_publication(
             flow_demands, requirement_run_id=run_id
@@ -3118,6 +3163,7 @@ def run_local_ac(context: StageContext) -> dict:
         snapshot = client.request(
             "POST",
             "http://127.0.0.1:3011/api/v1/control/model-snapshots",
+            internal_trigger=flow_internal_auth,
             timeout=60,
         )
         if snapshot.status != 200 or not isinstance(snapshot.body, dict):

@@ -30,13 +30,24 @@ PREDICTION_TABLES: tuple[str, ...] = (
     "prediction_artifacts",
 )
 
+DEMAND_CONTRACT_TABLES: tuple[str, ...] = (
+    "ros_gis.demand_records",
+    "ros_gis.allocation_records",
+    "ros_gis.delivery_observations",
+    "ros_gis.contract_idempotency_keys",
+)
+
 SCHEMA = "flow_monitoring"
 
-# The tracked migration manifest MUST contain at least this baseline pair. An
+# The tracked migration manifest MUST contain at least these baseline pairs. An
 # empty/partial package (SQL files omitted) would otherwise compare empty==empty
 # and pass — so a missing baseline id fails closed.
 REQUIRED_BASELINE_MIGRATION_IDS: frozenset[str] = frozenset(
-    {"0001_prediction_persistence"}
+    {
+        "0001_prediction_persistence",
+        "0002_prediction_engine_identity_v2",
+        "0003_demand_contract_tables",
+    }
 )
 
 # Bounded wall-clock for the direct Postgres readiness probe: only PostgreSQL
@@ -141,6 +152,23 @@ async def _check_prediction_persistence(pool) -> str:
     return evaluate_migrations(tracked, applied)
 
 
+async def _check_demand_persistence(pool) -> str:
+    """Probe the migration-owned ros_gis demand contract tables."""
+    if pool is None:
+        return "unreachable"
+    try:
+        async with pool.acquire() as conn:
+            found = [
+                await conn.fetchval(f"SELECT to_regclass('{table}')")
+                for table in DEMAND_CONTRACT_TABLES
+            ]
+    except Exception:
+        return "unreachable"
+    if any(reg is None for reg in found):
+        return "not_migrated"
+    return "ok"
+
+
 async def _probe_postgres(db_manager, timeout_seconds: float) -> bool:
     """Ping ONLY PostgreSQL (the sole store that gates flow readiness) under a
     hard wall-clock. A hung InfluxDB/Timescale/Redis is irrelevant here and must
@@ -177,8 +205,10 @@ async def check_flow_readiness(
     if postgres_ok:
         pool = getattr(getattr(db_manager, "postgres", None), "pool", None)
         persistence_status = await _check_prediction_persistence(pool)
+        demand_persistence_status = await _check_demand_persistence(pool)
     else:
         persistence_status = "unreachable"
+        demand_persistence_status = "unreachable"
 
     checks = {
         "database": "ok" if postgres_ok else "unhealthy",
@@ -186,6 +216,7 @@ async def check_flow_readiness(
         "commandability_approval": approval_status,
         "prediction_service": service_status,
         "prediction_persistence": persistence_status,
+        "demand_persistence": demand_persistence_status,
     }
     ready = (
         postgres_ok
@@ -193,5 +224,6 @@ async def check_flow_readiness(
         and approval_status != "invalid"
         and service_status == "ok"
         and persistence_status == "ok"
+        and demand_persistence_status == "ok"
     )
     return ReadinessResult(ready, checks)

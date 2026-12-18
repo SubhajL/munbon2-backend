@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as FastApiPath
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
@@ -363,7 +363,9 @@ async def plan_from_stored_demands(
         try:
             stored = await store.get_version("demand", ref.logical_key, ref.version)
         except DemandStoreUnavailable as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503, detail="Demand store unavailable"
+            ) from exc
         if stored is None:
             raise HTTPException(
                 status_code=404,
@@ -671,20 +673,28 @@ async def submit_demand_records(
     except (DemandContractError, NodeIdError, DemandStoreError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DemandStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="Demand store unavailable") from exc
     return DemandSubmissionResponse(results=results)
 
 
 @router.get("/demands", response_model=CurrentRecordsResponse)
 async def current_demand_records(
+    response: Response,
     kind: Literal["demand", "allocation", "delivery"] = "demand",
+    limit: int = Query(default=500, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
     store=Depends(get_demand_store),
 ) -> CurrentRecordsResponse:
     """Latest version per logical key from one of the three contract stores."""
     try:
-        records = await store.current(kind)
+        records, total_count = await store.current_page(
+            kind, limit=limit, offset=offset
+        )
     except DemandStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="Demand store unavailable") from exc
+    has_more = (offset + len(records)) < total_count
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Has-More"] = "true" if has_more else "false"
     return CurrentRecordsResponse(
         kind=kind,
         records=[StoredRecordEnvelope(**record) for record in records],

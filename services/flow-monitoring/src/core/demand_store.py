@@ -170,6 +170,21 @@ class InMemoryDemandStore:
         require_known_kind(kind)
         return [deepcopy(history[-1]) for history in self._records[kind].values()]
 
+    async def current_page(
+        self, kind: str, *, limit: int = 500, offset: int = 0
+    ) -> tuple[list[dict], int]:
+        require_known_kind(kind)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise DemandStoreError("limit must be a positive integer")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise DemandStoreError("offset must be a non-negative integer")
+        ordered = sorted(self._records[kind].items(), key=lambda item: item[0])
+        total = len(ordered)
+        items = [
+            deepcopy(history[-1]) for _, history in ordered[offset : offset + limit]
+        ]
+        return items, total
+
     async def history(self, kind: str, logical_key: str) -> list[dict]:
         require_known_kind(kind)
         return deepcopy(self._records[kind].get(logical_key, []))

@@ -13,6 +13,7 @@ from schemas import (
     PaginationParams
 )
 from services.analytics_service import AnalyticsService
+from api.dependencies import get_db_manager
 from db import DatabaseManager
 from core.metrics import http_requests_total, http_request_duration_seconds
 
@@ -20,8 +21,9 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 # Dependency injection
-async def get_analytics_service():
-    db_manager = DatabaseManager()
+async def get_analytics_service(
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> AnalyticsService:
     return AnalyticsService(db_manager)
 
 

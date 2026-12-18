@@ -1,6 +1,6 @@
 from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 
 
 class Settings(BaseSettings):
@@ -14,10 +14,14 @@ class Settings(BaseSettings):
     gates_api_enabled: bool = Field(default=False, env="GATES_API_ENABLED")
 
     # Database Connections
-    influxdb_url: str = Field(..., env="INFLUXDB_URL")
-    influxdb_token: str = Field(..., env="INFLUXDB_TOKEN")
-    influxdb_org: str = Field(..., env="INFLUXDB_ORG")
-    influxdb_bucket: str = Field(..., env="INFLUXDB_BUCKET")
+    influxdb_enabled: bool = Field(default=False, env="INFLUXDB_ENABLED")
+    influxdb_url: Optional[str] = Field(default=None, env="INFLUXDB_URL")
+    influxdb_auth: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias=AliasChoices("INFLUXDB_TOKEN", "influxdb_token"),
+    )
+    influxdb_org: Optional[str] = Field(default=None, env="INFLUXDB_ORG")
+    influxdb_bucket: Optional[str] = Field(default=None, env="INFLUXDB_BUCKET")
 
     timescale_url: str = Field(..., env="TIMESCALE_URL")
     postgres_url: str = Field(..., env="POSTGRES_URL")
@@ -62,16 +66,63 @@ class Settings(BaseSettings):
 
     # API Settings
     api_prefix: str = Field(default="/api/v1", env="API_PREFIX")
-    cors_origins: str = Field(
-        default="http://localhost:3000,http://localhost:3001", env="CORS_ORIGINS"
+    cors_origins: str = Field(default="", env="CORS_ORIGINS")
+    flow_monitoring_internal_auth: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias="FLOW_MONITORING_INTERNAL_TOKEN",
     )
 
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=False,
         extra="ignore",
+        populate_by_name=True,
         protected_namespaces=("settings_",),
     )
+
+    @property
+    def influxdb_token(self) -> Optional[str]:
+        if self.influxdb_auth is None:
+            return None
+        return self.influxdb_auth.get_secret_value()
+
+    @field_validator("flow_monitoring_internal_auth", mode="before")
+    @classmethod
+    def _normalize_internal_auth(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            return value if value.get_secret_value().strip() else None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _validate_cors_origins(cls, value: str) -> str:
+        origins = [item.strip() for item in value.split(",") if item.strip()]
+        for origin in origins:
+            if origin == "*" or origin.lower() == "null":
+                raise ValueError("cors_origins must not contain wildcard '*' or 'null'")
+        return ",".join(origins)
+
+    @model_validator(mode="after")
+    def _validate_influxdb_config(self) -> "Settings":
+        if not self.influxdb_enabled:
+            return self
+        required = (
+            self.influxdb_url,
+            self.influxdb_token,
+            self.influxdb_org,
+            self.influxdb_bucket,
+        )
+        if any(not item or not item.strip() for item in required):
+            raise ValueError(
+                "INFLUXDB_URL, INFLUXDB_TOKEN, INFLUXDB_ORG, and INFLUXDB_BUCKET "
+                "are required when INFLUXDB_ENABLED=true"
+            )
+        return self
 
     @property
     def kafka_brokers_list(self) -> List[str]:
@@ -84,7 +135,11 @@ class Settings(BaseSettings):
         if not self.cors_origins:
             return []
         if isinstance(self.cors_origins, str):
-            return [origin.strip() for origin in self.cors_origins.split(",")]
+            return [
+                origin.strip()
+                for origin in self.cors_origins.split(",")
+                if origin.strip()
+            ]
         return self.cors_origins
 
 
