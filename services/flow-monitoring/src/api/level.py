@@ -6,15 +6,18 @@ import structlog
 
 from schemas import WaterLevel, APIResponse, FlowForecast
 from services.flow_service import FlowService as LevelService
+from api.dependencies import get_db_manager
 from db import DatabaseManager
+from db.influxdb_client import InfluxDBDisabledError
 from core.metrics import http_requests_total, http_request_duration_seconds
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 # Dependency injection
-async def get_level_service():
-    db_manager = DatabaseManager()
+async def get_level_service(
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> LevelService:
     return LevelService(db_manager)
 
 
@@ -39,6 +42,15 @@ async def get_current_levels(
                 message="Current water levels retrieved successfully"
             )
             
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/level/current",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to get current levels", error=str(e))
             http_requests_total.labels(
@@ -71,6 +83,15 @@ async def get_level_forecast(
                 message=f"{horizon_hours}-hour forecasts retrieved successfully"
             )
             
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/level/forecast",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to get level forecast", error=str(e))
             http_requests_total.labels(

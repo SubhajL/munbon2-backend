@@ -13,6 +13,7 @@ from schemas import (
     PaginationParams
 )
 from services.sensor_service import SensorService
+from api.dependencies import get_db_manager
 from db import DatabaseManager
 from core.metrics import http_requests_total, http_request_duration_seconds
 
@@ -20,8 +21,9 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 # Dependency injection
-async def get_sensor_service():
-    db_manager = DatabaseManager()
+async def get_sensor_service(
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> SensorService:
     return SensorService(db_manager)
 
 

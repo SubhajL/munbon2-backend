@@ -24,9 +24,7 @@ from core.prediction_repository import (
     PREDICTION_ENGINE_REQUEST_KEY,
     PREDICTION_RUN_IDENTITY_VERSION_V2,
     PredictionArtifactCorrupt,
-
     PredictionArtifactRecord,
-
     PredictionRunRecord,
     canonical_json_bytes,
     prediction_run_id_for,
@@ -142,9 +140,10 @@ async def migrated_pool(test_pg_kwargs: dict):
     try:
         for migration_id in _MIGRATION_IDS:
             result = await apply_migration(conn, migration_id)
-            assert result in ("applied", "already-applied"), (
-                f"apply {migration_id} returned {result}"
-            )
+            assert result in (
+                "applied",
+                "already-applied",
+            ), f"apply {migration_id} returned {result}"
     finally:
         await conn.close()
 
@@ -294,8 +293,11 @@ def _prediction_run_v2(
         PREDICTION_ENGINE_REQUEST_KEY: {
             key: descriptor[key]
             for key in (
-                "schema_version", "engine_id", "semantic_contract_version",
-                "build_digest", "content_hash",
+                "schema_version",
+                "engine_id",
+                "semantic_contract_version",
+                "build_digest",
+                "content_hash",
             )
         },
     }
@@ -340,7 +342,9 @@ def _prediction_run_v2(
 
 @pytest.mark.asyncio
 class TestMigrationApplyRollbackReapply:
-    async def test_migration_apply_rollback_reapply_is_clean(self, test_pg_kwargs: dict):
+    async def test_migration_apply_rollback_reapply_is_clean(
+        self, test_pg_kwargs: dict
+    ):
         async with migrated_pool(test_pg_kwargs) as fresh_database:
             """Round-trip: apply -> rollback -> reapply creates clean tables."""
             assert fresh_database is not None
@@ -348,7 +352,9 @@ class TestMigrationApplyRollbackReapply:
 
 @pytest.mark.asyncio
 class TestPredictionRepositoryRoundTrip:
-    async def test_prediction_repository_round_trips_exact_bytes(self, test_pg_kwargs: dict):
+    async def test_prediction_repository_round_trips_exact_bytes(
+        self, test_pg_kwargs: dict
+    ):
         async with migrated_pool(test_pg_kwargs) as pool:
             repo = PostgresPredictionRepository(pool)
             run = _prediction_run()
@@ -368,15 +374,22 @@ class TestPredictionRepositoryRoundTrip:
             assert loaded.artifact.compressed_payload == run.artifact.compressed_payload
             assert loaded.artifact.encoding == "canonical-json+zlib"
             assert loaded.artifact.encoding_version == 1
-            assert loaded.artifact.uncompressed_size_bytes == run.artifact.uncompressed_size_bytes
+            assert (
+                loaded.artifact.uncompressed_size_bytes
+                == run.artifact.uncompressed_size_bytes
+            )
 
             # Member summaries survive round-trip
             assert len(loaded.member_summaries) == 3
             assert [s["member"] for s in loaded.member_summaries] == [
-                "lower", "nominal", "upper"
+                "lower",
+                "nominal",
+                "upper",
             ]
 
-    async def test_prediction_replay_converges_on_one_immutable_row(self, test_pg_kwargs: dict):
+    async def test_prediction_replay_converges_on_one_immutable_row(
+        self, test_pg_kwargs: dict
+    ):
         async with migrated_pool(test_pg_kwargs) as pool:
             repo = PostgresPredictionRepository(pool)
             run = _prediction_run()
@@ -429,7 +442,9 @@ class TestPredictionRepositoryRoundTrip:
 
 @pytest.mark.asyncio
 class TestPredictionAtomicity:
-    async def test_prediction_commit_is_atomic_with_artifact(self, test_pg_kwargs: dict):
+    async def test_prediction_commit_is_atomic_with_artifact(
+        self, test_pg_kwargs: dict
+    ):
         async with migrated_pool(test_pg_kwargs) as fresh_database:
             """Inserting a header without its matching artifact must fail at commit
             because the deferred FK raises — neither row should persist."""
@@ -476,9 +491,9 @@ class TestPredictionAtomicity:
                 "WHERE prediction_run_id = $1",
                 run.prediction_run_id,
             )
-            assert header is None, (
-                "header should not persist with FK-violated artifact hash"
-            )
+            assert (
+                header is None
+            ), "header should not persist with FK-violated artifact hash"
 
 
 @pytest.mark.asyncio
@@ -502,12 +517,8 @@ class TestConcurrentPersistence:
             fresh_count = sum(1 for _, replayed in results if not replayed)
             replay_count = sum(1 for _, replayed in results if replayed)
 
-            assert fresh_count == 1, (
-                "expected exactly 1 fresh insert, got fresh_count"
-            )
-            assert replay_count == len(results) - 1, (
-                "expected rest to be replays"
-            )
+            assert fresh_count == 1, "expected exactly 1 fresh insert, got fresh_count"
+            assert replay_count == len(results) - 1, "expected rest to be replays"
 
             # All returned records must have the same id
             run_ids = {record.prediction_run_id for record, _ in results}
@@ -525,7 +536,9 @@ class TestConcurrentPersistence:
 
 @pytest.mark.asyncio
 class TestCreatePredictionRepositoryIfMigrated:
-    async def test_probe_returns_repository_when_tables_exist(self, test_pg_kwargs: dict):
+    async def test_probe_returns_repository_when_tables_exist(
+        self, test_pg_kwargs: dict
+    ):
         async with migrated_pool(test_pg_kwargs) as fresh_database:
             repo = await create_prediction_repository_if_migrated(fresh_database)
             assert repo is not None
@@ -549,9 +562,7 @@ class TestCreatePredictionRepositoryIfMigrated:
             pool = await asyncpg.create_pool(**test_pg_kwargs)
             try:
                 result = await create_prediction_repository_if_migrated(pool)
-                assert result is None, (
-                    "probe must return None when tables are missing"
-                )
+                assert result is None, "probe must return None when tables are missing"
             finally:
                 await pool.close()
         finally:
@@ -699,3 +710,45 @@ class TestEngineIdentityV2Migration:
                 await rollback_migration(rollback_conn, migration_id)
         finally:
             await rollback_conn.close()
+
+
+class TestDemandContractMigrationPostgres:
+    """S4: 0003_demand_contract_tables creates ros_gis demand tables safely and
+    refuses rollback while any demand contract rows exist."""
+
+    async def test_0003_apply_refuses_rollback_with_rows_and_rolls_back_empty(
+        self, test_pg_kwargs: dict
+    ):
+        conn = await asyncpg.connect(**test_pg_kwargs)
+        await _ensure_schema_registry(conn)
+        try:
+            await apply_migration(conn, "0003_demand_contract_tables")
+            await conn.execute(
+                "INSERT INTO ros_gis.demand_records "
+                "(logical_key, version, idempotency_key, content_hash, record) "
+                "VALUES ($1, $2, $3, $4, $5::jsonb)",
+                "section|S1|t1|t2|ros|svc",
+                1,
+                "idem-0003-test",
+                "a" * 64,
+                "{}",
+            )
+            with pytest.raises(asyncpg.PostgresError, match="cannot roll back 0003"):
+                await rollback_migration(conn, "0003_demand_contract_tables")
+            await conn.execute(
+                "DELETE FROM ros_gis.demand_records WHERE idempotency_key = $1",
+                "idem-0003-test",
+            )
+            assert (
+                await rollback_migration(conn, "0003_demand_contract_tables")
+                == "rolled-back"
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT schema_name FROM information_schema.schemata "
+                    "WHERE schema_name = 'ros_gis'"
+                )
+                == "ros_gis"
+            )
+        finally:
+            await conn.close()

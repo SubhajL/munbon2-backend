@@ -462,6 +462,8 @@ class DualModeGateController:
     
     async def _get_gate_measurements(self, gate_id: str) -> Dict[str, float]:
         """Get current measurements for a gate"""
+        if not getattr(self.db_manager, "influxdb_enabled", False):
+            return {}
         try:
             # Get from InfluxDB
             influx = self.db_manager.influxdb

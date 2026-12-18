@@ -15,8 +15,8 @@ class AnalyticsService:
     until real data sources are integrated.
     """
 
-    def __init__(self, db_manager: Optional[DatabaseManager] = None):
-        self.db = db_manager or DatabaseManager()
+    def __init__(self, db_manager: DatabaseManager):
+        self.db = db_manager
 
     async def calculate_efficiency_metrics(
         self,

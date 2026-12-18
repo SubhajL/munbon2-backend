@@ -14,15 +14,18 @@ from schemas import (
     ErrorResponse
 )
 from services.flow_service import FlowService
+from api.dependencies import get_db_manager
 from db import DatabaseManager
+from db.influxdb_client import InfluxDBDisabledError
 from core.metrics import http_requests_total, http_request_duration_seconds
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 # Dependency injection
-async def get_flow_service():
-    db_manager = DatabaseManager()
+async def get_flow_service(
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> FlowService:
     return FlowService(db_manager)
 
 
@@ -47,6 +50,15 @@ async def get_realtime_flow(
                 message="Real-time flow data retrieved successfully"
             )
             
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/flow/realtime",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to get real-time flow", error=str(e))
             http_requests_total.labels(
@@ -139,6 +151,15 @@ async def ingest_flow_data(
                 status="400"
             ).inc()
             raise HTTPException(status_code=400, detail=str(e))
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="POST",
+                endpoint="/flow/ingest",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to ingest flow data", error=str(e))
             http_requests_total.labels(
@@ -181,6 +202,15 @@ async def get_latest_reading(
             
         except HTTPException:
             raise
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/flow/latest",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to get latest reading", error=str(e))
             http_requests_total.labels(
@@ -232,6 +262,15 @@ async def get_flow_statistics(
                 status="400"
             ).inc()
             raise HTTPException(status_code=400, detail=str(e))
+        except InfluxDBDisabledError:
+            http_requests_total.labels(
+                method="GET",
+                endpoint="/flow/statistics",
+                status="503"
+            ).inc()
+            raise HTTPException(
+                status_code=503, detail="Time-series store (InfluxDB) is disabled"
+            )
         except Exception as e:
             logger.error("Failed to get flow statistics", error=str(e))
             http_requests_total.labels(

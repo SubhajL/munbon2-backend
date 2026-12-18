@@ -996,10 +996,21 @@ def test_manual_ros_wrapper_enables_only_manual_production_on_loopback():
         and "--port 3047" in wrapper
         and "ALLOW_MACHINE_COMMANDS=false" in wrapper
         and "DAILY_REQUIREMENT_MANUAL_TOKEN" in wrapper
+        and "FLOW_MONITORING_INTERNAL_TOKEN" in wrapper
         and "local-secrets.env" in wrapper
         and 'PYTHONPATH="${SERVICE_ROOT}/src"' in wrapper
         and "src.main:app" in wrapper
     )
+
+
+def test_bootstrap_provisions_and_wires_flow_monitoring_internal_auth():
+    body = (LOCAL_DIR / "bootstrap-linux.sh").read_text(encoding="utf-8")
+    assert "FLOW_MONITORING_INTERNAL_TOKEN" in body
+    for env_name in ("flow.env", "scheduler.env", "ros.env", "bff.env"):
+        block = body.split(f'cat > "${{RUNTIME_ENV_DIR}}/{env_name}" <<EOF\n', 1)[
+            1
+        ].split("\nEOF", 1)[0]
+        assert "FLOW_MONITORING_INTERNAL_TOKEN" in block, env_name
 
 
 def test_write_browser_runner_covers_create_conflict_retry_and_outage():

@@ -3,13 +3,15 @@ import os
 
 import structlog
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from typing import Optional
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from prometheus_client import make_asgi_app
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from config import settings
 from api import router as api_router
+from api.auth import require_flow_internal_auth
 from api import gates as gates_api
 from api import control as control_api
 from api import hydraulics as hydraulics_api
@@ -111,6 +113,8 @@ async def lifespan(app: FastAPI):
     try:
         # Initialize database connections
         await db_manager.connect_all()
+        app.state.db_manager = db_manager
+        app.state.flow_monitoring_internal_auth = settings.flow_monitoring_internal_auth
         logger.info("Database connections established")
 
         # Canonical configs, anchored to this file (the old cwd-relative paths only
@@ -256,13 +260,11 @@ async def lifespan(app: FastAPI):
         )
         logger.info("Static all-zone design-profile service initialized")
 
-        # Wave 2.4: append-only versioned demand/allocation/delivery stores behind
-        # /api/v1/control/demands. ensure_schema is idempotent; a failure here
-        # aborts startup — booting without the contract store would fail open.
+        # Wave 2.4: migration-owned append-only demand/allocation/delivery stores
+        # behind /api/v1/control/demands (0003_demand_contract_tables).
         demand_store = PostgresDemandStore(db_manager.postgres.pool)
-        await demand_store.ensure_schema()
         control_api.demand_store = demand_store
-        logger.info("Demand contract store initialized (append-only, ros_gis)")
+        logger.info("Demand contract store initialized (migration-owned, ros_gis)")
 
         # PR 4.1: prediction persistence is MIGRATION-OWNED — no ensure_schema
         # here. Until `python migrations/migrate.py apply
@@ -299,7 +301,7 @@ async def lifespan(app: FastAPI):
         if settings.kafka_brokers:
             from services.kafka_consumer import KafkaConsumerService
 
-            kafka_consumer = KafkaConsumerService()
+            kafka_consumer = KafkaConsumerService(db_manager)
             asyncio.create_task(kafka_consumer.start())
             logger.info("Kafka consumer started")
         else:
@@ -321,10 +323,21 @@ async def lifespan(app: FastAPI):
             await kafka_consumer.stop()
 
         # Close database connections
+        app.state.db_manager = None
         await db_manager.disconnect_all()
 
         logger.info("Cleanup completed")
 
+
+def _docs_urls(
+    environment: str,
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    if environment.strip().lower() == "development":
+        return ("/docs", "/redoc", "/openapi.json")
+    return (None, None, None)
+
+
+_docs_url, _redoc_url, _openapi_url = _docs_urls(settings.environment)
 
 # Create FastAPI application
 app = FastAPI(
@@ -335,23 +348,49 @@ app = FastAPI(
     ),
     version="1.0.0",
     lifespan=lifespan,
+    docs_url=_docs_url,
+    redoc_url=_redoc_url,
+    openapi_url=_openapi_url,
 )
+
+
+@app.middleware("http")
+async def _enforce_no_store_on_protected_paths(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path not in {"/health", "/ready"}:
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=bool(settings.cors_origins_list),
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Munbon-Internal-Token"],
 )
 
-# Include API routes
-app.include_router(api_router, prefix=settings.api_prefix)
+# Include API routes (fail-closed S2S internal auth on all /api/v1/* endpoints)
+app.include_router(
+    api_router,
+    prefix=settings.api_prefix,
+    dependencies=[Depends(require_flow_internal_auth)],
+)
 
-# Add Prometheus metrics endpoint
-metrics_app = make_asgi_app()
-app.mount("/metrics", metrics_app)
+
+@app.get(
+    "/metrics",
+    dependencies=[Depends(require_flow_internal_auth)],
+    include_in_schema=False,
+)
+async def metrics_endpoint():
+    """Prometheus metrics endpoint (protected by S2S auth)."""
+    return Response(
+        content=generate_latest(),
+        media_type=CONTENT_TYPE_LATEST,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/health")
@@ -383,7 +422,7 @@ async def readiness_check():
     return body
 
 
-@app.get("/")
+@app.get("/", dependencies=[Depends(require_flow_internal_auth)])
 async def root():
     """Root endpoint"""
     return {

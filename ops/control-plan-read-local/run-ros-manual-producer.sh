@@ -17,6 +17,11 @@ if [[ -z "${DAILY_REQUIREMENT_MANUAL_TOKEN:-}" ]]; then
   echo "FAIL ros_manual_token" >&2
   exit 1
 fi
+_flow_auth_var="FLOW_MONITORING_INTERNAL_TOKEN"
+if [[ -z "${!_flow_auth_var:-}" ]]; then
+  echo "FAIL ros_flow_internal_auth" >&2
+  exit 1
+fi
 
 export DAILY_REQUIREMENT_ENABLED=true
 export DAILY_REQUIREMENT_STARTUP_CATCHUP_ENABLED=false

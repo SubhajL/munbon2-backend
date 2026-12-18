@@ -38,10 +38,19 @@ def _release(*, commandable=False, evidence=EvidenceClass.ENGINEERING_PRIOR):
 
 # --- fake asyncpg pool ------------------------------------------------------
 class _FakeConn:
-    def __init__(self, *, tables_present, registry, applied_rows, fail=False):
+    def __init__(
+        self,
+        *,
+        tables_present,
+        registry,
+        applied_rows,
+        demand_tables_present=True,
+        fail=False,
+    ):
         self._tables_present = tables_present
         self._registry = registry
         self._applied_rows = applied_rows
+        self._demand_tables_present = demand_tables_present
         self._fail = fail
 
     async def __aenter__(self):
@@ -61,6 +70,14 @@ class _FakeConn:
             )
         if "schema_migrations" in sql:
             return "flow_monitoring.schema_migrations" if self._registry else None
+        for table in (
+            "ros_gis.demand_records",
+            "ros_gis.allocation_records",
+            "ros_gis.delivery_observations",
+            "ros_gis.contract_idempotency_keys",
+        ):
+            if table in sql:
+                return table if self._demand_tables_present else None
         return None
 
     async def fetch(self, sql):
@@ -179,6 +196,7 @@ class TestCheckFlowReadiness:
             "commandability_approval": "unconfigured",
             "prediction_service": "ok",
             "prediction_persistence": "ok",
+            "demand_persistence": "ok",
         }
 
     @pytest.mark.asyncio
@@ -242,6 +260,25 @@ class TestCheckFlowReadiness:
         assert result.ready is False
         assert result.checks["database"] == "unhealthy"
         assert result.checks["prediction_persistence"] == "unreachable"
+        assert result.checks["demand_persistence"] == "unreachable"
+
+    @pytest.mark.asyncio
+    async def test_not_ready_when_demand_contract_tables_absent(self):
+        conn = _FakeConn(
+            tables_present=True,
+            registry=True,
+            applied_rows=[
+                {"migration_id": mid, "checksum": cs}
+                for mid, cs in _real_tracked().items()
+            ],
+            demand_tables_present=False,
+        )
+        result = await check_flow_readiness(
+            _app(release=_release()), _db_manager(pool_conn=conn)
+        )
+        assert result.ready is False
+        assert result.checks["prediction_persistence"] == "ok"
+        assert result.checks["demand_persistence"] == "not_migrated"
 
     @pytest.mark.asyncio
     async def test_db_error_never_leaks_exception_text(self):
@@ -254,6 +291,7 @@ class TestCheckFlowReadiness:
         assert "10.0.0.9" not in blob
         assert "password" not in blob
         assert result.checks["prediction_persistence"] == "unreachable"
+        assert result.checks["demand_persistence"] == "unreachable"
 
     # FIX 5 (MEDIUM): only PostgreSQL gates readiness. A hung InfluxDB/Timescale/
     # Redis (i.e. a hanging multi-store check_health) must NOT block a healthy-PG
@@ -281,6 +319,7 @@ class TestCheckFlowReadiness:
         assert result.ready is False
         assert result.checks["database"] == "unhealthy"
         assert result.checks["prediction_persistence"] == "unreachable"
+        assert result.checks["demand_persistence"] == "unreachable"
         assert elapsed < 2.0
 
     # FIX 4 (MEDIUM): an unreadable tracked migration file fails closed as a safe

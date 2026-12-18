@@ -15,9 +15,9 @@ logger = structlog.get_logger()
 class KafkaConsumerService:
     """Kafka consumer for sensor data streams"""
     
-    def __init__(self):
+    def __init__(self, db_manager: DatabaseManager):
         self.consumer: AIOKafkaConsumer = None
-        self.db_manager = DatabaseManager()
+        self.db_manager = db_manager
         self.batch_processor = BatchProcessor()
         self.running = False
     
@@ -137,8 +137,9 @@ class BatchProcessor:
     async def process_batch(self, batch: List[Dict[str, Any]], db_manager: DatabaseManager) -> None:
         """Process a batch of sensor readings"""
         try:
-            # Write to InfluxDB for real-time data
-            await db_manager.influxdb.write_flow_data(batch)
+            # Write to InfluxDB for real-time data when enabled
+            if getattr(db_manager, "influxdb_enabled", False):
+                await db_manager.influxdb.write_flow_data(batch)
             
             # Update Redis cache with latest values
             await self._update_cache(batch, db_manager)

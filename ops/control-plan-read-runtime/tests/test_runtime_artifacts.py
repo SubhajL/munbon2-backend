@@ -46,6 +46,7 @@ def test_wrappers_bind_exact_loopback_ports_and_run_migrations_before_start():
         body = _text(wrapper)
         port = expected[wrapper.name]
         assert f"--host 127.0.0.1 --port {port}" in body
+        assert "FLOW_MONITORING_INTERNAL_TOKEN" in body
         assert body.index("migration") < body.index("uvicorn")
         subprocess.run(["bash", "-n", str(wrapper)], check=True)
 
@@ -121,6 +122,7 @@ def test_readme_names_capacity_backout_env_permissions_and_bearer_proof():
         "verify_bearer.py",
         "pm2 stop flow-monitoring scheduler ros-gis-integration bff-water-planning",
         "POSTGRES_URL",
+        "FLOW_MONITORING_INTERNAL_TOKEN",
         "REQUIREMENT_SOURCE_POSTGRES_URL",
         "MUNBON_EXPECTED_JWT_AUDIENCE='munbon-services'",
     ):

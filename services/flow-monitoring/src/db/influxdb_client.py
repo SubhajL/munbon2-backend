@@ -11,6 +11,10 @@ from core.metrics import db_operations_total, db_operation_duration_seconds
 logger = structlog.get_logger()
 
 
+class InfluxDBDisabledError(RuntimeError):
+    """Raised when InfluxDB is queried or written while disabled/disconnected."""
+
+
 class InfluxDBClient:
     """Async InfluxDB client for time-series data"""
     
@@ -46,8 +50,14 @@ class InfluxDBClient:
         if self.client:
             await self.client.close()
     
+    def _require_connected(self) -> None:
+        if self.client is None:
+            raise InfluxDBDisabledError("Time-series store (InfluxDB) is disabled")
+
     async def ping(self) -> bool:
         """Check if InfluxDB is reachable"""
+        if self.client is None:
+            return False
         try:
             ready = await self.client.ping()
             return ready
@@ -57,6 +67,7 @@ class InfluxDBClient:
     
     async def write_flow_data(self, data: List[Dict[str, Any]]) -> None:
         """Write flow sensor data to InfluxDB"""
+        self._require_connected()
         with db_operation_duration_seconds.labels(operation="write", database="influxdb").time():
             try:
                 points = []
@@ -97,6 +108,7 @@ class InfluxDBClient:
         interval: str = "1m"
     ) -> List[Dict[str, Any]]:
         """Query flow data with aggregation"""
+        self._require_connected()
         with db_operation_duration_seconds.labels(operation="query", database="influxdb").time():
             try:
                 query = f'''
@@ -131,6 +143,7 @@ class InfluxDBClient:
     
     async def get_latest_readings(self, location_ids: List[str]) -> Dict[str, Any]:
         """Get latest readings for multiple locations"""
+        self._require_connected()
         with db_operation_duration_seconds.labels(operation="query", database="influxdb").time():
             try:
                 location_filter = " or ".join([f'r["location_id"] == "{loc}"' for loc in location_ids])

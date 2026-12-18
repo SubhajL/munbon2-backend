@@ -19,6 +19,7 @@ const REQUIRED_ENV: Record<string, string> = {
   JWT_AUDIENCE: 'munbon-scheduler',
   JWT_CLAIM_POLICY_MODE: 'strict',
   INFLUXDB_TOKEN: '__REDACTED__',
+  FLOW_MONITORING_INTERNAL_TOKEN: '__REDACTED__',
 };
 
 function withEnvs(values: Record<string, string | undefined>, run: () => void): void {
@@ -132,6 +133,35 @@ describe('build-irrigation-config', () => {
     it('passes the host INFLUXDB_TOKEN to flow-monitoring unchanged', () => {
       const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
       expect(flow?.env?.INFLUXDB_TOKEN).toBe(REQUIRED_ENV.INFLUXDB_TOKEN);
+      expect(flow?.env?.INFLUXDB_ENABLED).toBe('false');
+      expect(flow?.env?.ENVIRONMENT).toBe('production');
+    });
+
+    it.each([undefined, '', '   '])(
+      'requires FLOW_MONITORING_INTERNAL_TOKEN from the host environment (value %j throws)',
+      value => {
+        withEnv('FLOW_MONITORING_INTERNAL_TOKEN', value, () => {
+          expect(() => getIrrigationProcesses()).toThrow(
+            /FLOW_MONITORING_INTERNAL_TOKEN must be set/,
+          );
+        });
+      },
+    );
+
+    it('passes FLOW_MONITORING_INTERNAL_TOKEN consistently across all irrigation control-plane processes', () => {
+      const processes = getIrrigationProcesses();
+      for (const name of [
+        'flow-monitoring',
+        'scheduler',
+        'scheduler-control-dispatch',
+        'bff-water-planning',
+        'ros-gis-integration',
+      ]) {
+        const proc = processes.find(p => p.name === name);
+        expect(proc?.env?.FLOW_MONITORING_INTERNAL_TOKEN).toBe(
+          REQUIRED_ENV.FLOW_MONITORING_INTERNAL_TOKEN,
+        );
+      }
     });
 
     it('derives awd-control TIMESCALE_HOST and POSTGRES_HOST from the required URLs', () => {
