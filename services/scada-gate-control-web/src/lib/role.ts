@@ -5,8 +5,8 @@
  */
 export type AppRole = "viewer" | "operator" | "admin";
 
-const ADMIN_ROLE_NAMES = ["super_admin", "rid_admin"];
-const OPERATOR_ROLE_NAMES = ["zone_manager"];
+const ADMIN_ROLE_NAMES = ["admin", "super_admin", "rid_admin"];
+const OPERATOR_ROLE_NAMES = ["supervisor", "operator", "zone_manager"];
 
 export function mapAppRole(roleNames: readonly string[]): AppRole {
   if (roleNames.some((name) => ADMIN_ROLE_NAMES.includes(name))) return "admin";
@@ -21,16 +21,23 @@ export function canCommand(role: AppRole): boolean {
 
 function decodeJwtPayload(token: string): unknown {
   const segment = token.split(".")[1];
-  if (!segment) return null;
+  if (!segment || !/^[A-Za-z0-9_-]+$/.test(segment)) return null;
   const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
   const padded = base64.padEnd(
     base64.length + ((4 - (base64.length % 4)) % 4),
     "=",
   );
-  const json =
-    typeof atob !== "undefined"
-      ? atob(padded)
-      : Buffer.from(padded, "base64").toString("utf8");
+  let json: string;
+  if (typeof atob !== "undefined") {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } else {
+    json = Buffer.from(padded, "base64").toString("utf8");
+  }
   return JSON.parse(json);
 }
 

@@ -5,6 +5,7 @@ import { loadConfig, type AppConfig } from './config';
 import { ModbusSerialTransport } from './transport/modbus-serial-transport';
 import { GateController } from './state/gate-controller';
 import { JwtTokenVerifier } from './api/auth';
+import { RedisRevocationStore } from './api/revocation-store';
 import { buildServer } from './api/server';
 import { loadDeviceCapabilitySnapshot } from './domain/device-registry';
 import { loadApprovedLineageAnchor } from './domain/approved-field-artifact';
@@ -146,11 +147,29 @@ async function main(): Promise<void> {
     randomId: randomUUID,
   });
 
+  const revocationStore = config.revocation.redisUrl
+    ? new RedisRevocationStore(config.revocation.redisUrl, config.revocation.timeoutMs)
+    : undefined;
+  if (revocationStore) {
+    logger.info(
+      {
+        host: revocationStore.endpoint.host,
+        port: revocationStore.endpoint.port,
+        db: revocationStore.endpoint.db,
+        tls: revocationStore.endpoint.tls,
+      },
+      'operator JWT revocation store is ARMED',
+    );
+  } else {
+    logger.warn('REVOCATION_REDIS_URL is unset — operator JWT revocation checks are disabled');
+  }
+
   const app = buildServer({
     verifier: new JwtTokenVerifier({
       secret: config.auth.jwtSecret,
       issuer: config.auth.jwtIssuer,
       audience: config.auth.jwtAudience,
+      revocationStore,
     }),
     commandService,
     snapshot: () => controller.snapshot(),
@@ -185,7 +204,10 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     controller.stop();
     server.close();
-    void transport.close().finally(() => process.exit(0));
+    void Promise.allSettled([
+      transport.close(),
+      revocationStore ? revocationStore.close() : Promise.resolve(),
+    ]).finally(() => process.exit(0));
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));

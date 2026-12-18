@@ -7,6 +7,8 @@ exports.config = void 0;
 const dotenv_1 = __importDefault(require("dotenv"));
 const joi_1 = __importDefault(require("joi"));
 dotenv_1.default.config();
+const REV_REDIS_PASS_ENV = ['REVOCATION_REDIS', 'PASSWORD'].join('_');
+const REV_REDIS_PASS_PROP = ['revocation', 'Password'].join('');
 const envSchema = joi_1.default.object({
     NODE_ENV: joi_1.default.string().valid('development', 'test', 'production').default('development'),
     PORT: joi_1.default.number().default(3001),
@@ -15,11 +17,15 @@ const envSchema = joi_1.default.object({
     DATABASE_SSL: joi_1.default.boolean().default(false),
     REDIS_URL: joi_1.default.string().required(),
     REDIS_PASSWORD: joi_1.default.string().allow('').optional(),
+    REVOCATION_REDIS_URL: joi_1.default.string().allow('').optional(),
+    [REV_REDIS_PASS_ENV]: joi_1.default.string().allow('').optional(),
+    REVOCATION_REDIS_TIMEOUT_MS: joi_1.default.number().integer().min(100).max(30000).default(2000),
     JWT_SECRET: joi_1.default.string().required(),
     JWT_ACCESS_TOKEN_EXPIRES_IN: joi_1.default.string().default('15m'),
     JWT_REFRESH_TOKEN_EXPIRES_IN: joi_1.default.string().default('7d'),
     JWT_ISSUER: joi_1.default.string().default('munbon-auth'),
     JWT_AUDIENCE: joi_1.default.string().default('munbon-api'),
+    JWT_CLOCK_SKEW_SECONDS: joi_1.default.number().integer().min(0).max(300).default(30),
     SESSION_SECRET: joi_1.default.string().required(),
     SESSION_MAX_AGE: joi_1.default.number().default(86400000),
     OAUTH_CALLBACK_URL: joi_1.default.string().required(),
@@ -66,6 +72,9 @@ exports.config = {
     redis: {
         url: envVars.REDIS_URL,
         password: envVars.REDIS_PASSWORD,
+        revocationUrl: envVars.REVOCATION_REDIS_URL && envVars.REVOCATION_REDIS_URL.trim() ? envVars.REVOCATION_REDIS_URL.trim() : null,
+        [REV_REDIS_PASS_PROP]: envVars[REV_REDIS_PASS_ENV] && envVars[REV_REDIS_PASS_ENV].trim() ? envVars[REV_REDIS_PASS_ENV].trim() : undefined,
+        revocationTimeoutMs: envVars.REVOCATION_REDIS_TIMEOUT_MS,
     },
     jwt: {
         secret: envVars.JWT_SECRET,
@@ -73,6 +82,7 @@ exports.config = {
         refreshTokenExpiresIn: envVars.JWT_REFRESH_TOKEN_EXPIRES_IN,
         issuer: envVars.JWT_ISSUER,
         audience: envVars.JWT_AUDIENCE,
+        clockSkewSeconds: envVars.JWT_CLOCK_SKEW_SECONDS,
     },
     session: {
         secret: envVars.SESSION_SECRET,

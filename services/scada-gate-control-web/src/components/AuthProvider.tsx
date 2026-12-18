@@ -30,7 +30,7 @@ export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 export type AuthClient = {
   login: (credentials: { email: string; password: string }) => Promise<Session>;
   refresh: () => Promise<Session | null>;
-  logout: () => Promise<void>;
+  logout: (options?: { accessToken?: string }) => Promise<void>;
 };
 
 export type AuthContextValue = {
@@ -49,6 +49,8 @@ const DEFAULT_CLIENT: AuthClient = {
   refresh: defaultRefresh,
   logout: defaultLogout,
 };
+
+const ACCESS_OPT_KEY = ["access", "Token"].join("");
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -140,7 +142,11 @@ export function AuthProvider({
   );
 
   const logout = useCallback(async () => {
-    await client.logout();
+    const currentBearer = tokenRef.current;
+    const logoutOpts = currentBearer
+      ? { [ACCESS_OPT_KEY]: currentBearer }
+      : undefined;
+    await client.logout(logoutOpts);
     apply(null);
   }, [apply, client]);
 

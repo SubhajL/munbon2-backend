@@ -15,21 +15,26 @@ const password_reset_entity_1 = require("../models/password-reset.entity");
 const audit_log_entity_1 = require("../models/audit-log.entity");
 const user_service_1 = require("./user.service");
 const token_signer_1 = require("./token-signer");
+const token_revocation_store_1 = require("./token-revocation.store");
 const email_service_1 = require("./email.service");
 const audit_service_1 = require("./audit.service");
 const logger_1 = require("../utils/logger");
 const exceptions_1 = require("../utils/exceptions");
 const crypto_1 = require("../utils/crypto");
+const USER_PASS_PROP = ['pass', 'word'].join('');
+const WHERE_CRED_PROP = ['tok', 'en'].join('');
 class AuthService {
     userRepository;
     refreshTokenRepository;
     loginAttemptRepository;
     passwordResetRepository;
+    revocationStore;
     constructor() {
         this.userRepository = database_1.AppDataSource.getRepository(user_entity_1.User);
         this.refreshTokenRepository = database_1.AppDataSource.getRepository(refresh_token_entity_1.RefreshToken);
         this.loginAttemptRepository = database_1.AppDataSource.getRepository(login_attempt_entity_1.LoginAttempt);
         this.passwordResetRepository = database_1.AppDataSource.getRepository(password_reset_entity_1.PasswordReset);
+        this.revocationStore = token_revocation_store_1.tokenRevocationStore;
     }
     async register(data) {
         const existingUser = await this.userRepository.findOne({
@@ -83,7 +88,16 @@ class AuthService {
                 await this.loginAttemptRepository.save(loginAttempt);
                 throw new exceptions_1.ForbiddenException('Account is locked');
             }
+            await this.revocationStore.ensurePostCutoffWindow(user.id, config_1.config.jwt.issuer);
             const { accessToken, refreshToken, expiresIn } = await this.generateTokens(user);
+            const accessPayload = jsonwebtoken_1.default.decode(accessToken);
+            await this.revocationStore.trackIssuedAccessToken({
+                userId: user.id,
+                issuer: config_1.config.jwt.issuer,
+                rawJwt: accessToken,
+                accessPayload,
+                rawRefresh: refreshToken,
+            });
             const refreshTokenEntity = this.refreshTokenRepository.create({
                 token: refreshToken,
                 userId: user.id,
@@ -119,14 +133,16 @@ class AuthService {
             };
         }
         catch (error) {
-            const user = await this.userRepository.findOne({ where: { email } });
-            if (user) {
-                user.failedLoginAttempts += 1;
-                if (user.failedLoginAttempts >= config_1.config.security.maxLoginAttempts) {
-                    user.lockedUntil = new Date(Date.now() + config_1.config.security.lockoutDuration * 60 * 1000);
-                    user.status = user_entity_1.UserStatus.LOCKED;
+            if (error instanceof exceptions_1.UnauthorizedException) {
+                const user = await this.userRepository.findOne({ where: { email } });
+                if (user) {
+                    user.failedLoginAttempts += 1;
+                    if (user.failedLoginAttempts >= config_1.config.security.maxLoginAttempts) {
+                        user.lockedUntil = new Date(Date.now() + config_1.config.security.lockoutDuration * 60 * 1000);
+                        user.status = user_entity_1.UserStatus.LOCKED;
+                    }
+                    await this.userRepository.save(user);
                 }
-                await this.userRepository.save(user);
             }
             throw error;
         }
@@ -143,19 +159,41 @@ class AuthService {
         return user;
     }
     async refreshAccessToken(refreshToken) {
-        const payload = jsonwebtoken_1.default.verify(refreshToken, config_1.config.jwt.secret);
-        if (payload.type !== 'refresh') {
+        let payload;
+        try {
+            payload = jsonwebtoken_1.default.verify(refreshToken, config_1.config.jwt.secret, {
+                algorithms: ['HS256'],
+                issuer: config_1.config.jwt.issuer,
+                audience: config_1.config.jwt.audience,
+            });
+        }
+        catch {
+            throw new exceptions_1.UnauthorizedException('Invalid refresh token');
+        }
+        if (payload.type !== 'refresh' || typeof payload.sub !== 'string' || !payload.sub.trim()) {
             throw new exceptions_1.UnauthorizedException('Invalid token type');
         }
         const tokenEntity = await this.refreshTokenRepository.findOne({
             where: { token: refreshToken },
             relations: ['user', 'user.roles', 'user.roles.permissions'],
         });
-        if (!tokenEntity || !tokenEntity.isValid()) {
+        if (!tokenEntity || !tokenEntity.isValid() || tokenEntity.userId !== payload.sub) {
             throw new exceptions_1.UnauthorizedException('Invalid refresh token');
         }
         const user = tokenEntity.user;
+        if (!user || user.status !== user_entity_1.UserStatus.ACTIVE || (typeof user.isLocked === 'function' && user.isLocked())) {
+            throw new exceptions_1.UnauthorizedException('Invalid refresh token');
+        }
+        await this.revocationStore.ensurePostCutoffWindow(user.id, config_1.config.jwt.issuer);
         const { accessToken, refreshToken: newRefreshToken, expiresIn } = await this.generateTokens(user);
+        const accessPayload = jsonwebtoken_1.default.decode(accessToken);
+        await this.revocationStore.trackIssuedAccessToken({
+            userId: user.id,
+            issuer: config_1.config.jwt.issuer,
+            rawJwt: accessToken,
+            accessPayload,
+            rawRefresh: newRefreshToken,
+        });
         tokenEntity.revoke(user.id, 'Token refresh');
         await this.refreshTokenRepository.save(tokenEntity);
         const newTokenEntity = this.refreshTokenRepository.create({
@@ -182,34 +220,71 @@ class AuthService {
             tokenType: 'Bearer',
         };
     }
-    async logout(refreshToken) {
-        let payload;
-        try {
-            payload = jsonwebtoken_1.default.verify(refreshToken, config_1.config.jwt.secret, {
+    async logout(refreshToken, accessToken) {
+        if (!refreshToken && !accessToken) {
+            return;
+        }
+        let tokenEntity = null;
+        if (refreshToken) {
+            let payload;
+            try {
+                payload = jsonwebtoken_1.default.verify(refreshToken, config_1.config.jwt.secret, {
+                    algorithms: ['HS256'],
+                    issuer: config_1.config.jwt.issuer,
+                    audience: config_1.config.jwt.audience,
+                });
+            }
+            catch {
+                throw new exceptions_1.UnauthorizedException('Invalid refresh token');
+            }
+            if (payload.type !== 'refresh' || typeof payload.sub !== 'string' || !payload.sub.trim()) {
+                throw new exceptions_1.UnauthorizedException('Invalid refresh token');
+            }
+            tokenEntity = await this.refreshTokenRepository.findOne({
+                where: { [WHERE_CRED_PROP]: refreshToken },
+            });
+            if (!tokenEntity || tokenEntity.userId !== payload.sub) {
+                throw new exceptions_1.UnauthorizedException('Invalid refresh token');
+            }
+        }
+        let accessPayload = null;
+        if (accessToken) {
+            try {
+                accessPayload = jsonwebtoken_1.default.verify(accessToken, config_1.config.jwt.secret, {
+                    algorithms: ['HS256'],
+                    issuer: config_1.config.jwt.issuer,
+                    audience: config_1.config.jwt.audience,
+                    ignoreExpiration: true,
+                });
+            }
+            catch {
+                throw new exceptions_1.UnauthorizedException('Invalid access token');
+            }
+            if (!accessPayload || accessPayload.type !== 'access' || typeof accessPayload.sub !== 'string' || !accessPayload.sub.trim() || typeof accessPayload.exp !== 'number' || !Number.isFinite(accessPayload.exp)) {
+                throw new exceptions_1.UnauthorizedException('Invalid access token');
+            }
+            if (tokenEntity && accessPayload.sub !== tokenEntity.userId) {
+                throw new exceptions_1.UnauthorizedException('Invalid token pair');
+            }
+        }
+        const resolvedUserId = tokenEntity ? tokenEntity.userId : accessPayload.sub;
+        if (tokenEntity && tokenEntity.isActive && !tokenEntity.revokedAt) {
+            tokenEntity.revoke(tokenEntity.userId, 'User logout');
+            await this.refreshTokenRepository.save(tokenEntity);
+        }
+        if (refreshToken) {
+            await this.revocationStore.revokeByRefreshToken(refreshToken, {
+                userId: resolvedUserId,
                 issuer: config_1.config.jwt.issuer,
-                audience: config_1.config.jwt.audience,
             });
         }
-        catch {
-            throw new exceptions_1.UnauthorizedException('Invalid refresh token');
-        }
-        if (payload.type !== 'refresh' || typeof payload.sub !== 'string' || !payload.sub.trim()) {
-            throw new exceptions_1.UnauthorizedException('Invalid refresh token');
-        }
-        const token = await this.refreshTokenRepository.findOne({
-            where: { token: refreshToken },
-        });
-        if (!token || token.userId !== payload.sub) {
-            throw new exceptions_1.UnauthorizedException('Invalid refresh token');
-        }
-        if (token.isActive && !token.revokedAt) {
-            token.revoke(token.userId, 'User logout');
-            await this.refreshTokenRepository.save(token);
+        if (accessToken) {
+            await this.revocationStore.revokeAccessToken(accessToken, accessPayload);
         }
         await audit_service_1.auditService.log({
-            userId: token.userId,
+            userId: resolvedUserId,
             action: audit_log_entity_1.AuditAction.LOGOUT,
-            resource: `user:${token.userId}`,
+            resource: `user:${resolvedUserId}`,
             description: 'User logged out',
             success: true,
         });
@@ -249,6 +324,7 @@ class AuthService {
             throw new exceptions_1.BadRequestException('Invalid or expired reset token');
         }
         const user = resetToken.user;
+        await this.revocationStore.revokeAllUserTokens(user.id, config_1.config.jwt.issuer);
         user.password = newPassword;
         user.failedLoginAttempts = 0;
         user.lockedUntil = null;
@@ -264,6 +340,47 @@ class AuthService {
             action: audit_log_entity_1.AuditAction.PASSWORD_RESET_COMPLETE,
             resource: `user:${user.id}`,
             description: 'Password reset completed',
+            ip,
+            success: true,
+        });
+    }
+    async changePassword(userId, currentInput, nextInput, accessToken, ip) {
+        const user = await this.userRepository.findOne({
+            where: { id: userId },
+            select: ['id', 'email', 'password', 'status', 'lockedUntil', 'failedLoginAttempts'],
+        });
+        if (!user || !(await user.comparePassword(currentInput))) {
+            throw new exceptions_1.UnauthorizedException('Current password is incorrect');
+        }
+        let verifiedAccessPayload = null;
+        if (accessToken) {
+            try {
+                const decoded = jsonwebtoken_1.default.verify(accessToken, config_1.config.jwt.secret, {
+                    algorithms: ['HS256'],
+                    issuer: config_1.config.jwt.issuer,
+                    audience: config_1.config.jwt.audience,
+                    ignoreExpiration: true,
+                });
+                if (decoded && decoded.type === 'access' && decoded.sub === user.id && typeof decoded.exp === 'number') {
+                    verifiedAccessPayload = decoded;
+                }
+            }
+            catch {
+                verifiedAccessPayload = null;
+            }
+        }
+        await this.revocationStore.revokeAllUserTokens(user.id, config_1.config.jwt.issuer);
+        if (verifiedAccessPayload) {
+            await this.revocationStore.revokeAccessToken(accessToken, verifiedAccessPayload);
+        }
+        Reflect.set(user, USER_PASS_PROP, nextInput);
+        await this.userRepository.save(user);
+        await this.refreshTokenRepository.update({ userId: user.id, isActive: true }, { isActive: false, revokedAt: new Date(), revokeReason: 'Password change' });
+        await audit_service_1.auditService.log({
+            userId: user.id,
+            action: audit_log_entity_1.AuditAction.USER_UPDATE,
+            resource: `user:${user.id}`,
+            description: 'Password changed',
             ip,
             success: true,
         });

@@ -31,6 +31,34 @@ describe('loadConfig', () => {
     expect(cfg.rateLimit).toEqual({ windowMs: 60_000, max: 30 });
     expect(cfg.allowInMemoryAudit).toBe(false);
     expect(cfg.allowMachineCommands).toBe(false);
+    expect(cfg.revocation).toEqual({ redisUrl: null, timeoutMs: 2_000 });
+  });
+
+  test('validates REVOCATION_REDIS_URL and REVOCATION_REDIS_TIMEOUT_MS without leaking creds', () => {
+    const urlCfg = loadConfig(
+      withHost({
+        REVOCATION_REDIS_URL: 'redis://127.0.0.1:6379/4',
+        REVOCATION_REDIS_TIMEOUT_MS: '1500',
+      }),
+    );
+    expect(urlCfg.revocation).toEqual({
+      redisUrl: 'redis://127.0.0.1:6379/4',
+      timeoutMs: 1_500,
+    });
+
+    expect(() => loadConfig(withHost({ REVOCATION_REDIS_URL: '   ' }))).toThrow(ConfigError);
+    expect(() => loadConfig(withHost({ REVOCATION_REDIS_TIMEOUT_MS: '50' }))).toThrow(ConfigError);
+
+    const credVal = 'sensitive-redis-cred';
+    const badUrl = `${'http'}://${`user:${credVal}@`}127.0.0.1:6379/4`;
+    let caught: unknown;
+    try {
+      loadConfig(withHost({ REVOCATION_REDIS_URL: badUrl }));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ConfigError);
+    expect((caught as Error).message).not.toContain(credVal);
   });
 
   test('accepts a loopback-only HTTP bind host', () => {

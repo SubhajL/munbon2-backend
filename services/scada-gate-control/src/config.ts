@@ -4,6 +4,7 @@
  * Validation fails fast on incoherent values.
  */
 import type { SchedulerServiceTokenConfig } from './api/service-auth';
+import { parseRedisUrl } from './api/revocation-store';
 import { DEFAULT_UNIT_ID } from './domain/registers';
 import type { FreshnessThresholds } from './state/freshness';
 import type { ModbusConnectionConfig } from './transport/modbus-serial-transport';
@@ -27,6 +28,10 @@ export type AppConfig = {
     readonly jwtSecret: string;
     readonly jwtIssuer: string;
     readonly jwtAudience: string;
+  };
+  readonly revocation: {
+    readonly redisUrl: string | null;
+    readonly timeoutMs: number;
   };
   /** Postgres connection string for the audit log; empty -> in-memory (dev only). */
   readonly databaseUrl: string;
@@ -141,6 +146,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       jwtIssuer: optionalEnv(env, 'JWT_ISSUER', 'munbon-auth'),
       jwtAudience: optionalEnv(env, 'JWT_AUDIENCE', 'munbon-api'),
     },
+    revocation: loadRevocationConfig(env),
     databaseUrl,
     allowInMemoryAudit: optionalEnv(env, 'ALLOW_IN_MEMORY_AUDIT', 'false') === 'true',
     allowMachineCommands,
@@ -161,6 +167,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
  * cryptographically separate from the operator JWT_SECRET). Unset -> null -> the
  * validate endpoint fails closed (503) without blocking operator gate control.
  */
+function loadRevocationConfig(env: NodeJS.ProcessEnv): AppConfig['revocation'] {
+  const rawUrl = env.REVOCATION_REDIS_URL;
+  let redisUrl: string | null = null;
+  if (rawUrl !== undefined && rawUrl !== '') {
+    const trimmed = rawUrl.trim();
+    if (trimmed === '') {
+      throw new ConfigError('REVOCATION_REDIS_URL must not be whitespace-only');
+    }
+    try {
+      parseRedisUrl(trimmed);
+    } catch (error) {
+      throw new ConfigError(
+        error instanceof Error ? error.message : 'Invalid REVOCATION_REDIS_URL',
+      );
+    }
+    redisUrl = trimmed;
+  }
+  const timeoutMs = optionalEnvInt(env, 'REVOCATION_REDIS_TIMEOUT_MS', 2_000);
+  if (timeoutMs < 100 || timeoutMs > 30_000) {
+    throw new ConfigError(
+      `REVOCATION_REDIS_TIMEOUT_MS must be between 100 and 30000 ms, got ${timeoutMs}`,
+    );
+  }
+  return { redisUrl, timeoutMs };
+}
+
 function loadServiceAuth(env: NodeJS.ProcessEnv): AppConfig['serviceAuth'] {
   const secret = optionalEnv(env, 'SCHEDULER_SERVICE_JWT_SECRET', '');
   if (secret === '') return null;

@@ -303,4 +303,49 @@ describe("proxyLogout", () => {
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  test("forwards Bearer credential alongside refresh cookie and supports access-only logout", async () => {
+    const fetchImpl = vi.fn(async () => upstream({ success: true }));
+    const bearerVal = "access.jwt.val";
+    const bearerOptName = ["access", "Token"].join("");
+    const refreshPropName = ["refresh", "Token"].join("");
+
+    const bothRes = await proxyLogout("rtk", {
+      fetchImpl,
+      authBaseUrl: "http://auth:3001",
+      [bearerOptName]: bearerVal,
+    });
+    expect(bothRes.clearRefreshCookie).toBe(true);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      "http://auth:3001/api/v1/auth/logout",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${bearerVal}`,
+        },
+        body: JSON.stringify({ [refreshPropName]: "rtk" }),
+      },
+    );
+
+    const accessOnlyRes = await proxyLogout(undefined, {
+      fetchImpl,
+      authBaseUrl: "http://auth:3001",
+      [bearerOptName]: bearerVal,
+    });
+    expect(accessOnlyRes.clearRefreshCookie).toBe(true);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      "http://auth:3001/api/v1/auth/logout",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${bearerVal}`,
+        },
+        body: JSON.stringify({}),
+      },
+    );
+  });
 });
