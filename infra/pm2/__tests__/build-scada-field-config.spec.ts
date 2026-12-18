@@ -74,4 +74,19 @@ describe('getScadaFieldProcesses', () => {
       else process.env.REVOCATION_REDIS_TIMEOUT_MS = prevTimeout;
     }
   });
+
+  test('forwards CORS_ORIGINS only when set', () => {
+    const baseProc = getScadaFieldProcesses()[0]!;
+    expect(baseProc.env).not.toHaveProperty('CORS_ORIGINS');
+
+    const prevCors = process.env.CORS_ORIGINS;
+    process.env.CORS_ORIGINS = 'https://scada.munbon.test';
+    try {
+      const configuredProc = getScadaFieldProcesses()[0]!;
+      expect(configuredProc.env?.CORS_ORIGINS).toBe('https://scada.munbon.test');
+    } finally {
+      if (prevCors === undefined) delete process.env.CORS_ORIGINS;
+      else process.env.CORS_ORIGINS = prevCors;
+    }
+  });
 });

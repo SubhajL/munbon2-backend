@@ -106,133 +106,157 @@ export class MachineExecutionService {
         'authority_binding_mismatch',
       );
     }
-    const replayReservation: ExecutionReservation = {
-      idempotency_key: intent.idempotency_key,
-      intent_id: intent.intent_id,
-      grant_id: request.grant_id,
-      authority_not_after: request.authority_not_after,
-      original_intent_content_hash: request.original_intent_content_hash,
-      execution_intent_content_hash: request.execution_intent_content_hash,
-      purpose: request.purpose,
-      reserved_at: new Date(now).toISOString(),
-    };
-    const replay = await this.replayExisting(request, replayReservation, receiptId, now);
-    if (replay) return replay;
-    if (!this.deps.allowMachineCommands) {
-      return this.receipt(
+    return this.deps.repository.withIdempotencyLock(intent.idempotency_key, async () => {
+      const evalNow = this.deps.clock();
+      const replayReservation: ExecutionReservation = {
+        idempotency_key: intent.idempotency_key,
+        intent_id: intent.intent_id,
+        grant_id: request.grant_id,
+        authority_not_after: request.authority_not_after,
+        original_intent_content_hash: request.original_intent_content_hash,
+        execution_intent_content_hash: request.execution_intent_content_hash,
+        purpose: request.purpose,
+        reserved_at: new Date(evalNow).toISOString(),
+      };
+      const replay = await this.replayExisting(request, replayReservation, receiptId, evalNow);
+      if (replay) return replay;
+      if (!this.deps.allowMachineCommands) {
+        return this.receipt(
+          request,
+          receiptId,
+          evalNow,
+          'execution_rejected',
+          'machine_commands_disabled',
+        );
+      }
+      if (evalNow >= authorityNotAfter || evalNow >= tokenExpiresAtMs) {
+        return this.receipt(
+          request,
+          receiptId,
+          evalNow,
+          'execution_rejected',
+          'authority_binding_mismatch',
+        );
+      }
+      if (
+        this.deps.siteCanonicalGateId === null ||
+        intent.canonical_gate_id !== this.deps.siteCanonicalGateId
+      ) {
+        return this.receipt(
+          request,
+          receiptId,
+          evalNow,
+          'execution_rejected',
+          'capability_mismatch',
+        );
+      }
+      if (this.deps.approvedLineageAnchor === null) {
+        return this.receipt(request, receiptId, evalNow, 'execution_rejected', 'lineage_mismatch');
+      }
+
+      const verdict = validateCommandIntent(
+        intent,
+        this.deps.capabilities,
+        evalNow,
+        this.deps.approvedLineageAnchor,
+      );
+      if (
+        verdict.status === 'validation_rejected' &&
+        !(request.purpose === 'fail_safe_close' && verdict.reason_code === 'deadline_expired')
+      ) {
+        const reason =
+          verdict.reason_code === 'deadline_expired'
+            ? 'deadline_expired'
+            : verdict.reason_code === 'lineage_mismatch'
+              ? 'lineage_mismatch'
+              : verdict.reason_code === 'target_invalid'
+                ? 'target_invalid'
+                : verdict.reason_code === 'freshness_failed'
+                  ? 'freshness_failed'
+                  : 'capability_mismatch';
+        return this.receipt(request, receiptId, evalNow, 'execution_rejected', reason);
+      }
+      const notBefore = parseUtcInstant(intent.not_before);
+      const deadline = parseUtcInstant(intent.deadline);
+      if (request.purpose !== 'fail_safe_close' && (notBefore === null || evalNow < notBefore)) {
+        return this.receipt(request, receiptId, evalNow, 'execution_rejected', 'not_yet_due');
+      }
+      if (request.purpose !== 'fail_safe_close' && (deadline === null || evalNow >= deadline)) {
+        return this.receipt(request, receiptId, evalNow, 'execution_rejected', 'deadline_expired');
+      }
+
+      const current = this.deps.actuator.snapshot();
+      const plan = planGateLevelCommand({
+        authenticated: true,
+        role: 'operator',
+        quality: current.gateLevel.quality,
+        confirmed: true,
+        targetValue: intent.target_level,
+      });
+      if (!plan.allowed) {
+        return this.receipt(request, receiptId, evalNow, 'execution_rejected', 'freshness_failed');
+      }
+
+      const reservation = replayReservation;
+      const reserved = await this.deps.repository.reserveIfAbsent(reservation);
+      if (!sameBinding(reserved.stored, reservation)) {
+        return this.receipt(
+          request,
+          receiptId,
+          evalNow,
+          'execution_rejected',
+          'idempotency_conflict',
+        );
+      }
+      if (!reserved.inserted) {
+        const winner = await this.replayExisting(request, replayReservation, receiptId, evalNow);
+        if (winner) return winner;
+        throw new Error('reservation winner was not visible after insert conflict');
+      }
+
+      let blockedReason: ExecutionReason = 'freshness_failed';
+      const execution = await this.deps.actuator.executeWrites(
+        plan.writes,
+        'operator_approved',
+        (lockedSnapshot) => {
+          const writeNow = this.deps.clock();
+          if (writeNow >= authorityNotAfter || writeNow >= tokenExpiresAtMs) {
+            blockedReason = 'authority_binding_mismatch';
+            return false;
+          }
+          if (request.purpose !== 'fail_safe_close' && writeNow >= (deadline ?? 0)) {
+            blockedReason = 'deadline_expired';
+            return false;
+          }
+          return isWritableQuality(lockedSnapshot.gateLevel.quality);
+        },
+      );
+      const observed = execution.snapshot.gateLevel.raw;
+      const [status, reason]: [ExecutionStatus, ExecutionReason | null] = execution.blocked
+        ? ['execution_rejected', blockedReason]
+        : execution.failed
+          ? ['execution_failed', 'write_failed']
+          : !isWritableQuality(execution.snapshot.gateLevel.quality)
+            ? ['execution_in_doubt', 'readback_unavailable']
+            : observed !== intent.target_level
+              ? ['readback_mismatch', 'readback_mismatch']
+              : ['execution_succeeded', null];
+      const receipt = this.receipt(
         request,
         receiptId,
-        now,
-        'execution_rejected',
-        'machine_commands_disabled',
+        this.deps.clock(),
+        status,
+        reason,
+        observed,
+        execution.snapshot.gateLevel.quality,
+        execution.succeeded,
       );
-    }
-    if (
-      this.deps.siteCanonicalGateId === null ||
-      intent.canonical_gate_id !== this.deps.siteCanonicalGateId
-    ) {
-      return this.receipt(request, receiptId, now, 'execution_rejected', 'capability_mismatch');
-    }
-    if (this.deps.approvedLineageAnchor === null) {
-      return this.receipt(request, receiptId, now, 'execution_rejected', 'lineage_mismatch');
-    }
-
-    const verdict = validateCommandIntent(
-      intent,
-      this.deps.capabilities,
-      now,
-      this.deps.approvedLineageAnchor,
-    );
-    if (
-      verdict.status === 'validation_rejected' &&
-      !(request.purpose === 'fail_safe_close' && verdict.reason_code === 'deadline_expired')
-    ) {
-      const reason =
-        verdict.reason_code === 'deadline_expired'
-          ? 'deadline_expired'
-          : verdict.reason_code === 'lineage_mismatch'
-            ? 'lineage_mismatch'
-            : verdict.reason_code === 'target_invalid'
-              ? 'target_invalid'
-              : verdict.reason_code === 'freshness_failed'
-                ? 'freshness_failed'
-                : 'capability_mismatch';
-      return this.receipt(request, receiptId, now, 'execution_rejected', reason);
-    }
-    const notBefore = parseUtcInstant(intent.not_before);
-    const deadline = parseUtcInstant(intent.deadline);
-    if (request.purpose !== 'fail_safe_close' && (notBefore === null || now < notBefore)) {
-      return this.receipt(request, receiptId, now, 'execution_rejected', 'not_yet_due');
-    }
-    if (request.purpose !== 'fail_safe_close' && (deadline === null || now >= deadline)) {
-      return this.receipt(request, receiptId, now, 'execution_rejected', 'deadline_expired');
-    }
-
-    const current = this.deps.actuator.snapshot();
-    const plan = planGateLevelCommand({
-      authenticated: true,
-      role: 'operator',
-      quality: current.gateLevel.quality,
-      confirmed: true,
-      targetValue: intent.target_level,
+      const stored = await this.deps.repository.insertOutcomeIfAbsent({
+        idempotency_key: intent.idempotency_key,
+        receipt_document: JSON.stringify(receipt),
+      });
+      return parseExecutionReceipt(stored.receipt_document);
     });
-    if (!plan.allowed) {
-      return this.receipt(request, receiptId, now, 'execution_rejected', 'freshness_failed');
-    }
-
-    const reservation = replayReservation;
-    const reserved = await this.deps.repository.reserveIfAbsent(reservation);
-    if (!sameBinding(reserved.stored, reservation)) {
-      return this.receipt(request, receiptId, now, 'execution_rejected', 'idempotency_conflict');
-    }
-    if (!reserved.inserted) {
-      const winner = await this.replayExisting(request, replayReservation, receiptId, now);
-      if (winner) return winner;
-      throw new Error('reservation winner was not visible after insert conflict');
-    }
-
-    let blockedReason: ExecutionReason = 'freshness_failed';
-    const execution = await this.deps.actuator.executeWrites(
-      plan.writes,
-      'operator_approved',
-      (lockedSnapshot) => {
-        const writeNow = this.deps.clock();
-        if (writeNow >= authorityNotAfter || writeNow >= tokenExpiresAtMs) {
-          blockedReason = 'authority_binding_mismatch';
-          return false;
-        }
-        if (request.purpose !== 'fail_safe_close' && writeNow >= (deadline ?? 0)) {
-          blockedReason = 'deadline_expired';
-          return false;
-        }
-        return isWritableQuality(lockedSnapshot.gateLevel.quality);
-      },
-    );
-    const observed = execution.snapshot.gateLevel.raw;
-    const [status, reason]: [ExecutionStatus, ExecutionReason | null] = execution.blocked
-      ? ['execution_rejected', blockedReason]
-      : execution.failed
-        ? ['execution_failed', 'write_failed']
-        : !isWritableQuality(execution.snapshot.gateLevel.quality)
-          ? ['execution_in_doubt', 'readback_unavailable']
-          : observed !== intent.target_level
-            ? ['readback_mismatch', 'readback_mismatch']
-            : ['execution_succeeded', null];
-    const receipt = this.receipt(
-      request,
-      receiptId,
-      this.deps.clock(),
-      status,
-      reason,
-      observed,
-      execution.snapshot.gateLevel.quality,
-      execution.succeeded,
-    );
-    const stored = await this.deps.repository.insertOutcomeIfAbsent({
-      idempotency_key: intent.idempotency_key,
-      receipt_document: JSON.stringify(receipt),
-    });
-    return parseExecutionReceipt(stored.receipt_document);
   }
 
   private async replayExisting(

@@ -108,13 +108,16 @@ export class GateController implements GateActuator {
   async poll(): Promise<GateSnapshot> {
     if (this.polling) return this.snapshot(); // don't stack poll ticks
     this.polling = true;
+    let snapshot: GateSnapshot;
     try {
-      const result = await this.queue.run(() => this.read());
-      this.state = recordPoll(this.state, result);
+      snapshot = await this.queue.run(async () => {
+        const result = await this.read();
+        this.state = recordPoll(this.state, result);
+        return this.snapshot();
+      });
     } finally {
       this.polling = false;
     }
-    const snapshot = this.snapshot();
     this.opts.onSnapshot?.(snapshot);
     return snapshot;
   }
@@ -127,10 +130,11 @@ export class GateController implements GateActuator {
     const succeeded: ModbusWrite[] = [];
     let failed: WriteFailure | null = null;
     let blocked = false;
-    const result = await this.queue.run(async () => {
-      if (precondition && !precondition(this.snapshot())) {
+    const snapshot = await this.queue.run(async () => {
+      const lockedSnapshot = this.snapshot();
+      if (precondition && !precondition(lockedSnapshot)) {
         blocked = true;
-        return null;
+        return lockedSnapshot;
       }
       for (const write of writes) {
         // Meter the ATTEMPT, before issuing it and OUTSIDE the write try/catch. Two reasons:
@@ -147,10 +151,11 @@ export class GateController implements GateActuator {
           break; // stop on first failure; still read back the hazard state below
         }
       }
-      return this.read();
+      const result = await this.read();
+      this.state = recordPoll(this.state, result);
+      return this.snapshot();
     });
-    if (result !== null) this.state = recordPoll(this.state, result);
-    return { succeeded, failed, snapshot: this.snapshot(), blocked };
+    return { succeeded, failed, snapshot, blocked };
   }
 
   private async applyWrite(write: ModbusWrite): Promise<void> {

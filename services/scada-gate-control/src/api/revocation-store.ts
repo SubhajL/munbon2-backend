@@ -15,6 +15,7 @@ export class RevocationStoreError extends Error {
 
 export interface TokenRevocationStore {
   isRevoked(rawJwt: string, payload: jwt.JwtPayload): Promise<boolean>;
+  ping?(): Promise<void>;
   close?(): Promise<void> | void;
 }
 
@@ -196,10 +197,7 @@ export class RedisRevocationStore implements TokenRevocationStore {
     this.endpoint = parseRedisUrl(rawUrl);
   }
 
-  async isRevoked(rawJwt: string, payload: jwt.JwtPayload): Promise<boolean> {
-    if (this.closed) {
-      throw new RevocationStoreError('token revocation store is unavailable');
-    }
+  private buildPrefixCommands(): string[][] {
     const commands: string[][] = [];
     if (this.endpoint.authPass !== '' || this.endpoint.username !== '') {
       if (this.endpoint.username === '' || this.endpoint.username === 'default') {
@@ -211,6 +209,43 @@ export class RedisRevocationStore implements TokenRevocationStore {
     if (this.endpoint.db !== 0) {
       commands.push(['SELECT', String(this.endpoint.db)]);
     }
+    return commands;
+  }
+
+  private assertPrefixOk(replies: readonly RespValue[], prefixCount: number): void {
+    for (let i = 0; i < prefixCount; i += 1) {
+      const reply = replies[i];
+      if (!reply || reply.kind !== 'simple' || reply.value !== 'OK') {
+        throw new RevocationStoreError('token revocation store is unavailable');
+      }
+    }
+  }
+
+  async ping(): Promise<void> {
+    if (this.closed) {
+      throw new RevocationStoreError('token revocation store is unavailable');
+    }
+    const commands = this.buildPrefixCommands();
+    const pingIndex = commands.length;
+    commands.push(['PING']);
+    const replies = await this.executePipeline(commands);
+    this.assertPrefixOk(replies, pingIndex);
+    const pongReply = replies[pingIndex];
+    if (
+      !pongReply ||
+      (pongReply.kind !== 'simple' && pongReply.kind !== 'bulk') ||
+      pongReply.value !== 'PONG'
+    ) {
+      throw new RevocationStoreError('token revocation store is unavailable');
+    }
+  }
+
+  async isRevoked(rawJwt: string, payload: jwt.JwtPayload): Promise<boolean> {
+    if (this.closed) {
+      throw new RevocationStoreError('token revocation store is unavailable');
+    }
+    const commands = this.buildPrefixCommands();
+    const prefixCount = commands.length;
 
     const hashedKey = tokenRevocationKey(rawJwt, payload);
     const legacyKey = `${BLACKLIST_NS}:${rawJwt}`;
@@ -224,6 +259,7 @@ export class RedisRevocationStore implements TokenRevocationStore {
     }
 
     const replies = await this.executePipeline(commands);
+    this.assertPrefixOk(replies, prefixCount);
     const existsReply = replies[existsIndex];
     if (!existsReply || existsReply.kind !== 'integer') {
       throw new RevocationStoreError('token revocation store is unavailable');

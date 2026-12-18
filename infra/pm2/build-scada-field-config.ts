@@ -1,6 +1,7 @@
 import { buildProcessConfig, requiredEnv, type PM2ProcessConfig } from './build-irrigation-config';
 
 const OPTIONAL_FIELD_ENV = [
+  'CORS_ORIGINS',
   'SCADA_SITE_CANONICAL_GATE_ID',
   'SCADA_APPROVED_FIELD_BUNDLE_PATH',
   'REVOCATION_REDIS_URL',
