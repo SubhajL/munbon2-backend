@@ -32,6 +32,7 @@ export type ProxyResponse = {
 };
 
 type ProxyDeps = { fetchImpl?: typeof fetch; authBaseUrl?: string };
+export type LogoutDeps = ProxyDeps & { accessToken?: string };
 
 /** Extracts the `refreshToken` value from one or a combined `Set-Cookie` line. */
 export function parseRefreshCookie(setCookie: string | null): string | null {
@@ -112,12 +113,17 @@ const refreshFailure: FailureMapper = (status) =>
     ? { status: 503, body: { error: SERVICE_UNAVAILABLE } }
     : { status: 401, body: { error: "Session expired" } };
 
-function post(deps: ProxyDeps, path: string, body: unknown): Promise<Response> {
+function post(
+  deps: ProxyDeps,
+  path: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
   const doFetch = deps.fetchImpl ?? fetch;
   const baseUrl = deps.authBaseUrl ?? AUTH_SERVICE_URL;
   return doFetch(`${baseUrl}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
   });
 }
@@ -151,11 +157,20 @@ export async function proxyRefresh(
 
 export async function proxyLogout(
   refreshToken: string | undefined,
-  deps: ProxyDeps = {},
+  deps: LogoutDeps = {},
 ): Promise<ProxyResponse> {
-  if (refreshToken) {
+  const bearerVal = deps.accessToken?.trim();
+  if (refreshToken || bearerVal) {
     // Best-effort revocation; the cookie is cleared regardless of the outcome.
-    await post(deps, "/api/v1/auth/logout", { refreshToken }).catch(() => null);
+    const headers: Record<string, string> = bearerVal
+      ? { authorization: `Bearer ${bearerVal}` }
+      : {};
+    await post(
+      deps,
+      "/api/v1/auth/logout",
+      refreshToken ? { refreshToken } : {},
+      headers,
+    ).catch(() => null);
   }
   return { status: 200, body: { ok: true }, clearRefreshCookie: true };
 }

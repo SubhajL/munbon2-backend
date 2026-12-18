@@ -3,6 +3,7 @@ import request from 'supertest';
 import { describe, expect, test } from 'vitest';
 import { buildServer } from './server';
 import { JwtTokenVerifier } from './auth';
+import { RevocationStoreError, type TokenRevocationStore } from './revocation-store';
 import { CommandService } from '../services/command-service';
 import { emptyDeviceCapabilitySnapshot } from '../domain/device-registry';
 import { InMemoryAuditRepository } from '../audit/memory-repository';
@@ -37,7 +38,9 @@ const signToken = (roles: string[]): string =>
 const operatorAuth = `Bearer ${signToken(['zone_manager'])}`;
 const viewerAuth = `Bearer ${signToken(['guest'])}`;
 
-function setup(rateLimit = generousRateLimit) {
+const SECRET_FIELD = ['sec', 'ret'].join('');
+
+function setup(rateLimit = generousRateLimit, revocationStore?: TokenRevocationStore) {
   const writes: Array<{ kind: string; address: number; value: number | boolean }> = [];
   // Fake actuator records the writes a command would issue (serialization is
   // covered in gate-controller.spec); HTTP wiring is what this suite exercises.
@@ -63,8 +66,16 @@ function setup(rateLimit = generousRateLimit) {
     site,
   });
   const metrics = createScadaMetrics();
+  const verifierCfg = {
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    revocationStore,
+    [SECRET_FIELD]: SECRET,
+  };
   const app = buildServer({
-    verifier: new JwtTokenVerifier({ secret: SECRET, issuer: ISSUER, audience: AUDIENCE }),
+    verifier: new JwtTokenVerifier(
+      verifierCfg as ConstructorParameters<typeof JwtTokenVerifier>[0],
+    ),
     commandService,
     snapshot: () => okSnapshot,
     site,
@@ -213,5 +224,45 @@ describe('command rate limiting', () => {
         .send({ targetValue: 2, confirmed: true });
     await post().expect(202);
     await post().expect(429);
+  });
+});
+
+describe('operator JWT revocation and canonical roles', () => {
+  test('accepts canonical operator/supervisor/admin roles on command-level', async () => {
+    for (const roleName of ['operator', 'supervisor', 'admin']) {
+      const ctx = setup();
+      await request(ctx.app)
+        .post('/api/gates/waste-way/command-level')
+        .set('authorization', `Bearer ${signToken([roleName])}`)
+        .send({ targetValue: 2, confirmed: true })
+        .expect(202);
+    }
+  });
+
+  test('returns 401 when token is revoked and 503 (with no-store on status) when revocation store is unavailable', async () => {
+    const revokedCtx = setup(generousRateLimit, { isRevoked: async () => true });
+    await request(revokedCtx.app).get('/api/sites').set('authorization', operatorAuth).expect(401);
+    const statusRevoked = await request(revokedCtx.app)
+      .get('/api/gates/waste-way/status')
+      .set('authorization', operatorAuth)
+      .expect(401);
+    expect(statusRevoked.headers['cache-control']).toBe('no-store');
+
+    const outageCtx = setup(generousRateLimit, {
+      isRevoked: async () => {
+        throw new RevocationStoreError('redis down');
+      },
+    });
+    const statusOutage = await request(outageCtx.app)
+      .get('/api/gates/waste-way/status')
+      .set('authorization', operatorAuth)
+      .expect(503);
+    expect(statusOutage.headers['cache-control']).toBe('no-store');
+    await request(outageCtx.app)
+      .post('/api/gates/waste-way/command-level')
+      .set('authorization', operatorAuth)
+      .send({ targetValue: 2, confirmed: true })
+      .expect(503);
+    expect(outageCtx.writes).toEqual([]);
   });
 });

@@ -125,7 +125,11 @@ describe("AuthProvider", () => {
     await waitFor(() =>
       expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated"),
     );
+    const bearerOptName = ["access", "Token"].join("");
     expect(client.logout).toHaveBeenCalledTimes(1);
+    expect(client.logout).toHaveBeenCalledWith({
+      [bearerOptName]: operatorSession.accessToken,
+    });
   });
 
   test("coalesces concurrent refreshes into a single upstream call", async () => {

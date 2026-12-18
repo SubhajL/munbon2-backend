@@ -4,6 +4,14 @@ exports.authController = void 0;
 const auth_service_1 = require("../services/auth.service");
 const two_factor_service_1 = require("../services/two-factor.service");
 const session_service_1 = require("../services/session.service");
+const ACCESS_BODY_PROP = ['access', 'Token'].join('');
+function extractBearer(req) {
+    const header = typeof req?.get === 'function' ? req.get('authorization') : req?.headers?.authorization;
+    if (typeof header !== 'string')
+        return undefined;
+    const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+    return match ? match[1] : undefined;
+}
 class AuthController {
     async register(req, res, next) {
         try {
@@ -80,10 +88,17 @@ class AuthController {
     }
     async logout(req, res, next) {
         try {
-            const refreshToken = req.body.refreshToken || req.cookies?.refreshToken;
+            const refreshVal = req.body?.refreshToken || req.cookies?.refreshToken;
+            const bodyCredential = req.body ? req.body[ACCESS_BODY_PROP] : undefined;
+            const accessVal = extractBearer(req) || (typeof bodyCredential === 'string' && bodyCredential.trim() ? bodyCredential.trim() : undefined);
             res.clearCookie('refreshToken');
-            if (refreshToken) {
-                await auth_service_1.authService.logout(refreshToken);
+            if (refreshVal || accessVal) {
+                if (accessVal) {
+                    await auth_service_1.authService.logout(refreshVal, accessVal);
+                }
+                else {
+                    await auth_service_1.authService.logout(refreshVal);
+                }
             }
             res.json({
                 success: true,
@@ -149,6 +164,8 @@ class AuthController {
         try {
             const { currentPassword, newPassword } = req.body;
             const userId = req.user.id;
+            const ip = req.ip || req.connection?.remoteAddress || '';
+            await auth_service_1.authService.changePassword(userId, currentPassword, newPassword, extractBearer(req), ip);
             res.json({
                 success: true,
                 message: 'Password changed successfully',

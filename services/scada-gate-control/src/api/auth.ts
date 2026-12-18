@@ -9,6 +9,7 @@
  */
 import jwt from 'jsonwebtoken';
 import type { Role } from '../domain/write-safety';
+import type { TokenRevocationStore } from './revocation-store';
 
 export class AuthError extends Error {
   constructor(message: string) {
@@ -29,10 +30,10 @@ export type RoleMapping = {
   readonly operator: readonly string[];
 };
 
-/** Default policy: RID admins manage; zone managers operate; everyone else reads. */
+/** Default policy: RID/canonical admins manage; supervisors/operators/zone managers operate; others read. */
 export const DEFAULT_ROLE_MAPPING: RoleMapping = {
-  admin: ['super_admin', 'rid_admin'],
-  operator: ['zone_manager'],
+  admin: ['admin', 'super_admin', 'rid_admin'],
+  operator: ['supervisor', 'operator', 'zone_manager'],
 };
 
 /** Highest privilege among the user's role names wins; unknown roles -> viewer. */
@@ -46,7 +47,7 @@ export function mapAppRole(
 }
 
 export interface TokenVerifier {
-  verify(token: string): AuthenticatedUser;
+  verify(rawJwt: string): AuthenticatedUser | Promise<AuthenticatedUser>;
 }
 
 export type JwtVerifierConfig = {
@@ -56,15 +57,16 @@ export type JwtVerifierConfig = {
   /** Reject tokens older than this regardless of exp (defaults to 15m). */
   readonly maxAge?: string;
   readonly roleMapping?: RoleMapping;
+  readonly revocationStore?: TokenRevocationStore;
 };
 
 export class JwtTokenVerifier implements TokenVerifier {
   constructor(private readonly config: JwtVerifierConfig) {}
 
-  verify(token: string): AuthenticatedUser {
+  async verify(rawJwt: string): Promise<AuthenticatedUser> {
     let payload: jwt.JwtPayload | string;
     try {
-      payload = jwt.verify(token, this.config.secret, {
+      payload = jwt.verify(rawJwt, this.config.secret, {
         issuer: this.config.issuer,
         audience: this.config.audience,
         algorithms: ['HS256'], // pin HS256 — no alg-confusion / 'none'
@@ -82,8 +84,14 @@ export class JwtTokenVerifier implements TokenVerifier {
     if (payload.type !== 'access') {
       throw new AuthError('not an access token');
     }
-    if (typeof payload.sub !== 'string') {
+    if (typeof payload.sub !== 'string' || !payload.sub.trim()) {
       throw new AuthError('token missing subject');
+    }
+    if (this.config.revocationStore) {
+      const revoked = await this.config.revocationStore.isRevoked(rawJwt, payload);
+      if (revoked) {
+        throw new AuthError('token has been revoked');
+      }
     }
     const roleNames = Array.isArray(payload.roles)
       ? payload.roles.filter((name): name is string => typeof name === 'string')

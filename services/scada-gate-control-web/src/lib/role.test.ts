@@ -13,8 +13,14 @@ const fakeJwt = (payload: object): string => {
 
 describe("mapAppRole", () => {
   test.each<[string[], AppRole]>([
+    [["admin"], "admin"],
+    [["super_admin"], "admin"],
     [["rid_admin"], "admin"],
+    [["supervisor"], "operator"],
+    [["operator"], "operator"],
     [["zone_manager"], "operator"],
+    [["field_team"], "viewer"],
+    [["viewer"], "viewer"],
     [["guest"], "viewer"],
     [["guest", "rid_admin"], "admin"],
   ])("%j -> %s", (roles, expected) => {
@@ -53,5 +59,19 @@ describe("userFromToken", () => {
     });
     expect(userFromToken(undefined)).toEqual({ email: null, role: "viewer" });
     expect(userFromToken("not-a-jwt")).toEqual({ email: null, role: "viewer" });
+  });
+
+  test("decodes multi-byte UTF-8 (Thai) JWT claims accurately when browser atob is active", () => {
+    expect(typeof globalThis.atob).toBe("function");
+    const thaiEmail = "ผู้ควบคุม@rid.go.th";
+    const parsed = userFromToken(
+      fakeJwt({
+        sub: "u-th",
+        email: thaiEmail,
+        name: "เจ้าหน้าที่ชลประทาน",
+        roles: ["supervisor"],
+      }),
+    );
+    expect(parsed).toEqual({ email: thaiEmail, role: "operator" });
   });
 });

@@ -1420,3 +1420,21 @@ def test_claude_md_lists_only_active_ci_workflows():
         "test-secrets.yml",
     ):
         assert removed not in claude_md
+
+
+def test_bootstrap_wires_auth_revocation_redis_to_scheduler_revocation_db():
+    body = (LOCAL_DIR / "bootstrap-linux.sh").read_text(encoding="utf-8")
+    scheduler_block = re.search(
+        r'cat > "\$\{RUNTIME_ENV_DIR\}/scheduler\.env" <<EOF\n(?P<body>.*?)^EOF$',
+        body,
+        re.MULTILINE | re.DOTALL,
+    )
+    auth_block = re.search(
+        r'cat > "\$\{RUNTIME_ENV_DIR\}/auth\.env" <<EOF\n(?P<body>.*?)^EOF$',
+        body,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert scheduler_block is not None
+    assert auth_block is not None
+    assert "REDIS_URL=redis://127.0.0.1:6379/4" in scheduler_block.group("body")
+    assert "REVOCATION_REDIS_URL=redis://127.0.0.1:6379/4" in auth_block.group("body")

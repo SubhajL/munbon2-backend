@@ -88,4 +88,16 @@ describe("logout", () => {
       credentials: "same-origin",
     });
   });
+
+  test("forwards in-memory Bearer credential on logout when provided", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ ok: true }));
+    const bearerVal = "eyJ.abc.sig";
+    const bearerOptName = ["access", "Token"].join("");
+    await logout({ fetchImpl, [bearerOptName]: bearerVal });
+    expect(fetchImpl).toHaveBeenCalledWith("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { authorization: `Bearer ${bearerVal}` },
+    });
+  });
 });

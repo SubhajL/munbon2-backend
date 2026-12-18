@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.InternalServerException = exports.TooManyRequestsException = exports.ValidationException = exports.ConflictException = exports.NotFoundException = exports.ForbiddenException = exports.UnauthorizedException = exports.BadRequestException = exports.AppError = void 0;
+exports.InternalServerException = exports.ServiceUnavailableException = exports.TooManyRequestsException = exports.ValidationException = exports.ConflictException = exports.NotFoundException = exports.ForbiddenException = exports.UnauthorizedException = exports.BadRequestException = exports.AppError = void 0;
 class AppError extends Error {
     statusCode;
     message;
@@ -65,4 +65,10 @@ class InternalServerException extends AppError {
     }
 }
 exports.InternalServerException = InternalServerException;
+class ServiceUnavailableException extends AppError {
+    constructor(message = 'Service unavailable', code, details) {
+        super(503, message, code, details);
+    }
+}
+exports.ServiceUnavailableException = ServiceUnavailableException;
 //# sourceMappingURL=exceptions.js.map

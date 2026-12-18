@@ -23,6 +23,7 @@ const user_routes_1 = require("./routes/user.routes");
 const oauth_routes_1 = require("./routes/oauth.routes");
 const admin_routes_1 = require("./routes/admin.routes");
 const health_routes_1 = require("./routes/health.routes");
+const token_revocation_store_1 = require("./services/token-revocation.store");
 async function startServer() {
     try {
         await (0, database_1.connectDatabase)();
@@ -34,6 +35,18 @@ async function startServer() {
         redisClient.on('error', (err) => logger_1.logger.error('Redis Client Error:', err));
         await redisClient.connect();
         logger_1.logger.info('Redis connected successfully');
+        let revocationRedisClient = null;
+        if (config_1.config.redis.revocationUrl && config_1.config.redis.revocationUrl !== config_1.config.redis.url) {
+            revocationRedisClient = (0, redis_1.createClient)((0, token_revocation_store_1.buildRevocationRedisOptions)(config_1.config.redis));
+            revocationRedisClient.on('error', (err) => logger_1.logger.error('Revocation Redis Client Error:', err));
+            await revocationRedisClient.connect();
+            logger_1.logger.info('Revocation Redis connected successfully');
+        }
+        token_revocation_store_1.tokenRevocationStore.configureFromJwtConfig(config_1.config.jwt);
+        token_revocation_store_1.tokenRevocationStore.setClient(revocationRedisClient ?? redisClient, {
+            clockSkewSeconds: config_1.config.jwt.clockSkewSeconds,
+            timeoutMs: config_1.config.redis.revocationTimeoutMs,
+        });
         const app = (0, express_1.default)();
         app.use((0, helmet_1.default)({
             contentSecurityPolicy: {
@@ -103,11 +116,13 @@ async function startServer() {
         });
         const gracefulShutdown = async (signal) => {
             logger_1.logger.info(`${signal} received, starting graceful shutdown`);
+            token_revocation_store_1.tokenRevocationStore.setClient(null);
             server.close(() => {
                 logger_1.logger.info('HTTP server closed');
             });
             try {
-                await redisClient.quit();
+                const clientsToQuit = revocationRedisClient ? [redisClient, revocationRedisClient] : [redisClient];
+                await Promise.allSettled(clientsToQuit.map((client) => client.quit()));
                 logger_1.logger.info('Redis connection closed');
                 process.exit(0);
             }

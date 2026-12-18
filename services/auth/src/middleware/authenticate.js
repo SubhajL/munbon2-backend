@@ -12,7 +12,7 @@ const authenticate = (req, res, next) => {
             return next(err);
         }
         if (!user) {
-            throw new exceptions_1.UnauthorizedException(info?.message || 'Authentication required');
+            return next(new exceptions_1.UnauthorizedException(info?.message || 'Authentication required'));
         }
         req.user = user;
         next();

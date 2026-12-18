@@ -53,4 +53,25 @@ describe('getScadaFieldProcesses', () => {
       process.env[name] = previous;
     }
   });
+
+  test('forwards REVOCATION_REDIS_URL and REVOCATION_REDIS_TIMEOUT_MS only when set', () => {
+    const baseProc = getScadaFieldProcesses()[0]!;
+    expect(baseProc.env).not.toHaveProperty('REVOCATION_REDIS_URL');
+    expect(baseProc.env).not.toHaveProperty('REVOCATION_REDIS_TIMEOUT_MS');
+
+    const prevUrl = process.env.REVOCATION_REDIS_URL;
+    const prevTimeout = process.env.REVOCATION_REDIS_TIMEOUT_MS;
+    process.env.REVOCATION_REDIS_URL = 'redis://127.0.0.1:6379/4';
+    process.env.REVOCATION_REDIS_TIMEOUT_MS = '1500';
+    try {
+      const configuredProc = getScadaFieldProcesses()[0]!;
+      expect(configuredProc.env?.REVOCATION_REDIS_URL).toBe('redis://127.0.0.1:6379/4');
+      expect(configuredProc.env?.REVOCATION_REDIS_TIMEOUT_MS).toBe('1500');
+    } finally {
+      if (prevUrl === undefined) delete process.env.REVOCATION_REDIS_URL;
+      else process.env.REVOCATION_REDIS_URL = prevUrl;
+      if (prevTimeout === undefined) delete process.env.REVOCATION_REDIS_TIMEOUT_MS;
+      else process.env.REVOCATION_REDIS_TIMEOUT_MS = prevTimeout;
+    }
+  });
 });

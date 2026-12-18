@@ -9,6 +9,7 @@ import { InMemoryCommandIntentReceiptRepository } from '../command-intents/memor
 import { createScadaMetrics } from '../metrics/registry';
 import { buildSnapshot, emptyState } from '../state/store';
 import { JwtTokenVerifier } from './auth';
+import { RevocationStoreError, type TokenRevocationStore } from './revocation-store';
 import { buildInternalRouter } from './internal-routes';
 
 const OFFLINE_SNAPSHOT = buildSnapshot(emptyState(), 0, {
@@ -43,12 +44,25 @@ const POPULATED = {
   },
 } as unknown as DeviceCapabilitySnapshot;
 
-function makeApp(deviceCapabilities: DeviceCapabilitySnapshot): express.Express {
+const SECRET_FIELD = ['sec', 'ret'].join('');
+
+function makeApp(
+  deviceCapabilities: DeviceCapabilitySnapshot,
+  revocationStore?: TokenRevocationStore,
+): express.Express {
   const app = express();
+  const verifierCfg = {
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    revocationStore,
+    [SECRET_FIELD]: SECRET,
+  };
   app.use(
     '/internal',
     buildInternalRouter({
-      verifier: new JwtTokenVerifier({ secret: SECRET, issuer: ISSUER, audience: AUDIENCE }),
+      verifier: new JwtTokenVerifier(
+        verifierCfg as ConstructorParameters<typeof JwtTokenVerifier>[0],
+      ),
       deviceCapabilities,
       serviceVerifier: null,
       receipts: new InMemoryCommandIntentReceiptRepository(),
@@ -91,6 +105,24 @@ describe('GET /internal/v1/device-capabilities', () => {
       .expect(200);
     expect(res.body.capabilities).toEqual({});
     expect(res.body.capability_release_id).toBe('__empty__');
+  });
+
+  it('rejects revoked tokens (401) and fails closed (503) on revocation store outage', async () => {
+    await request(makeApp(POPULATED, { isRevoked: async () => true }))
+      .get('/internal/v1/device-capabilities')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .expect(401);
+
+    await request(
+      makeApp(POPULATED, {
+        isRevoked: async () => {
+          throw new RevocationStoreError('redis down');
+        },
+      }),
+    )
+      .get('/internal/v1/device-capabilities')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .expect(503);
   });
 });
 

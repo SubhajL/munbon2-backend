@@ -39,4 +39,30 @@ describe("POST /api/auth/logout", () => {
     expect(res.headers.get("set-cookie") ?? "").toContain("Max-Age=0");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+
+  test("forwards Bearer Authorization header even without refresh cookie", async () => {
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ success: true }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const req = new NextRequest("http://localhost/api/auth/logout", {
+      method: "POST",
+      headers: { authorization: "Bearer mem-access-jwt" },
+    });
+    const res = await POST(req);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie") ?? "").toContain("Max-Age=0");
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/v1\/auth\/logout$/),
+      expect.objectContaining({
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer mem-access-jwt",
+        },
+      }),
+    );
+  });
 });

@@ -65,7 +65,7 @@ let User = class User {
     createdAt;
     updatedAt;
     async hashPassword() {
-        if (this.password && !this.password.startsWith('$2b$')) {
+        if (this.password && !/^\$2[abxy]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(this.password)) {
             this.password = await bcrypt_1.default.hash(this.password, config_1.config.security.bcryptRounds);
         }
     }

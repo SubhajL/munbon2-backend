@@ -11,7 +11,17 @@ const passport_oauth2_1 = require("passport-oauth2");
 const index_1 = require("./index");
 const user_service_1 = require("../services/user.service");
 const auth_service_1 = require("../services/auth.service");
+const user_entity_1 = require("../models/user.entity");
+const token_revocation_store_1 = require("../services/token-revocation.store");
+const exceptions_1 = require("../utils/exceptions");
 const logger_1 = require("../utils/logger");
+function extractBearerFromReq(req) {
+    const header = typeof req?.get === 'function' ? req.get('authorization') : req?.headers?.authorization;
+    if (typeof header !== 'string')
+        return null;
+    const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+    return match ? match[1] : null;
+}
 function setupPassport() {
     passport_1.default.use(new passport_local_1.Strategy({
         usernameField: 'email',
@@ -34,10 +44,32 @@ function setupPassport() {
         secretOrKey: index_1.config.jwt.secret,
         issuer: index_1.config.jwt.issuer,
         audience: index_1.config.jwt.audience,
-    }, async (payload, done) => {
+        algorithms: ['HS256'],
+        passReqToCallback: true,
+    }, async (req, payload, done) => {
         try {
-            const user = await user_service_1.userService.findById(payload.sub);
-            if (!user || !user.isActive) {
+            if (!payload || payload.type !== 'access' || typeof payload.sub !== 'string' || !payload.sub.trim() || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+                return done(null, false);
+            }
+            const rawCredential = extractBearerFromReq(req);
+            if (!rawCredential) {
+                return done(null, false);
+            }
+            const revoked = await token_revocation_store_1.tokenRevocationStore.isRevoked(rawCredential, payload);
+            if (revoked) {
+                return done(null, false, { message: 'Token has been revoked' });
+            }
+            let user;
+            try {
+                user = await user_service_1.userService.findById(payload.sub);
+            }
+            catch (findError) {
+                if (findError instanceof exceptions_1.NotFoundException) {
+                    return done(null, false);
+                }
+                throw findError;
+            }
+            if (!user || user.status !== user_entity_1.UserStatus.ACTIVE || (typeof user.isLocked === 'function' && user.isLocked())) {
                 return done(null, false);
             }
             return done(null, user);

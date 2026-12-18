@@ -46,8 +46,56 @@ jest.mock('../src/utils/logger', () => ({
 }));
 
 const { authService } = require('../src/services/auth.service');
+const { TokenRevocationStore, tokenRevocationKey } = require('../src/services/token-revocation.store');
 const { RefreshToken } = require('../src/models/refresh-token.entity');
+const { UserStatus } = require('../src/models/user.entity');
 const { signAuthTokenPair } = require('../src/services/token-signer');
+const jwt = require('jsonwebtoken');
+
+function createFakeRedis() {
+  const strings = new Map();
+  const zsets = new Map();
+  return {
+    isReady: true,
+    strings,
+    async get(key) {
+      return strings.get(key) ?? null;
+    },
+    async set(key, value) {
+      strings.set(key, String(value));
+      return 'OK';
+    },
+    async exists(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      return list.filter((k) => strings.has(k) || zsets.has(k)).length;
+    },
+    async del(key) {
+      strings.delete(key);
+      zsets.delete(key);
+      return 1;
+    },
+    async zAdd(key, entry) {
+      if (!zsets.has(key)) zsets.set(key, new Map());
+      zsets.get(key).set(entry.value, entry.score);
+      return 1;
+    },
+    async zRem(key, val) {
+      return zsets.get(key)?.delete(val) ? 1 : 0;
+    },
+    async zRemRangeByScore() {
+      return 0;
+    },
+    async zRangeByScoreWithScores() {
+      return [];
+    },
+    async ttl() {
+      return 900;
+    },
+    async expire() {
+      return true;
+    },
+  };
+}
 
 function createRefreshTokenRepository(user) {
   const tokens = new Map();
@@ -80,6 +128,7 @@ describe('AuthService.logout', () => {
   const user = {
     id: 'operator-123',
     email: 'operator@munbon.test',
+    status: UserStatus.ACTIVE,
     roles: [{ name: 'operator' }],
     isLocked: () => false,
     failedLoginAttempts: 0,
@@ -87,10 +136,14 @@ describe('AuthService.logout', () => {
   };
 
   let refreshTokenRepository;
+  let revocationStore;
 
   beforeEach(() => {
     jest.clearAllMocks();
     refreshTokenRepository = createRefreshTokenRepository(user);
+    revocationStore = new TokenRevocationStore({ clockSkewSeconds: 30 });
+    revocationStore.setClient(createFakeRedis());
+    authService.revocationStore = revocationStore;
     authService.refreshTokenRepository = refreshTokenRepository;
     authService.userRepository = {
       findOne: jest.fn(),
@@ -124,6 +177,12 @@ describe('AuthService.logout', () => {
     });
 
     await authService.logout(rotated.refreshToken);
+
+    const rotatedPayload = jwt.decode(rotated.accessToken);
+    expect(await revocationStore.isRevoked(rotated.accessToken, rotatedPayload)).toBe(true);
+    expect(
+      await revocationStore.client.exists(tokenRevocationKey(rotated.accessToken, rotatedPayload)),
+    ).toBe(1);
 
     expect(
       refreshTokenRepository.tokens.get(rotated.refreshToken),

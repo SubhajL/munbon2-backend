@@ -69,10 +69,16 @@ export async function refresh(
   return (await res.json()) as Session;
 }
 
-export async function logout(deps: AuthClientDeps = {}): Promise<void> {
+export async function logout(
+  deps: AuthClientDeps & { accessToken?: string } = {},
+): Promise<void> {
   const doFetch = deps.fetchImpl ?? fetch;
-  await doFetch("/api/auth/logout", {
+  const init: RequestInit = {
     method: "POST",
     credentials: "same-origin",
-  }).catch(() => null);
+  };
+  if (deps.accessToken) {
+    init.headers = { authorization: `Bearer ${deps.accessToken}` };
+  }
+  await doFetch("/api/auth/logout", init).catch(() => null);
 }
