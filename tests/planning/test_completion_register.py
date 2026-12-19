@@ -682,3 +682,40 @@ def test_register_sync_tracks_p07_closure_live_codeowners_and_two_stage_fallback
         "PR #226",
     ):
         assert token in body
+
+
+def test_register_sync_tracks_p1_1_s4_p1_2a_p1_2b_and_p1_2c():
+    records = load_completion_register()
+    assert records["P01"]["Source"] == "source-complete"
+    assert records["P01"]["Local"] == "local-gates-passed"
+    assert records["S01"]["Source"] == "source-complete"
+    assert records["S01"]["Local"] == "local-gates-passed"
+    assert records["P07"]["Source"] == "source-complete"
+    assert records["P07"]["Local"] == "local-gates-passed"
+    assert records["LEGACY-SF"]["Source"] == "source-complete"
+    assert records["LEGACY-SF"]["Local"] == "local-gates-passed"
+    for open_id in ("O-SEC", "O-HIST", "O-CI", "O-PROT-1", "O-PROT-2"):
+        assert records[open_id]["Local"] == "pending"
+        assert records[open_id]["Production"] == "unaccepted"
+    assert (
+        records["LOCAL-RC-1"]["evidence_record"]["Candidate"]
+        == f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
+    )
+    body = REGISTER.read_text(encoding="utf-8")
+    for token in (
+        "2026-12-19",
+        "PR #227",
+        "d6e45c48",
+        "PR #228",
+        "dab16304",
+        "PR #229",
+        "23008b30",
+        "PR #230",
+        "080a0efa",
+        "080a0efac42444750d225ed03dceec18e23576db",
+        "P1-2A",
+        "P1-2B",
+        "P1-2C",
+        "P1-3",
+    ):
+        assert token in body

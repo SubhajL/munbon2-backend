@@ -40,6 +40,19 @@ class StageGateError(RuntimeError):
 
 
 _FLOW_PREFLIGHT_KEYS = ("FLOW_MONITORING_INTERNAL_TOKEN",)
+_FLOW_INFLUX_PREFLIGHT_KEYS = ("INFLUXDB_TOKEN",)
+_FLOW_INFLUX_OPTIONAL_KEYS = ("INFLUXDB_URL", "INFLUXDB_ORG", "INFLUXDB_BUCKET")
+_PREFLIGHT_STRIPPED_ENV_KEYS = (
+    "INFLUXDB_ENABLED",
+    "INFLUXDB_TOKEN",
+    "INFLUXDB_URL",
+    "INFLUXDB_ORG",
+    "INFLUXDB_BUCKET",
+    "KAFKA_BROKERS",
+    "KAFKA_TOPIC_SENSORS",
+    "KAFKA_TOPIC_ANALYTICS",
+    "KAFKA_CONSUMER_GROUP",
+)
 
 
 def _irrigation_preflight_environment(
@@ -48,6 +61,23 @@ def _irrigation_preflight_environment(
     flow_env: dict[str, str],
     secrets: dict[str, str],
 ) -> dict[str, str]:
+    influx_raw = flow_env.get("INFLUXDB_ENABLED", "false").strip().lower()
+    if influx_raw not in ("", "false", "true"):
+        raise StageGateError("runtime_env_invalid")
+    influx_env: dict[str, str]
+    if influx_raw == "true":
+        influx_env = {"INFLUXDB_ENABLED": "true"}
+        for key in _FLOW_INFLUX_PREFLIGHT_KEYS:
+            value = flow_env.get(key)
+            if not value or not value.strip():
+                raise StageGateError("runtime_env_invalid")
+            influx_env[key] = value
+        for key in _FLOW_INFLUX_OPTIONAL_KEYS:
+            value = flow_env.get(key)
+            if value and value.strip():
+                influx_env[key] = value
+    else:
+        influx_env = {"INFLUXDB_ENABLED": "false"}
     try:
         return {
             **scheduler_env,
@@ -55,7 +85,7 @@ def _irrigation_preflight_environment(
             "TIMESCALE_URL": flow_env["TIMESCALE_URL"],
             "POSTGRES_PASSWORD": secrets["DB_PASSWORD"],
             "TIMESCALE_PASSWORD": secrets["DB_PASSWORD"],
-            "INFLUXDB_TOKEN": flow_env["INFLUXDB_TOKEN"],
+            **influx_env,
             **{key: flow_env[key] for key in _FLOW_PREFLIGHT_KEYS},
         }
     except KeyError:
@@ -2330,12 +2360,26 @@ def _monitoring_preflight(context: StageContext) -> dict:
         env=node_environment,
         timeout=300,
     )
-    scheduler_env = _service_environment(context, "scheduler")
-    bff_env = _service_environment(context, "bff")
-    flow_env = _service_environment(context, "flow")
+    base_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _PREFLIGHT_STRIPPED_ENV_KEYS
+    }
+    scheduler_env = {
+        **base_env,
+        **_load_env_file(context.runtime_env_dir / "scheduler.env"),
+    }
+    bff_env = {
+        **base_env,
+        **_load_env_file(context.runtime_env_dir / "bff.env"),
+    }
+    flow_env = {
+        **base_env,
+        **_load_env_file(context.runtime_env_dir / "flow.env"),
+    }
     secrets = _load_env_file(context.runtime_env_dir / "local-secrets.env")
     preflight_env = {
-        **os.environ,
+        **base_env,
         **_irrigation_preflight_environment(scheduler_env, bff_env, flow_env, secrets),
     }
     output = _run_checked(

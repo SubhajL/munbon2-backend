@@ -4,7 +4,7 @@ This directory replaces the host-only runtime commit `c352fdd6` with a secret-fr
 
 ## Preconditions
 
-- Linux host with Node/PM2, CPython 3.11, PostgreSQL/Redis/InfluxDB dependencies, and this exact repository checkout.
+- Linux host with Node/PM2, CPython 3.11, PostgreSQL/Redis dependencies (InfluxDB is optional and disabled by default), and this exact repository checkout.
 - Build one service-local environment per Python service at `<service>/.venv` using only its tracked `requirements.txt`. Do this during provisioning, not in PM2 wrappers. Runtime package installs or host-only version overlays are forbidden.
 - Central auth is already running on `127.0.0.1:3005`.
 - Set `MUNBON_RUNTIME_ENV_DIR` if the mode-600 environment directory is not `/etc/munbon/control-plan-read-runtime`.
@@ -13,7 +13,7 @@ Create four operator-owned files and run `chmod 600` on each. Values below are n
 
 | File | Canonical settings |
 | --- | --- |
-| `flow.env` | `POSTGRES_URL`, `TIMESCALE_URL`, `REDIS_URL`, `INFLUXDB_URL`, `INFLUXDB_TOKEN`, `INFLUXDB_ORG`, `INFLUXDB_BUCKET`, `FLOW_MONITORING_INTERNAL_TOKEN` |
+| `flow.env` | `POSTGRES_URL`, `TIMESCALE_URL`, `REDIS_URL`, `FLOW_MONITORING_INTERNAL_TOKEN` (`INFLUXDB_*` are optional and unused while `INFLUXDB_ENABLED=false`) |
 | `scheduler.env` | `POSTGRES_URL`, central-auth `REDIS_URL`, `JWT_SECRET_KEY`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_CLAIM_POLICY_MODE`, `CONTROL_EXECUTION_MODE=disabled`, `CONTROL_READBACK_RECONCILIATION_MODE=off`, `FLOW_MONITORING_INTERNAL_TOKEN` |
 | `ros.env` | `POSTGRES_URL`, isolated `REDIS_URL`, `FLOW_MONITORING_INTERNAL_TOKEN`; `REQUIREMENT_SOURCE_POSTGRES_URL` is canonical only when the producer is intentionally enabled, but this read-only runtime unsets it and keeps the producer disabled |
 | `bff.env` | `POSTGRES_URL`, isolated `REDIS_URL`, `PLANNING_DEPTH_WRITES_ENABLED=false`, `PLANNING_DEPTH_WRITE_LIMIT=11`, `FLOW_MONITORING_INTERNAL_TOKEN`; `PLANNING_DEPTH_WRITE_WINDOW_SECONDS` is optional because the local bootstrap uses the matching 300-second application default |

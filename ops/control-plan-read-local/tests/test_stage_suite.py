@@ -12252,15 +12252,31 @@ def _irrigation_builder_required_names() -> set[str]:
         builder_source,
     ):
         names.update(re.findall(r"['\"`]([A-Z0-9_]+)['\"`]", block))
+    assert "INFLUXDB_TOKEN" not in names
     assert {
         "POSTGRES_URL",
         "TIMESCALE_URL",
         "POSTGRES_PASSWORD",
         "TIMESCALE_PASSWORD",
-        "INFLUXDB_TOKEN",
         "FLOW_MONITORING_INTERNAL_TOKEN",
     } <= names
     return names
+
+
+def _irrigation_builder_conditional_required_names() -> dict[str, set[str]]:
+    builder_source = (
+        MODULE_PATH.parents[2] / "infra/pm2/build-irrigation-config.ts"
+    ).read_text(encoding="utf-8")
+    conditional: dict[str, set[str]] = {}
+    for flag_name, block in re.findall(
+        r"requiredWhenEnabled\(\s*['\"`]([A-Z0-9_]+)['\"`]\s*,\s*\[([^\]]+)\]\s*\)",
+        builder_source,
+    ):
+        conditional.setdefault(flag_name, set()).update(
+            re.findall(r"['\"`]([A-Z0-9_]+)['\"`]", block)
+        )
+    assert conditional == {"INFLUXDB_ENABLED": {"INFLUXDB_TOKEN"}}
+    return conditional
 
 
 def _irrigation_env_files() -> dict[str, dict[str, str]]:
@@ -12268,8 +12284,7 @@ def _irrigation_env_files() -> dict[str, dict[str, str]]:
         "flow": {
             "POSTGRES_URL": IRRIGATION_LOCAL_URL,
             "TIMESCALE_URL": IRRIGATION_LOCAL_URL,
-            "INFLUXDB_URL": "http://127.0.0.1:8086",
-            "INFLUXDB_TOKEN": "__REDACTED__",
+            "INFLUXDB_ENABLED": "false",
             "FLOW_MONITORING_INTERNAL_TOKEN": "__REDACTED__",
         },
         "scheduler": {
@@ -12292,11 +12307,14 @@ def test_irrigation_preflight_environment_supplies_every_required_builder_value(
     )
 
     required = _irrigation_builder_required_names()
+    conditional = _irrigation_builder_conditional_required_names()
     missing = sorted(name for name in required if not env.get(name, "").strip())
-    assert "INFLUXDB_TOKEN" in required
+    assert "INFLUXDB_TOKEN" not in required
+    assert conditional == {"INFLUXDB_ENABLED": {"INFLUXDB_TOKEN"}}
     assert "FLOW_MONITORING_INTERNAL_TOKEN" in required
     assert missing == []
-    assert env["INFLUXDB_TOKEN"] == files["flow"]["INFLUXDB_TOKEN"]
+    assert env.get("INFLUXDB_ENABLED") == "false"
+    assert "INFLUXDB_TOKEN" not in env
     assert (
         env["FLOW_MONITORING_INTERNAL_TOKEN"]
         == files["flow"]["FLOW_MONITORING_INTERNAL_TOKEN"]
@@ -12304,9 +12322,76 @@ def test_irrigation_preflight_environment_supplies_every_required_builder_value(
 
 
 @pytest.mark.parametrize(
+    "disabled_value", [None, "", "   ", "false", "FALSE", " false "]
+)
+def test_irrigation_preflight_environment_allows_omitted_influxdb_enabled(disabled_value):
+    files = _irrigation_env_files()
+    if disabled_value is None:
+        files["flow"].pop("INFLUXDB_ENABLED")
+    else:
+        files["flow"].update({"INFLUXDB_ENABLED": disabled_value})
+
+    env = stage_suite._irrigation_preflight_environment(
+        files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
+    )
+
+    assert env.get("INFLUXDB_ENABLED") == "false"
+    assert "INFLUXDB_TOKEN" not in env
+
+
+def test_irrigation_preflight_environment_forwards_influxdb_when_enabled():
+    files = _irrigation_env_files()
+    files["flow"].update(
+        {
+            "INFLUXDB_ENABLED": " TRUE ",
+            "INFLUXDB_URL": "http://127.0.0.1:8086",
+            "INFLUXDB_TOKEN": "__REDACTED__",
+        }
+    )
+
+    env = stage_suite._irrigation_preflight_environment(
+        files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
+    )
+
+    assert env.get("INFLUXDB_ENABLED") == "true"
+    assert env.get("INFLUXDB_TOKEN") == "__REDACTED__"
+    assert env.get("INFLUXDB_URL") == "http://127.0.0.1:8086"
+
+
+@pytest.mark.parametrize("bad_value", [None, "", "   "])
+def test_irrigation_preflight_environment_fails_closed_when_influxdb_enabled_without_auth(
+    bad_value,
+):
+    files = _irrigation_env_files()
+    files["flow"].update({"INFLUXDB_ENABLED": "true"})
+    influx_auth_key = "INFLUXDB_TOKEN"
+    if bad_value is not None:
+        files["flow"][influx_auth_key] = bad_value
+
+    with pytest.raises(stage_suite.StageGateError) as caught:
+        stage_suite._irrigation_preflight_environment(
+            files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
+        )
+
+    assert str(caught.value) == "runtime_env_invalid"
+
+
+@pytest.mark.parametrize("invalid_flag", ["yes", "1", "maybe"])
+def test_irrigation_preflight_environment_rejects_invalid_influxdb_enabled(invalid_flag):
+    files = _irrigation_env_files()
+    files["flow"].update({"INFLUXDB_ENABLED": invalid_flag})
+
+    with pytest.raises(stage_suite.StageGateError) as caught:
+        stage_suite._irrigation_preflight_environment(
+            files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
+        )
+
+    assert str(caught.value) == "runtime_env_invalid"
+
+
+@pytest.mark.parametrize(
     ("source", "key"),
     [
-        ("flow", "INFLUXDB_TOKEN"),
         ("flow", "FLOW_MONITORING_INTERNAL_TOKEN"),
         ("flow", "TIMESCALE_URL"),
         ("bff", "POSTGRES_URL"),
@@ -12340,6 +12425,9 @@ def test_monitoring_preflight_passes_every_required_builder_value_to_repository_
     required = _irrigation_builder_required_names()
     for name in required:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("INFLUXDB_URL", "http://stale:8086")
+    monkeypatch.setenv("INFLUXDB_TOKEN", "__REDACTED__")
+    monkeypatch.setenv("KAFKA_BROKERS", "stale:9092")
     context = stage_suite.StageContext(
         release_sha="8" * 40,
         frontend_sha="9" * 40,
@@ -12370,6 +12458,12 @@ def test_monitoring_preflight_passes_every_required_builder_value_to_repository_
 
     missing = sorted(name for name in required if not captured.get(name, "").strip())
     assert missing == []
+    leaked = sorted(
+        key
+        for key in ("INFLUXDB_URL", "INFLUXDB_TOKEN", "KAFKA_BROKERS")
+        if key in captured
+    )
+    assert leaked == []
 
 
 def test_fetch_all_flow_demands_paginates_across_multiple_pages_with_flow_auth():
