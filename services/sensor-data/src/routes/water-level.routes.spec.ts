@@ -173,8 +173,33 @@ describe('Water Level Routes', () => {
         sensors: {
           'AWD-6D47': {
             sensorId: 'AWD-6D47',
-            dataPoints: [mockRows[0]],
-            smoothedDataPoints: [mockRows[1]],
+            dataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 15.5,
+                minLevel: 15.0,
+                maxLevel: 16.0,
+                avgQuality: 98.5,
+                sampleCount: 4,
+              },
+            ],
+            smoothedDataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 15.3,
+                minLevel: 15.1,
+                maxLevel: 15.5,
+                avgQuality: 99.0,
+                sampleCount: 4,
+              },
+            ],
+            stats: {
+              totalSamples: 8,
+              timeRange: {
+                start: '2025-11-16T12:00:00Z',
+                end: '2025-11-17T12:00:00Z',
+              },
+            },
           },
         },
         summary: { totalSensors: 1, totalDataPoints: 2 },
@@ -237,13 +262,63 @@ describe('Water Level Routes', () => {
         sensors: {
           'AWD-6D47': {
             sensorId: 'AWD-6D47',
-            dataPoints: [mockRows[0]],
-            smoothedDataPoints: [mockRows[1]],
+            dataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 15.5,
+                minLevel: 15.5,
+                maxLevel: 15.5,
+                avgQuality: null,
+                sampleCount: 1,
+              },
+            ],
+            smoothedDataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 15.3,
+                minLevel: 15.3,
+                maxLevel: 15.3,
+                avgQuality: null,
+                sampleCount: 1,
+              },
+            ],
+            stats: {
+              totalSamples: 2,
+              timeRange: {
+                start: '2025-11-16T12:00:00Z',
+                end: '2025-11-17T12:00:00Z',
+              },
+            },
           },
           'AWD-9950': {
             sensorId: 'AWD-9950',
-            dataPoints: [mockRows[2]],
-            smoothedDataPoints: [mockRows[3]],
+            dataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 19.2,
+                minLevel: 19.2,
+                maxLevel: 19.2,
+                avgQuality: null,
+                sampleCount: 1,
+              },
+            ],
+            smoothedDataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 19.1,
+                minLevel: 19.1,
+                maxLevel: 19.1,
+                avgQuality: null,
+                sampleCount: 1,
+              },
+            ],
+            stats: {
+              totalSamples: 2,
+              timeRange: {
+                start: '2025-11-16T12:00:00Z',
+                end: '2025-11-17T12:00:00Z',
+              },
+            },
           },
         },
         summary: { totalSensors: 2, totalDataPoints: 4 },
@@ -286,7 +361,23 @@ describe('Water Level Routes', () => {
         sensors: {
           'AWD-6D47': {
             sensorId: 'AWD-6D47',
-            dataPoints: [mockRows[0]],
+            dataPoints: [
+              {
+                time: '2025-11-17T12:00:00Z',
+                avgLevel: 15.5,
+                minLevel: 15.5,
+                maxLevel: 15.5,
+                avgQuality: null,
+                sampleCount: 1,
+              },
+            ],
+            stats: {
+              totalSamples: 1,
+              timeRange: {
+                start: '2025-11-16T12:00:00Z',
+                end: '2025-11-17T12:00:00Z',
+              },
+            },
           },
         },
         summary: { totalSensors: 1, totalDataPoints: 1 },

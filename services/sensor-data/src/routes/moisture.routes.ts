@@ -4,6 +4,11 @@ import { TimescaleRepository } from '../repository/timescale.repository';
 import { MoistureChartDataService } from '../services/moisture-chart-data.service';
 import { MoistureChartFormatter } from '../transformers/moisture-chart-formatter';
 import { isValidPeriod } from '../utils/time-period.utils';
+import {
+  InvalidQueryParameterError,
+  resolveSortOrder,
+  resolveTimeBucketInterval,
+} from '../utils/sql-validation';
 
 import type { SmartFarmRepositoryLike } from '../repository/smartfarm.repository';
 
@@ -34,6 +39,7 @@ export function createMoistureRoutes(options: MoistureRoutesOptions): Router {
         sortOrder = 'desc'
       } = req.query;
 
+      const safeSortOrder = resolveSortOrder(sortOrder, 'DESC');
       const offset = (parseInt(page as string) - 1) * parseInt(limit as string);
       const startTime = new Date(start as string || Date.now() - 24 * 60 * 60 * 1000);
       const endTime = new Date(end as string || Date.now());
@@ -77,7 +83,7 @@ export function createMoistureRoutes(options: MoistureRoutesOptions): Router {
         FROM moisture_readings m
         LEFT JOIN sensor_registry s ON m.sensor_id = s.sensor_id
         WHERE ${whereConditions.join(' AND ')}
-        ORDER BY time ${sortOrder}
+        ORDER BY time ${safeSortOrder}
         LIMIT $${paramIndex} OFFSET $${paramIndex + 1};
       `;
 
@@ -129,6 +135,10 @@ export function createMoistureRoutes(options: MoistureRoutesOptions): Router {
         }
       });
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get moisture readings');
       next(error);
     }
@@ -145,11 +155,12 @@ export function createMoistureRoutes(options: MoistureRoutesOptions): Router {
         layer = 'both' // surface, deep, or both
       } = req.query;
 
+      const safeInterval = resolveTimeBucketInterval(interval, '1h');
       const startTime = new Date(start as string || Date.now() - 7 * 24 * 60 * 60 * 1000);
       const endTime = new Date(end as string || Date.now());
 
       let whereConditions = ['time >= $2', 'time <= $3'];
-      let params: any[] = [interval, startTime, endTime];
+      let params: any[] = [safeInterval, startTime, endTime];
       let paramIndex = 4;
 
       if (sensorId) {
@@ -186,7 +197,7 @@ export function createMoistureRoutes(options: MoistureRoutesOptions): Router {
 
       res.json({
         aggregation: {
-          interval: interval as string,
+          interval: safeInterval,
           layer: layer as string
         },
         timeRange: {
@@ -230,6 +241,10 @@ export function createMoistureRoutes(options: MoistureRoutesOptions): Router {
         })
       });
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get aggregated moisture data');
       next(error);
     }

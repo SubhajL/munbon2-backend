@@ -14,6 +14,7 @@ export interface DualWriteConfig {
   local: PoolConfig;
   ec2: PoolConfig;
   enableDualWrite: boolean;
+  failOnEc2Error?: boolean;
   ec2WriteTimeout?: number; // milliseconds
   retryAttempts?: number;
   retryDelay?: number; // milliseconds
@@ -26,7 +27,7 @@ export interface WriteResult {
 
 export class DualWriteRepository {
   private localRepo: TimescaleRepository;
-  private ec2Repo: TimescaleRepository;
+  private ec2Repo: TimescaleRepository | null = null;
   private config: DualWriteConfig;
   private logger: Logger;
 
@@ -34,9 +35,22 @@ export class DualWriteRepository {
     this.config = config;
     this.logger = logger.child({ module: 'DualWriteRepository' });
     
-    // Initialize repositories
+    // Always initialize local; lazily instantiate EC2 only when dual-write is enabled
     this.localRepo = new TimescaleRepository(config.local);
-    this.ec2Repo = new TimescaleRepository(config.ec2);
+    if (config.enableDualWrite) {
+      this.ec2Repo = new TimescaleRepository(config.ec2);
+    }
+  }
+
+  private getOrCreateEc2Repo(): TimescaleRepository {
+    if (!this.ec2Repo) {
+      this.ec2Repo = new TimescaleRepository(this.config.ec2);
+    }
+    return this.ec2Repo;
+  }
+
+  private shouldFailOnEc2Error(): boolean {
+    return this.config.failOnEc2Error !== false;
   }
 
   async initialize(): Promise<void> {
@@ -48,41 +62,65 @@ export class DualWriteRepository {
     
     // Initialize EC2 if dual-write is enabled
     if (this.config.enableDualWrite) {
+      const ec2Repo = this.getOrCreateEc2Repo();
       try {
-        // For EC2, we skip table creation since tables already exist
-        // Just test the connection
-        await this.ec2Repo.query('SELECT 1');
-        this.logger.info('EC2 repository connection verified');
+        await ec2Repo.query('SELECT 1');
+        // Read-only verification on EC2 (avoid DDL/SHARE locks or 42501 owner errors at startup)
+        await ec2Repo.verifyIdempotentIndexes();
+        this.logger.info('EC2 repository connection and idempotent indexes verified');
       } catch (error) {
-        this.logger.error({ error }, 'Failed to connect to EC2 repository - continuing with local only');
-        // Don't throw - allow system to work with local only
+        this.logger.error({ error }, 'Failed to initialize EC2 repository');
+        if (this.shouldFailOnEc2Error()) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  private async runWithEc2Timeout<T>(operation: () => Promise<T>): Promise<T> {
+    const timeoutMs = this.config.ec2WriteTimeout || 5000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const writePromise = operation();
+    // Prevent unhandledRejection if the underlying query rejects after the timeout wins the race
+    writePromise.catch(() => undefined);
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('EC2 write timeout')), timeoutMs);
+      });
+      return await Promise.race([writePromise, timeoutPromise]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
       }
     }
   }
 
   // Helper method for dual writes with retry logic
-  private async ensureSensorRegistered(sensorId: string, sensorType: string): Promise<void> {
+  private async ensureSensorRegistered(
+    sensorId: string,
+    sensorType: SensorType,
+    lastSeen?: Date
+  ): Promise<void> {
     // Only ensure registration for EC2 if dual-write is enabled
     if (!this.config.enableDualWrite || !sensorId) {
       return;
     }
 
     try {
-      // Update sensor registry for EC2 only (local doesn't have FK constraints)
+      const ec2Repo = this.getOrCreateEc2Repo();
       const sensorRegistry: Partial<SensorRegistry> = {
         sensorId: sensorId,
-        sensorType: sensorType as SensorType,
-        lastSeen: new Date(),
+        sensorType,
+        ...(lastSeen ? { lastSeen } : {}),
         metadata: {},
         isActive: true
       };
 
-      // Directly update EC2 sensor registry to avoid circular dependency
-      await this.ec2Repo.updateSensorRegistry(sensorRegistry);
+      await this.runWithEc2Timeout(() => ec2Repo.updateSensorRegistry(sensorRegistry));
     } catch (error) {
-      // Log but don't fail the write operation
+      // Log and surface only if the subsequent write fails closed (FK/connection).
       this.logger.debug({ sensorId, sensorType, error }, 
-        'Sensor registration update for EC2 (expected for existing sensors)');
+        'Sensor registration update for EC2 failed prior to write');
     }
   }
 
@@ -95,7 +133,7 @@ export class DualWriteRepository {
       ec2: { success: false }
     };
 
-    // Always write to local first
+    // Always write to local first; fail closed on local failure
     try {
       await writeFunc(this.localRepo);
       result.local.success = true;
@@ -103,27 +141,18 @@ export class DualWriteRepository {
     } catch (error) {
       result.local.error = error;
       this.logger.error({ error, operation }, 'Local write failed');
-      // If local fails, don't attempt EC2
-      return result;
+      throw error;
     }
 
     // Write to EC2 if enabled and local succeeded
     if (this.config.enableDualWrite) {
+      const ec2Repo = this.getOrCreateEc2Repo();
       const maxAttempts = this.config.retryAttempts || 3;
       const retryDelay = this.config.retryDelay || 1000;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          // Use timeout for EC2 writes
-          const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('EC2 write timeout')), 
-              this.config.ec2WriteTimeout || 5000);
-          });
-
-          await Promise.race([
-            writeFunc(this.ec2Repo),
-            timeoutPromise
-          ]);
+          await this.runWithEc2Timeout(() => writeFunc(ec2Repo));
 
           result.ec2.success = true;
           this.logger.debug({ operation, attempt }, 'EC2 write successful');
@@ -143,12 +172,18 @@ export class DualWriteRepository {
         }
       }
 
-      // Log EC2 write failure but don't throw
       if (!result.ec2.success) {
         this.logger.error({ 
           operation, 
           error: result.ec2.error 
         }, 'EC2 write failed after all retries');
+        if (this.shouldFailOnEc2Error()) {
+          throw new Error(
+            `EC2 write failed for ${operation} after ${maxAttempts} attempts: ${
+              result.ec2.error instanceof Error ? result.ec2.error.message : String(result.ec2.error)
+            }`
+          );
+        }
       }
     }
 
@@ -157,8 +192,7 @@ export class DualWriteRepository {
 
   // Sensor reading methods
   async saveSensorReading(reading: SensorReading): Promise<WriteResult> {
-    // Ensure sensor is registered before writing data
-    await this.ensureSensorRegistered(reading.sensorId, reading.sensorType);
+    await this.ensureSensorRegistered(reading.sensorId, reading.sensorType, reading.timestamp);
     
     return this.dualWrite('saveSensorReading', 
       (repo) => repo.saveSensorReading(reading)
@@ -166,8 +200,7 @@ export class DualWriteRepository {
   }
 
   async saveWaterLevelReading(reading: WaterLevelReading): Promise<WriteResult> {
-    // Ensure sensor is registered before writing data
-    await this.ensureSensorRegistered(reading.sensorId, 'water_level');
+    await this.ensureSensorRegistered(reading.sensorId, SensorType.WATER_LEVEL, reading.timestamp);
     
     return this.dualWrite('saveWaterLevelReading', 
       (repo) => repo.saveWaterLevelReading(reading)
@@ -175,8 +208,7 @@ export class DualWriteRepository {
   }
 
   async saveMoistureReading(reading: MoistureReading): Promise<WriteResult> {
-    // Ensure sensor is registered before writing data
-    await this.ensureSensorRegistered(reading.sensorId, 'moisture');
+    await this.ensureSensorRegistered(reading.sensorId, SensorType.MOISTURE, reading.timestamp);
     
     return this.dualWrite('saveMoistureReading', 
       (repo) => repo.saveMoistureReading(reading)
@@ -243,8 +275,9 @@ export class DualWriteRepository {
 
   async close(): Promise<void> {
     await this.localRepo.close();
-    if (this.config.enableDualWrite) {
+    if (this.ec2Repo) {
       await this.ec2Repo.close();
+      this.ec2Repo = null;
     }
   }
 

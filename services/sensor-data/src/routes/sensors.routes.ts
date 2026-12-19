@@ -2,6 +2,34 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { Logger } from 'pino';
 import { TimescaleRepository } from '../repository/timescale.repository';
 import { SensorDataService } from '../services/sensor-data.service';
+import {
+  InvalidQueryParameterError,
+  resolveAllowlistedColumn,
+  resolveSortOrder,
+  resolveTimeBucketInterval,
+} from '../utils/sql-validation';
+
+const SENSOR_SORT_COLUMNS: ReadonlyMap<string, string> = new Map<string, string>([
+  ['sensor_id', 's.sensor_id'],
+  ['sensor_type', 's.sensor_type'],
+  ['manufacturer', 's.manufacturer'],
+  ['model', 's.model'],
+  ['installation_date', 's.installation_date'],
+  ['last_seen', 's.last_seen'],
+  ['is_active', 's.is_active'],
+  ['created_at', 's.created_at'],
+  ['updated_at', 's.updated_at'],
+  ['total_readings', 'total_readings'],
+  ['last_reading', 'last_reading'],
+]);
+
+const SENSOR_STATS_PERIODS: ReadonlyMap<string, string> = new Map<string, string>([
+  ['1h', '1 hour'],
+  ['24h', '24 hours'],
+  ['7d', '7 days'],
+  ['30d', '30 days'],
+  ['90d', '90 days'],
+]);
 
 interface SensorRoutesOptions {
   repository: TimescaleRepository;
@@ -88,6 +116,8 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
         sortOrder = 'desc'
       } = req.query;
 
+      const safeSortBy = resolveAllowlistedColumn(sortBy, SENSOR_SORT_COLUMNS, 'last_seen', 'sortBy');
+      const safeSortOrder = resolveSortOrder(sortOrder, 'DESC');
       const offset = (parseInt(page as string) - 1) * parseInt(limit as string);
       
       const query = `
@@ -99,7 +129,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
         WHERE 1=1
           ${type ? `AND sensor_type = $3` : ''}
           ${active !== undefined ? `AND is_active = $${type ? 4 : 3}` : ''}
-        ORDER BY ${sortBy} ${sortOrder}
+        ORDER BY ${safeSortBy} ${safeSortOrder}
         LIMIT $1 OFFSET $2;
       `;
 
@@ -140,6 +170,10 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
         }
       });
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get sensors');
       next(error);
     }
@@ -191,6 +225,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
       const endTime = new Date(end as string || Date.now());
 
       if (aggregation) {
+        const safeInterval = resolveTimeBucketInterval(interval, '1h');
         // Aggregated data
         const query = `
           SELECT 
@@ -214,7 +249,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
         `;
         
         const result = await repository.query(query, [
-          interval,
+          safeInterval,
           sensorId,
           startTime,
           endTime,
@@ -227,7 +262,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
           endTime,
           aggregation: {
             method: aggregation,
-            interval
+            interval: safeInterval
           },
           data: result.rows
         });
@@ -248,6 +283,10 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
         });
       }
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get sensor readings');
       next(error);
     }
@@ -352,15 +391,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
       const { sensorId } = req.params;
       const { period = '7d' } = req.query;
 
-      const periodMap: Record<string, string> = {
-        '1h': '1 hour',
-        '24h': '24 hours',
-        '7d': '7 days',
-        '30d': '30 days',
-        '90d': '90 days'
-      };
-
-      const intervalStr = periodMap[period as string] || '7 days';
+      const intervalStr = resolveAllowlistedColumn(period, SENSOR_STATS_PERIODS, '7d', 'period');
 
       const query = `
         WITH sensor_data AS (
@@ -371,7 +402,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
             time
           FROM sensor_readings
           WHERE sensor_id = $1
-            AND time >= NOW() - INTERVAL '${intervalStr}'
+            AND time >= NOW() - $2::interval
         )
         SELECT 
           sensor_type,
@@ -395,7 +426,7 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
         GROUP BY sensor_type;
       `;
 
-      const result = await repository.query(query, [sensorId]);
+      const result = await repository.query(query, [sensorId, intervalStr]);
 
       if (result.rows.length === 0) {
         res.status(404).json({ error: 'No data found for sensor' });
@@ -436,6 +467,10 @@ export function createSensorRoutes(options: SensorRoutesOptions): Router {
 
       res.json(response);
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get sensor statistics');
       next(error);
     }

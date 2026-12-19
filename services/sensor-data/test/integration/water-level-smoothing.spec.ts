@@ -2,34 +2,80 @@ import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
 import { Client } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
+import { TimescaleRepository } from '../../src/repository/timescale.repository';
+import {
+  resolveDisposableDbConfig,
+  verifyDisposableDbIdentity,
+} from '../../src/config/disposable-db-guard';
 
-const requiredEnv = (name: string): string => {
-  const value = process.env[name];
-  if (!value || !value.trim()) {
-    throw new Error(`${name} must be set`);
-  }
-  return value.trim();
-};
-
-// Database configuration
-const dbConfig = {
-  host: requiredEnv('TIMESCALE_HOST'),
-  port: parseInt(process.env.TIMESCALE_PORT || '5432'),
-  database: process.env.TIMESCALE_DB || 'sensor_data',
-  user: process.env.TIMESCALE_USER || 'postgres',
-  password: process.env.TIMESCALE_PASSWORD || (() => { throw new Error('TIMESCALE_PASSWORD env var is required (hardcoded default removed; SEC remediation)'); })(),
-};
+const FIXTURE_SENSORS = ['AWD-6D47', 'AWD-9950', 'AWD-B89D'];
 
 describe('Water Level Smoothing Integration Tests', () => {
   let client: Client;
+  let seededFixtures = false;
 
   beforeAll(async () => {
-    client = new Client(dbConfig);
+    const resolved = resolveDisposableDbConfig(process.env);
+    client = new Client(resolved.poolConfig);
     await client.connect();
+    await verifyDisposableDbIdentity(client, resolved.database);
+
+    const repo = new TimescaleRepository(resolved.poolConfig);
+    try {
+      await repo.initialize();
+    } finally {
+      await repo.close();
+    }
+
+    const smoothedExists = await client.query(
+      "SELECT to_regclass('smoothed_water_level_readings') AS rel"
+    );
+    if (!smoothedExists.rows[0]?.rel) {
+      const createSql = fs.readFileSync(
+        path.join(__dirname, '../../sql/water-level/01_create_smoothed_table.sql'),
+        'utf8'
+      );
+      await client.query(createSql);
+    }
+
+    // Seed deterministic 14-day fixture readings if disposable lab starts empty
+    const rawCountRes = await client.query(
+      "SELECT COUNT(*)::int AS cnt FROM water_level_readings WHERE time >= NOW() - INTERVAL '14 days' AND sensor_id = ANY($1)",
+      [FIXTURE_SENSORS]
+    );
+    if (rawCountRes.rows[0].cnt === 0) {
+      seededFixtures = true;
+      const nowMs = Date.now();
+      for (const sid of FIXTURE_SENSORS) {
+        await client.query(
+          `INSERT INTO sensor_registry (sensor_id, sensor_type, last_seen)
+           VALUES ($1, 'water-level', NOW())
+           ON CONFLICT (sensor_id) DO NOTHING`,
+          [sid]
+        );
+        for (let i = 0; i < 20; i++) {
+          const ts = new Date(nowMs - (20 - i) * 30 * 60 * 1000).toISOString();
+          const level = i === 5 ? -5 : i === 12 ? 40 : 12 + (i % 3);
+          await client.query(
+            `INSERT INTO water_level_readings (time, sensor_id, level_cm, quality_score)
+             VALUES ($1, $2, $3, 0.9)
+             ON CONFLICT (sensor_id, time) DO NOTHING`,
+            [ts, sid, level]
+          );
+        }
+      }
+    }
   });
 
   afterAll(async () => {
-    await client.end();
+    if (client && seededFixtures) {
+      await client.query('DELETE FROM smoothed_water_level_readings WHERE sensor_id = ANY($1)', [FIXTURE_SENSORS]);
+      await client.query('DELETE FROM water_level_readings WHERE sensor_id = ANY($1)', [FIXTURE_SENSORS]);
+      await client.query('DELETE FROM sensor_registry WHERE sensor_id = ANY($1)', [FIXTURE_SENSORS]);
+    }
+    if (client) {
+      await client.end();
+    }
   });
 
   test('backfill script should execute successfully', async () => {
@@ -38,11 +84,9 @@ describe('Water Level Smoothing Integration Tests', () => {
       'SELECT COUNT(*) as count FROM smoothed_water_level_readings'
     );
 
-    // If already backfilled, verify count is greater than 0
-    const count = parseInt(checkResult.rows[0].count);
-    expect(count).toBeGreaterThan(0);
+    const count = parseInt(checkResult.rows[0].count, 10);
 
-    // If not backfilled, run the backfill script
+    // If not backfilled, run the backfill script first on a fresh disposable lab
     if (count === 0) {
       const sqlPath = path.join(
         __dirname,
@@ -57,7 +101,9 @@ describe('Water Level Smoothing Integration Tests', () => {
       const verifyResult = await client.query(
         'SELECT COUNT(*) as count FROM smoothed_water_level_readings'
       );
-      expect(parseInt(verifyResult.rows[0].count)).toBeGreaterThan(0);
+      expect(parseInt(verifyResult.rows[0].count, 10)).toBeGreaterThan(0);
+    } else {
+      expect(count).toBeGreaterThan(0);
     }
   });
 

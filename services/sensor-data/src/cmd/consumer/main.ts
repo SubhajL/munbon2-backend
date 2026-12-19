@@ -1,5 +1,5 @@
 import * as dotenv from 'dotenv';
-import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } from '@aws-sdk/client-sqs';
+import { SQSClient, ReceiveMessageCommand } from '@aws-sdk/client-sqs';
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -8,7 +8,10 @@ import pino from 'pino';
 import { TimescaleRepository } from '../../repository/timescale.repository';
 import { DualWriteRepository } from '../../repository/dual-write.repository';
 import { getDualWriteConfig, validateEc2Config } from '../../config/dual-write.config';
-import { processIncomingData } from '../../services/sqs-processor';
+import {
+  checkConsumerHealth,
+  processSqsMessage,
+} from '../../services/sqs-consumer.service';
 import { extractWaterLevelSensorId } from '../../utils/sensor-id-formatter';
 
 // Load environment variables from .env.local first, then .env as fallback
@@ -117,85 +120,38 @@ const MAX_RECENT_DATA = 100;
 // TimescaleDB repository - can be either single or dual-write
 let timescaleRepo: TimescaleRepository | DualWriteRepository;
 
-// Process telemetry data
-async function processTelemetryData(telemetryData: any): Promise<void> {
-  const startTime = Date.now();
-  
-  try {
-    logger.info({
-      sensorType: telemetryData.sensorType,
-      sensorId: telemetryData.sensorId,
-      tokenGroup: telemetryData.tokenGroup
-    }, '📡 New Telemetry Data');
-
-    if (telemetryData.sensorType === 'water-level') {
-      logger.info({
-        waterLevel: `${telemetryData.data.level} cm`,
-        voltage: `${(telemetryData.data.voltage / 100).toFixed(2)}V`,
-        rssi: telemetryData.data.RSSI,
-        location: {
-          lat: telemetryData.data.latitude,
-          lng: telemetryData.data.longitude
-        }
-      }, '💧 Water Level Data');
+// Post-persistence non-critical display/WebSocket update
+function handleProcessedTelemetry(telemetryData: any, processingTime: number): void {
+  let displaySensorId = telemetryData.sensorId;
+  if (telemetryData.sensorType === 'water-level') {
+    try {
+      displaySensorId = extractWaterLevelSensorId(telemetryData);
+    } catch (error) {
+      logger.debug({ error }, 'Could not format sensor ID for display');
     }
-
-    // Process the data using the imported function
-    await processIncomingData(timescaleRepo, telemetryData, logger);
-
-    // Format sensor ID for display if it's a water level sensor
-    let displaySensorId = telemetryData.sensorId;
-    if (telemetryData.sensorType === 'water-level' && telemetryData.data.macAddress) {
-      try {
-        displaySensorId = extractWaterLevelSensorId(telemetryData.data);
-      } catch (error) {
-        logger.debug({ error }, 'Could not format sensor ID for display');
-      }
-    }
-
-    // Update statistics
-    stats.messagesProcessed++;
-    stats.lastMessageTime = new Date().toISOString();
-    stats.sensorTypes[telemetryData.sensorType] = (stats.sensorTypes[telemetryData.sensorType] || 0) + 1;
-    stats.sensorIds.add(displaySensorId);
-
-    // Store recent data with formatted sensor ID
-    recentData.unshift({
-      ...telemetryData,
-      sensorId: displaySensorId,
-      processedAt: new Date().toISOString(),
-      processingTime: Date.now() - startTime
-    });
-    if (recentData.length > MAX_RECENT_DATA) {
-      recentData.pop();
-    }
-
-    // Emit to WebSocket with formatted sensor ID
-    io.emit('newData', {
-      ...telemetryData,
-      sensorId: displaySensorId
-    });
-
-    logger.info({
-      sensorType: telemetryData.sensorType,
-      sensorId: displaySensorId
-    }, 'Successfully processed sensor data');
-
-  } catch (error) {
-    logger.error({ error, telemetryData }, 'Failed to process telemetry data');
-    stats.messagesFailed++;
-    stats.errors.push({
-      timestamp: new Date().toISOString(),
-      error: error instanceof Error ? error.message : String(error)
-    });
-    if (stats.errors.length > 100) {
-      stats.errors.shift(); // Keep only last 100 errors
-    }
-    throw error;
   }
+
+  if (displaySensorId) {
+    stats.sensorIds.add(displaySensorId);
+  }
+
+  recentData.unshift({
+    ...telemetryData,
+    sensorId: displaySensorId,
+    processedAt: new Date().toISOString(),
+    processingTime
+  });
+  if (recentData.length > MAX_RECENT_DATA) {
+    recentData.pop();
+  }
+
+  io.emit('newData', {
+    ...telemetryData,
+    sensorId: displaySensorId
+  });
 }
 
-// Poll SQS with robust error handling
+// Poll SQS with fail-closed acknowledgement (only delete after confirmed required persistence)
 async function pollSQS(): Promise<void> {
   const queueUrl = config.SQS_QUEUE_URL;
   
@@ -221,53 +177,14 @@ async function pollSQS(): Promise<void> {
       logger.info(`Received ${response.Messages.length} messages from SQS`);
       
       for (const message of response.Messages) {
-        let messageProcessedSuccessfully = false;
-        
-        try {
-          if (message.Body) {
-            const telemetryData = JSON.parse(message.Body);
-            
-            // Update statistics
-            stats.messagesReceived++;
-            
-            // Process the telemetry data
-            await processTelemetryData(telemetryData);
-            messageProcessedSuccessfully = true;
-            
-            // Delete message from queue after successful processing
-            if (message.ReceiptHandle) {
-              const deleteCommand = new DeleteMessageCommand({
-                QueueUrl: queueUrl,
-                ReceiptHandle: message.ReceiptHandle
-              });
-              
-              await sqsClient.send(deleteCommand);
-              logger.debug({ messageId: message.MessageId }, 'Deleted message from SQS');
-            }
-          }
-        } catch (error) {
-          logger.error({ error, messageId: message.MessageId }, 'Failed to process message');
-          
-          // If processing failed but we still want to remove from queue to prevent infinite retries
-          if (!messageProcessedSuccessfully && message.ReceiptHandle) {
-            try {
-              const deleteCommand = new DeleteMessageCommand({
-                QueueUrl: queueUrl,
-                ReceiptHandle: message.ReceiptHandle
-              });
-              
-              await sqsClient.send(deleteCommand);
-              logger.warn({ 
-                messageId: message.MessageId 
-              }, 'Deleted failed message from SQS to prevent infinite retries');
-            } catch (deleteError) {
-              logger.error({ 
-                error: deleteError, 
-                messageId: message.MessageId 
-              }, 'Failed to delete message from SQS');
-            }
-          }
-        }
+        await processSqsMessage(message, {
+          sqsClient,
+          queueUrl,
+          repo: timescaleRepo,
+          logger,
+          stats,
+          onProcessed: handleProcessedTelemetry
+        });
       }
     }
   } catch (error: any) {
@@ -306,28 +223,15 @@ async function startPolling(): Promise<void> {
   logger.info('Polling stopped');
 }
 
-// Health check
+// Health check (read-only SQS probe)
 async function performHealthCheck(): Promise<void> {
-  try {
-    // Check database connection
-    await timescaleRepo.query('SELECT 1');
-    
-    // Check SQS access (lightweight check)
-    const testCommand = new ReceiveMessageCommand({
-      QueueUrl: config.SQS_QUEUE_URL,
-      MaxNumberOfMessages: 1,
-      WaitTimeSeconds: 0,
-      VisibilityTimeout: 1
-    });
-    await sqsClient.send(testCommand);
-    
-    stats.isHealthy = true;
-    stats.lastHealthCheck = new Date().toISOString();
-  } catch (error) {
-    stats.isHealthy = false;
-    stats.lastHealthCheck = new Date().toISOString();
-    logger.error({ error }, 'Health check failed');
-  }
+  await checkConsumerHealth({
+    sqsClient,
+    queueUrl: config.SQS_QUEUE_URL,
+    repo: timescaleRepo,
+    logger,
+    stats
+  });
 }
 
 // Dashboard routes
@@ -417,8 +321,8 @@ async function start(): Promise<void> {
         });
       });
 
-      // If we get here, startup was successful
-      stats.isHealthy = true;
+      // Perform initial read-only health check instead of assuming healthy at startup
+      await performHealthCheck();
       break;
       
     } catch (error) {
@@ -482,5 +386,7 @@ process.on('unhandledRejection', (reason, promise) => {
   });
 });
 
-// Start the consumer
-start();
+// Start the consumer only when executed directly
+if (require.main === module) {
+  start();
+}
