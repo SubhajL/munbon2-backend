@@ -58,6 +58,36 @@ def test_flow_wrapper_uses_the_v5_hydraulic_release():
     assert "engineering-prior-v3-v1.json" not in body
 
 
+def test_flow_wrapper_disables_optional_influxdb_and_kafka_without_requiring_them():
+    body = _text(RUNTIME_DIR / "run-flow.sh")
+    require_line = next(
+        line for line in body.splitlines() if line.startswith("require_env ")
+    )
+
+    assert "INFLUXDB_" not in require_line
+    assert "export INFLUXDB_ENABLED=false" in body
+    assert "unset INFLUXDB_URL INFLUXDB_TOKEN INFLUXDB_ORG INFLUXDB_BUCKET" in body
+    assert 'export KAFKA_BROKERS=""' in body
+    assert "unset KAFKA_TOPIC_SENSORS KAFKA_TOPIC_ANALYTICS KAFKA_CONSUMER_GROUP" in body
+
+
+def test_ros_wrapper_clears_self_referential_ros_service_url_and_disables_legacy_sync():
+    body = _text(RUNTIME_DIR / "run-ros.sh")
+
+    assert 'export ROS_SERVICE_URL=""' in body
+    assert "export ROS_LEGACY_SYNC_ENABLED=false" in body
+    assert "ROS_SERVICE_URL=http://127.0.0.1:3047" not in body
+
+
+def test_readme_marks_influxdb_optional_while_disabled():
+    body = _text(RUNTIME_DIR / "README.md")
+
+    assert "InfluxDB is optional and disabled by default" in body
+    assert (
+        "`INFLUXDB_*` are optional and unused while `INFLUXDB_ENABLED=false`" in body
+    )
+
+
 def test_ros_wrapper_applies_every_tracked_migration_in_order():
     body = _text(RUNTIME_DIR / "run-ros.sh")
     applied = re.findall(r"migrations/migrate\.py apply ([a-z0-9_]+)", body)

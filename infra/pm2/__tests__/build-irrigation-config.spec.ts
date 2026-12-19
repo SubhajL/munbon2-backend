@@ -1,4 +1,6 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { buildProcessConfig, getIrrigationProcesses } from '../build-irrigation-config';
 
@@ -18,9 +20,20 @@ const REQUIRED_ENV: Record<string, string> = {
   JWT_ISSUER: 'munbon-auth',
   JWT_AUDIENCE: 'munbon-scheduler',
   JWT_CLAIM_POLICY_MODE: 'strict',
-  INFLUXDB_TOKEN: '__REDACTED__',
   FLOW_MONITORING_INTERNAL_TOKEN: '__REDACTED__',
 };
+
+const OPTIONAL_FLOW_ENV_KEYS = [
+  'INFLUXDB_ENABLED',
+  'INFLUXDB_TOKEN',
+  'INFLUXDB_URL',
+  'INFLUXDB_ORG',
+  'INFLUXDB_BUCKET',
+  'KAFKA_BROKERS',
+  'KAFKA_TOPIC_SENSORS',
+  'KAFKA_TOPIC_ANALYTICS',
+  'KAFKA_CONSUMER_GROUP',
+] as const;
 
 function withEnvs(values: Record<string, string | undefined>, run: () => void): void {
   const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
@@ -52,10 +65,14 @@ describe('build-irrigation-config', () => {
       saved[key] = process.env[key];
       process.env[key] = value;
     }
+    for (const key of OPTIONAL_FLOW_ENV_KEYS) {
+      saved[key] = process.env[key];
+      delete process.env[key];
+    }
   });
 
   afterAll(() => {
-    for (const key of Object.keys(REQUIRED_ENV)) {
+    for (const key of [...Object.keys(REQUIRED_ENV), ...OPTIONAL_FLOW_ENV_KEYS]) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
@@ -121,20 +138,114 @@ describe('build-irrigation-config', () => {
       },
     );
 
-    it.each([undefined, '', '   '])(
-      'requires INFLUXDB_TOKEN from the host environment (value %j throws)',
+    it.each([undefined, '', '   ', 'false', 'FALSE', ' false '])(
+      'omits InfluxDB connection settings and disables GATES_API_ENABLED when INFLUXDB_ENABLED=%j',
       value => {
-        withEnv('INFLUXDB_TOKEN', value, () => {
-          expect(() => getIrrigationProcesses()).toThrow(/INFLUXDB_TOKEN must be set/);
+        withEnv('INFLUXDB_ENABLED', value, () => {
+          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+          expect(flow?.env?.INFLUXDB_ENABLED).toBe('false');
+          expect(flow?.env?.GATES_API_ENABLED).toBe('false');
+          expect(flow?.env?.ENVIRONMENT).toBe('production');
+          expect(flow?.env).not.toHaveProperty('INFLUXDB_TOKEN');
+          expect(flow?.env).not.toHaveProperty('INFLUXDB_URL');
+          expect(flow?.env).not.toHaveProperty('INFLUXDB_ORG');
+          expect(flow?.env).not.toHaveProperty('INFLUXDB_BUCKET');
         });
       },
     );
 
-    it('passes the host INFLUXDB_TOKEN to flow-monitoring unchanged', () => {
-      const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-      expect(flow?.env?.INFLUXDB_TOKEN).toBe(REQUIRED_ENV.INFLUXDB_TOKEN);
-      expect(flow?.env?.INFLUXDB_ENABLED).toBe('false');
-      expect(flow?.env?.ENVIRONMENT).toBe('production');
+    it.each([undefined, '', '   '])(
+      'requires INFLUXDB_TOKEN when INFLUXDB_ENABLED=true (value %j throws)',
+      value => {
+        withEnvs({ INFLUXDB_ENABLED: 'true' }, () => {
+          withEnv('INFLUXDB_TOKEN', value, () => {
+            expect(() => getIrrigationProcesses()).toThrow(
+              /INFLUXDB_TOKEN must be set in the environment when INFLUXDB_ENABLED=true/,
+            );
+          });
+        });
+      },
+    );
+
+    it.each(['true', ' TRUE '])(
+      'passes InfluxDB settings with defaults when INFLUXDB_ENABLED=%j',
+      enabledValue => {
+        withEnvs({ INFLUXDB_ENABLED: enabledValue, INFLUXDB_TOKEN: '__REDACTED__' }, () => {
+          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+          expect(flow?.env?.INFLUXDB_ENABLED).toBe('true');
+          expect(flow?.env?.INFLUXDB_TOKEN).toBe('__REDACTED__');
+          expect(flow?.env?.INFLUXDB_URL).toBe('http://localhost:8086');
+          expect(flow?.env?.INFLUXDB_ORG).toBe('munbon');
+          expect(flow?.env?.INFLUXDB_BUCKET).toBe('flow_monitoring');
+        });
+      },
+    );
+
+    it('allows overriding InfluxDB URL, org, and bucket when INFLUXDB_ENABLED=true', () => {
+      withEnvs(
+        {
+          INFLUXDB_ENABLED: 'true',
+          INFLUXDB_TOKEN: '__REDACTED__',
+          INFLUXDB_URL: 'http://influx.internal:8086',
+          INFLUXDB_ORG: 'custom-org',
+          INFLUXDB_BUCKET: 'custom-bucket',
+        },
+        () => {
+          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+          expect(flow?.env?.INFLUXDB_URL).toBe('http://influx.internal:8086');
+          expect(flow?.env?.INFLUXDB_ORG).toBe('custom-org');
+          expect(flow?.env?.INFLUXDB_BUCKET).toBe('custom-bucket');
+        },
+      );
+    });
+
+    it.each(['1', '0', 'yes', 'no', 'maybe'])(
+      'rejects invalid INFLUXDB_ENABLED value %j',
+      invalidValue => {
+        withEnv('INFLUXDB_ENABLED', invalidValue, () => {
+          expect(() => getIrrigationProcesses()).toThrow(
+            /INFLUXDB_ENABLED must be 'true' or 'false' when set/,
+          );
+        });
+      },
+    );
+
+    it.each([undefined, '', '   '])(
+      'disables Kafka explicitly with empty KAFKA_BROKERS when unset/blank (%j)',
+      brokers => {
+        withEnv('KAFKA_BROKERS', brokers, () => {
+          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+          expect(flow?.env?.KAFKA_BROKERS).toBe('');
+          expect(flow?.env).not.toHaveProperty('KAFKA_TOPIC_SENSORS');
+          expect(flow?.env).not.toHaveProperty('KAFKA_TOPIC_ANALYTICS');
+          expect(flow?.env).not.toHaveProperty('KAFKA_CONSUMER_GROUP');
+        });
+      },
+    );
+
+    it('emits Kafka settings with defaults and overrides when KAFKA_BROKERS is configured', () => {
+      withEnvs({ KAFKA_BROKERS: 'broker1:9092,broker2:9092' }, () => {
+        const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+        expect(flow?.env?.KAFKA_BROKERS).toBe('broker1:9092,broker2:9092');
+        expect(flow?.env?.KAFKA_TOPIC_SENSORS).toBe('sensor-data');
+        expect(flow?.env?.KAFKA_TOPIC_ANALYTICS).toBe('flow-analytics');
+        expect(flow?.env?.KAFKA_CONSUMER_GROUP).toBe('flow-monitoring-consumer');
+      });
+
+      withEnvs(
+        {
+          KAFKA_BROKERS: 'broker1:9092',
+          KAFKA_TOPIC_SENSORS: 'custom-sensors',
+          KAFKA_TOPIC_ANALYTICS: 'custom-analytics',
+          KAFKA_CONSUMER_GROUP: 'custom-group',
+        },
+        () => {
+          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
+          expect(flow?.env?.KAFKA_TOPIC_SENSORS).toBe('custom-sensors');
+          expect(flow?.env?.KAFKA_TOPIC_ANALYTICS).toBe('custom-analytics');
+          expect(flow?.env?.KAFKA_CONSUMER_GROUP).toBe('custom-group');
+        },
+      );
     });
 
     it.each([undefined, '', '   '])(
@@ -279,14 +390,9 @@ describe('build-irrigation-config', () => {
         POSTGRES_URL: expect.any(String),
         TIMESCALE_URL: expect.any(String),
         REDIS_URL: expect.any(String),
-        INFLUXDB_URL: expect.any(String),
-        INFLUXDB_TOKEN: expect.any(String),
-        INFLUXDB_ORG: expect.any(String),
-        INFLUXDB_BUCKET: expect.any(String),
-        KAFKA_BROKERS: expect.any(String),
-        KAFKA_TOPIC_SENSORS: expect.any(String),
-        KAFKA_TOPIC_ANALYTICS: expect.any(String),
-        KAFKA_CONSUMER_GROUP: expect.any(String),
+        GATES_API_ENABLED: 'false',
+        INFLUXDB_ENABLED: 'false',
+        KAFKA_BROKERS: '',
       });
 
       const scheduler = processes.find(p => p.name === 'scheduler');
@@ -330,11 +436,139 @@ describe('build-irrigation-config', () => {
         POSTGRES_URL: expect.any(String),
         REDIS_URL: expect.any(String),
         TIMESCALE_URL: expect.any(String),
-        FLOW_MONITORING_URL: expect.any(String),
-        GIS_SERVICE_URL: expect.any(String),
-        WATER_LEVEL_URL: expect.any(String),
-        WEATHER_API_URL: expect.any(String),
+        FLOW_MONITORING_URL: 'http://localhost:3011',
+        GIS_SERVICE_URL: 'http://localhost:3007',
+        WATER_LEVEL_URL: 'http://localhost:3008',
+        WEATHER_API_URL: 'http://localhost:3006',
+        WEATHER_SERVICE_URL: 'http://localhost:3006',
+        SCHEDULER_URL: 'http://localhost:3021',
       });
+    });
+
+    it('clears self-referential ROS_SERVICE_URL on ros-gis-integration and aligns service URLs', () => {
+      const processes = getIrrigationProcesses();
+      const rosGis = processes.find(p => p.name === 'ros-gis-integration');
+      expect(rosGis?.env?.ROS_SERVICE_URL).toBe('');
+      expect(rosGis?.env?.ROS_LEGACY_SYNC_ENABLED).toBe('false');
+
+      const scheduler = processes.find(p => p.name === 'scheduler');
+      expect(scheduler?.env?.ROS_SERVICE_URL).toBe('http://localhost:3047');
+      expect(scheduler?.env?.AUTH_SERVICE_URL).toBe('http://localhost:3005');
+
+      const bff = processes.find(p => p.name === 'bff-water-planning');
+      expect(bff?.env?.ROS_SERVICE_URL).toBe('http://localhost:3047');
+      expect(bff?.env?.PORT).toBe('3002');
+
+      const awd = processes.find(p => p.name === 'awd-control');
+      expect(awd?.env?.FLOW_MONITORING_URL).toBe('http://localhost:3011');
+      expect(awd?.env?.WEATHER_SERVICE_URL).toBe('http://localhost:3006');
+      expect(awd?.env?.SENSOR_DATA_URL).toBe('http://localhost:3003');
+    });
+
+    it('retires the wrong 3014 flow-monitoring port from the config source', () => {
+      const source = fs.readFileSync(
+        path.join(REPO_ROOT, 'infra', 'pm2', 'build-irrigation-config.ts'),
+        'utf-8',
+      );
+      expect(source).not.toContain('3014');
+    });
+
+    it('preserves PM2 env overrides over stale .env entries in ros-gis-integration/start.sh', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'munbon-ros-start-'));
+      try {
+        const binDir = path.join(tmpDir, 'venv', 'bin');
+        fs.mkdirSync(binDir, { recursive: true });
+        fs.copyFileSync(
+          path.join(REPO_ROOT, 'services', 'ros-gis-integration', 'start.sh'),
+          path.join(tmpDir, 'start.sh'),
+        );
+        const fakeUvicorn = path.join(binDir, 'uvicorn');
+        fs.writeFileSync(
+          fakeUvicorn,
+          [
+            '#!/bin/bash',
+            'python3 -c \'import json,os; print(json.dumps({k: os.environ.get(k) for k in ["ROS_SERVICE_URL","ROS_LEGACY_SYNC_ENABLED","DAILY_REQUIREMENT_ENABLED","FALLBACK_ONLY"]}))\'',
+          ].join('\n'),
+          { mode: 0o755 },
+        );
+        fs.writeFileSync(
+          path.join(tmpDir, '.env'),
+          [
+            '# hostile stale dotenv',
+            'ROS_SERVICE_URL=http://localhost:3047',
+            'ROS_LEGACY_SYNC_ENABLED=true',
+            'DAILY_REQUIREMENT_ENABLED=true',
+            'FALLBACK_ONLY=from-dotenv',
+          ].join('\n'),
+        );
+        const output = execFileSync('bash', ['./start.sh'], {
+          cwd: tmpDir,
+          encoding: 'utf-8',
+          env: {
+            PATH: process.env.PATH,
+            ROS_SERVICE_URL: '',
+            ROS_LEGACY_SYNC_ENABLED: 'false',
+            DAILY_REQUIREMENT_ENABLED: 'false',
+          },
+        });
+        expect(JSON.parse(output.trim())).toEqual({
+          ROS_SERVICE_URL: '',
+          ROS_LEGACY_SYNC_ENABLED: 'false',
+          DAILY_REQUIREMENT_ENABLED: 'false',
+          FALLBACK_ONLY: 'from-dotenv',
+        });
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves PM2 env overrides over stale .env entries in water-accounting/start.sh', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'munbon-wa-start-'));
+      try {
+        const binDir = path.join(tmpDir, 'venv', 'bin');
+        fs.mkdirSync(binDir, { recursive: true });
+        fs.copyFileSync(
+          path.join(REPO_ROOT, 'services', 'water-accounting', 'start.sh'),
+          path.join(tmpDir, 'start.sh'),
+        );
+        const fakeUvicorn = path.join(binDir, 'uvicorn');
+        fs.writeFileSync(
+          fakeUvicorn,
+          [
+            '#!/bin/bash',
+            'python3 -c \'import json,os; print(json.dumps({k: os.environ.get(k) for k in ["FLOW_MONITORING_URL","WEATHER_SERVICE_URL","SCHEDULER_URL","FALLBACK_ONLY"]}))\'',
+          ].join('\n'),
+          { mode: 0o755 },
+        );
+        fs.writeFileSync(
+          path.join(tmpDir, '.env'),
+          [
+            '# hostile stale dotenv',
+            'FLOW_MONITORING_URL=http://localhost:3014',
+            'WEATHER_SERVICE_URL=http://localhost:3008',
+            'SCHEDULER_URL=http://localhost:3017',
+            'FALLBACK_ONLY=from-dotenv',
+          ].join('\n'),
+        );
+        const output = execFileSync('bash', ['./start.sh'], {
+          cwd: tmpDir,
+          encoding: 'utf-8',
+          env: {
+            PATH: process.env.PATH,
+            FLOW_MONITORING_URL: 'http://localhost:3011',
+            WEATHER_SERVICE_URL: 'http://localhost:3006',
+            SCHEDULER_URL: 'http://localhost:3021',
+          },
+        });
+        expect(JSON.parse(output.trim())).toEqual({
+          FLOW_MONITORING_URL: 'http://localhost:3011',
+          WEATHER_SERVICE_URL: 'http://localhost:3006',
+          SCHEDULER_URL: 'http://localhost:3021',
+          FALLBACK_ONLY: 'from-dotenv',
+        });
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
 
     it('pins all ros-gis daily-requirement lifecycle flags false', () => {

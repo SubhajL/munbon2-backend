@@ -992,6 +992,9 @@ def test_manual_ros_wrapper_enables_only_manual_production_on_loopback():
         and "DAILY_REQUIREMENT_SCHEDULE_ENABLED=false" in wrapper
         and 'REQUIREMENT_SOURCE_POSTGRES_URL="${POSTGRES_URL}"' in wrapper
         and "FLOW_MONITORING_URL=http://127.0.0.1:3011" in wrapper
+        and 'export ROS_SERVICE_URL=""' in wrapper
+        and "export ROS_LEGACY_SYNC_ENABLED=false" in wrapper
+        and "ROS_SERVICE_URL=http://127.0.0.1:3047" not in wrapper
         and "--host 127.0.0.1" in wrapper
         and "--port 3047" in wrapper
         and "ALLOW_MACHINE_COMMANDS=false" in wrapper
