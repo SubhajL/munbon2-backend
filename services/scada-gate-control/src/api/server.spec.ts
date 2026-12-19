@@ -40,13 +40,25 @@ const viewerAuth = `Bearer ${signToken(['guest'])}`;
 
 const SECRET_FIELD = ['sec', 'ret'].join('');
 
-function setup(rateLimit = generousRateLimit, revocationStore?: TokenRevocationStore) {
+function setup(
+  rateLimit = generousRateLimit,
+  revocationStore?: TokenRevocationStore,
+  extra: {
+    corsOrigins?: readonly string[];
+    readinessChecks?: Parameters<typeof buildServer>[0]['readinessChecks'];
+    lockedSnapshot?: GateSnapshot;
+  } = {},
+) {
   const writes: Array<{ kind: string; address: number; value: number | boolean }> = [];
   // Fake actuator records the writes a command would issue (serialization is
   // covered in gate-controller.spec); HTTP wiring is what this suite exercises.
   const actuator: GateActuator = {
     snapshot: () => okSnapshot,
-    executeWrites: async (planned: readonly ModbusWrite[]) => {
+    executeWrites: async (planned: readonly ModbusWrite[], _provenance, precondition) => {
+      const locked = extra.lockedSnapshot ?? okSnapshot;
+      if (precondition && !precondition(locked)) {
+        return { succeeded: [], failed: null, snapshot: locked, blocked: true };
+      }
       for (const write of planned) {
         if (write.kind === 'writeHoldingRegister') {
           writes.push({ kind: 'hr', address: write.address, value: write.value });
@@ -54,7 +66,7 @@ function setup(rateLimit = generousRateLimit, revocationStore?: TokenRevocationS
           writes.push({ kind: 'coil', address: write.address, value: write.value === 1 });
         }
       }
-      return { succeeded: planned, failed: null, snapshot: okSnapshot };
+      return { succeeded: planned, failed: null, snapshot: locked };
     },
   };
   const audit = new InMemoryAuditRepository();
@@ -88,6 +100,8 @@ function setup(rateLimit = generousRateLimit, revocationStore?: TokenRevocationS
     approvedLineageAnchor: null,
     siteCanonicalGateId: null,
     metrics,
+    corsOrigins: extra.corsOrigins,
+    readinessChecks: extra.readinessChecks,
   });
   return { app, writes, audit, metrics };
 }
@@ -264,5 +278,161 @@ describe('operator JWT revocation and canonical roles', () => {
       .send({ targetValue: 2, confirmed: true })
       .expect(503);
     expect(outageCtx.writes).toEqual([]);
+  });
+});
+
+describe('GET /ready', () => {
+  test('returns 200 with Cache-Control: no-store when configured dependencies are healthy', async () => {
+    const ctx = setup(generousRateLimit, undefined, {
+      readinessChecks: {
+        database: async () => true,
+        revocationStore: async () => true,
+        actuator: () => true,
+      },
+    });
+    const res = await request(ctx.app).get('/ready').expect(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body).toEqual({
+      status: 'ready',
+      service: 'scada-gate-control',
+      checks: {
+        database: 'ok',
+        revocation_store: 'ok',
+        actuator: 'ok',
+      },
+    });
+  });
+
+  test('fails closed 503 without leaking error strings when database, revocation store, actuator, or shutdown fails', async () => {
+    const dbDown = setup(generousRateLimit, undefined, {
+      readinessChecks: {
+        database: async () => {
+          throw new Error('sensitive-db-internal-detail');
+        },
+        revocationStore: async () => true,
+        actuator: () => true,
+      },
+    });
+    const dbRes = await request(dbDown.app).get('/ready').expect(503);
+    expect(dbRes.headers['cache-control']).toBe('no-store');
+    expect(JSON.stringify(dbRes.body)).not.toContain('sensitive-db-internal-detail');
+    expect(dbRes.body).toEqual({
+      status: 'not_ready',
+      service: 'scada-gate-control',
+      checks: {
+        database: 'unready',
+        revocation_store: 'ok',
+        actuator: 'ok',
+      },
+    });
+
+    const redisDown = setup(generousRateLimit, undefined, {
+      readinessChecks: {
+        database: async () => true,
+        revocationStore: async () => false,
+        actuator: () => true,
+      },
+    });
+    const redisRes = await request(redisDown.app).get('/ready').expect(503);
+    expect(redisRes.body.checks.revocation_store).toBe('unready');
+
+    const shuttingDown = setup(generousRateLimit, undefined, {
+      readinessChecks: {
+        database: async () => true,
+        isShuttingDown: () => true,
+      },
+    });
+    await request(shuttingDown.app).get('/ready').expect(503);
+
+    // Shutdown starting mid-probe flips response to 503
+    let midShutdown = false;
+    const midFlight = setup(generousRateLimit, undefined, {
+      readinessChecks: {
+        database: async () => {
+          midShutdown = true;
+          return true;
+        },
+        isShuttingDown: () => midShutdown,
+      },
+    });
+    const midRes = await request(midFlight.app).get('/ready').expect(503);
+    expect(midRes.body.status).toBe('not_ready');
+
+    // Throwing isShuttingDown fails closed 503 with no-store and no leaked error
+    const throwingShutdown = setup(generousRateLimit, undefined, {
+      readinessChecks: {
+        isShuttingDown: () => {
+          throw new Error('internal-lifecycle-boom');
+        },
+      },
+    });
+    const throwRes = await request(throwingShutdown.app).get('/ready').expect(503);
+    expect(throwRes.headers['cache-control']).toBe('no-store');
+    expect(JSON.stringify(throwRes.body)).not.toContain('internal-lifecycle-boom');
+  });
+});
+
+describe('strict allowlisted CORS on /api', () => {
+  test('omits Access-Control-Allow-Origin and rejects disallowed preflight by default', async () => {
+    const ctx = setup();
+    const res = await request(ctx.app)
+      .get('/api/sites')
+      .set('Origin', 'https://evil.example')
+      .set('authorization', viewerAuth)
+      .expect(200);
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    expect(res.headers['vary']).toContain('Origin');
+
+    const preflight = await request(ctx.app)
+      .options('/api/sites')
+      .set('Origin', 'https://evil.example')
+      .set('Access-Control-Request-Method', 'GET')
+      .expect(403);
+    expect(preflight.headers['access-control-allow-origin']).toBeUndefined();
+    expect(preflight.headers['cache-control']).toBe('no-store');
+  });
+
+  test('echoes allowlisted origin only on /api and never on /internal or /metrics', async () => {
+    const ctx = setup(generousRateLimit, undefined, {
+      corsOrigins: ['https://scada.munbon.test'],
+    });
+    const apiRes = await request(ctx.app)
+      .get('/api/sites')
+      .set('Origin', 'https://scada.munbon.test')
+      .set('authorization', viewerAuth)
+      .expect(200);
+    expect(apiRes.headers['access-control-allow-origin']).toBe('https://scada.munbon.test');
+    expect(apiRes.headers['access-control-allow-credentials']).toBe('true');
+
+    await request(ctx.app)
+      .options('/api/gates/waste-way/command-level')
+      .set('Origin', 'https://scada.munbon.test')
+      .set('Access-Control-Request-Method', 'POST')
+      .expect(204);
+
+    const internalRes = await request(ctx.app)
+      .get('/internal/v1/device-capabilities')
+      .set('Origin', 'https://scada.munbon.test')
+      .set('authorization', operatorAuth)
+      .expect(200);
+    expect(internalRes.headers['access-control-allow-origin']).toBeUndefined();
+
+    const metricsRes = await request(ctx.app)
+      .get('/metrics')
+      .set('Origin', 'https://scada.munbon.test')
+      .expect(200);
+    expect(metricsRes.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  test('returns HTTP 409 when snapshot becomes stale inside the actuator mutex', async () => {
+    const stale = snapshotFrom({ gateLevel: 2, doorSw: 1, horn: 0, gateCf: 0 }, 1_000, 12_000);
+    const ctx = setup(generousRateLimit, undefined, { lockedSnapshot: stale });
+    const res = await request(ctx.app)
+      .post('/api/gates/waste-way/command-level')
+      .set('authorization', operatorAuth)
+      .send({ targetValue: 3, confirmed: true })
+      .expect(409);
+    expect(res.body.reason).toBe('data_stale');
+    expect(ctx.writes).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InMemoryCommandIntentReceiptRepository } from '../command-intents/memory-repository';
+import { ExecutionLockTimeoutError } from '../command-executions/keyed-lock';
 import type { ExecutionReceipt } from '../command-executions/types';
 import { intentContentHash } from '../domain/intent-content-hash';
 import type { CommandIntent, DeviceCapabilitySnapshot } from '../domain/machine-boundary';
@@ -173,5 +174,22 @@ describe('POST /internal/v1/command-intents/execute', () => {
       .set('Authorization', `Bearer ${token()}`)
       .send(body)
       .expect(503);
+  });
+
+  it('fails closed with HTTP 503 and zero outcome metric increments when execution lock times out', async () => {
+    const { server, executeCommandIntent, metrics } = app();
+    executeCommandIntent.mockRejectedValueOnce(new ExecutionLockTimeoutError());
+    const response = await request(server)
+      .post('/internal/v1/command-intents/execute')
+      .set('Authorization', `Bearer ${token()}`)
+      .send(body)
+      .expect(503);
+    expect(response.body).toEqual({ error: 'machine execution unavailable' });
+    expect(await metrics.render()).toContain(
+      'machine_execution_outcomes_total{purpose="operator_approved",status="execution_succeeded"} 0',
+    );
+    expect(await metrics.render()).toContain(
+      'machine_execution_outcomes_total{purpose="operator_approved",status="execution_in_doubt"} 0',
+    );
   });
 });

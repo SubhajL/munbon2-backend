@@ -77,6 +77,7 @@ export type ReserveOutcome = {
 
 export interface CommandExecutionRepository {
   ensureSchema(): Promise<void>;
+  withIdempotencyLock<T>(idempotencyKey: string, fn: () => Promise<T>): Promise<T>;
   getReservation(idempotencyKey: string): Promise<ExecutionReservation | null>;
   reserveIfAbsent(reservation: ExecutionReservation): Promise<ReserveOutcome>;
   getOutcome(idempotencyKey: string): Promise<ExecutionOutcomeRecord | null>;

@@ -9,7 +9,12 @@
  */
 import type { ModbusWrite } from '../domain/command';
 import { planGateLevelCommand, planHornCommand } from '../domain/plan';
-import type { WriteDenyReason } from '../domain/write-safety';
+import {
+  evaluateGateLevelWriteSafety,
+  evaluateHornWriteSafety,
+  type WriteDenyReason,
+  type WriteSafetyResult,
+} from '../domain/write-safety';
 import type { GateActuator } from '../state/gate-controller';
 import type { GateSnapshot } from '../state/store';
 import type { AuditCommandType, AuditRepository, AuditResult, AuditWrite } from '../audit/types';
@@ -61,6 +66,14 @@ export class CommandService {
       'command-level',
       targetValue,
       plan.writes,
+      (locked) =>
+        evaluateGateLevelWriteSafety({
+          authenticated: true,
+          role: user.role,
+          quality: locked.connection,
+          confirmed,
+          targetValue,
+        }),
       (after) => after.gateLevel.value?.level === targetValue,
     );
   }
@@ -87,6 +100,13 @@ export class CommandService {
       'horn',
       enabled,
       plan.writes,
+      (locked) =>
+        evaluateHornWriteSafety({
+          authenticated: true,
+          role: user.role,
+          quality: locked.connection,
+          confirmed,
+        }),
       (after) => after.horn.value?.on === enabled,
     );
   }
@@ -96,13 +116,30 @@ export class CommandService {
     commandType: AuditCommandType,
     target: number | boolean,
     writes: readonly ModbusWrite[],
+    recheck: (lockedSnapshot: GateSnapshot) => WriteSafetyResult,
     isSettled: (after: GateSnapshot) => boolean,
   ): Promise<CommandOutcome> {
     // Operator-authenticated actuation is the ONLY reachable write path today, so the
     // provenance is a hardcoded 'operator'. A future machine-authority write path MUST NOT be
     // routed through this method (it would inherit this literal and mis-attribute its writes
     // as operator, keeping the shadow tripwire dark) — it must carry its own provenance.
-    const execution = await this.deps.actuator.executeWrites(writes, 'operator');
+    let blockedReason: WriteDenyReason = 'data_unavailable';
+    const execution = await this.deps.actuator.executeWrites(
+      writes,
+      'operator',
+      (lockedSnapshot) => {
+        const verdict = recheck(lockedSnapshot);
+        if (!verdict.allowed) {
+          blockedReason = verdict.reason;
+          return false;
+        }
+        return true;
+      },
+    );
+    if (execution.blocked) {
+      await this.recordAudit(user, commandType, target, [], 'rejected', null);
+      return { status: 'rejected', reason: blockedReason, snapshot: execution.snapshot };
+    }
     if (execution.failed) {
       const attempted = [...execution.succeeded, execution.failed.write];
       await this.recordAudit(

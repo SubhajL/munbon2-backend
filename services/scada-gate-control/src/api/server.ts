@@ -1,13 +1,32 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { logger } from '../utils/logger';
+import { createCorsMiddleware } from './cors';
 import { buildInternalRouter } from './internal-routes';
-import { buildRouter, type ApiDeps } from './routes';
+import {
+  buildRouter,
+  type ApiDeps,
+  type ReadinessCheck,
+  type ReadinessDependencyStatus,
+} from './routes';
 
 const CLIENT_ERROR_MESSAGES: Record<number, string> = {
   400: 'malformed request body',
   413: 'payload too large',
   415: 'unsupported media type',
 };
+
+async function runReadinessCheck(
+  name: string,
+  check: ReadinessCheck | undefined,
+): Promise<ReadinessDependencyStatus> {
+  if (!check) return 'not_configured';
+  try {
+    return (await check()) ? 'ok' : 'unready';
+  } catch {
+    logger.warn({ dependency: name }, 'readiness dependency probe failed');
+    return 'unready';
+  }
+}
 
 /** Builds the Express app (does not listen) so it can be driven by supertest. Body
  * parsing is scoped PER ROUTER (/api at 2kb, the /internal validate route at 8kb) rather
@@ -17,6 +36,61 @@ export function buildServer(deps: ApiDeps): Express {
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'healthy', service: 'scada-gate-control' });
+  });
+
+  app.get('/ready', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const checksCfg = deps.readinessChecks;
+    const isShuttingDownSafe = (): boolean => {
+      try {
+        return checksCfg?.isShuttingDown?.() === true;
+      } catch {
+        logger.warn({ dependency: 'lifecycle' }, 'readiness shutdown check failed');
+        return true;
+      }
+    };
+    const buildShuttingDownPayload = () => ({
+      status: 'not_ready' as const,
+      service: 'scada-gate-control',
+      checks: {
+        database: checksCfg?.database ? ('unready' as const) : ('not_configured' as const),
+        revocation_store: checksCfg?.revocationStore
+          ? ('unready' as const)
+          : ('not_configured' as const),
+        actuator: checksCfg?.actuator ? ('unready' as const) : ('not_configured' as const),
+      },
+    });
+
+    try {
+      if (isShuttingDownSafe()) {
+        res.status(503).json(buildShuttingDownPayload());
+        return;
+      }
+
+      const [database, revocationStore, actuator] = await Promise.all([
+        runReadinessCheck('database', checksCfg?.database),
+        runReadinessCheck('revocation_store', checksCfg?.revocationStore),
+        runReadinessCheck('actuator', checksCfg?.actuator),
+      ]);
+      if (isShuttingDownSafe()) {
+        res.status(503).json(buildShuttingDownPayload());
+        return;
+      }
+      const ready =
+        database !== 'unready' && revocationStore !== 'unready' && actuator !== 'unready';
+      res.status(ready ? 200 : 503).json({
+        status: ready ? 'ready' : 'not_ready',
+        service: 'scada-gate-control',
+        checks: {
+          database,
+          revocation_store: revocationStore,
+          actuator,
+        },
+      });
+    } catch {
+      logger.warn({ dependency: 'ready' }, 'readiness probe failed unexpectedly');
+      res.status(503).json(buildShuttingDownPayload());
+    }
   });
 
   // Prometheus scrape endpoint — unauthenticated (like /health), read-only, no body parser.
@@ -33,7 +107,9 @@ export function buildServer(deps: ApiDeps): Express {
     }
   });
 
-  app.use('/api', buildRouter(deps));
+  // Strict allowlisted CORS applies ONLY to browser-facing `/api/*` routes.
+  // `/internal/*` and `/metrics` are service-to-service / monitoring only and never emit ACAO.
+  app.use('/api', createCorsMiddleware(deps.corsOrigins ?? []), buildRouter(deps));
   app.use('/internal', buildInternalRouter(deps));
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

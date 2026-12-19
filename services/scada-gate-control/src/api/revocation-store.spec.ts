@@ -325,4 +325,32 @@ describe('RedisRevocationStore', () => {
       );
     }
   });
+
+  test('ping() succeeds on +PONG (with AUTH + SELECT) and fails closed on wrong reply or closed store', async () => {
+    const cred = 'ping-cred-1';
+    const srv = await startFakeRespServer((cmd) => {
+      if (cmd[0] === 'AUTH' || cmd[0] === 'SELECT') return '+OK\r\n';
+      if (cmd[0] === 'PING') return '+PONG\r\n';
+      return '-ERR unexpected\r\n';
+    });
+    cleanups.push(srv.close);
+
+    const store = new RedisRevocationStore(
+      buildRedisUri('redis', `:${encodeURIComponent(cred)}`, `127.0.0.1:${srv.port}/4`),
+      1_500,
+    );
+    cleanups.push(() => store.close());
+
+    await expect(store.ping()).resolves.toBeUndefined();
+    expect(srv.received).toEqual([['AUTH', cred], ['SELECT', '4'], ['PING']]);
+
+    await store.close();
+    await expect(store.ping()).rejects.toBeInstanceOf(RevocationStoreError);
+
+    const wrongSrv = await startFakeRespServer(() => '+NOTPONG\r\n');
+    cleanups.push(wrongSrv.close);
+    const wrongStore = new RedisRevocationStore(`redis://127.0.0.1:${wrongSrv.port}/0`, 1_000);
+    cleanups.push(() => wrongStore.close());
+    await expect(wrongStore.ping()).rejects.toBeInstanceOf(RevocationStoreError);
+  });
 });

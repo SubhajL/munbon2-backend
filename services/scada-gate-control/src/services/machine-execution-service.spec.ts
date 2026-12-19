@@ -319,4 +319,168 @@ describe('MachineExecutionService.executeCommandIntent', () => {
     );
     expect(writes).toEqual([]);
   });
+
+  it('serializes concurrent duplicate idempotency_key requests without poisoning into execution_in_doubt', async () => {
+    let releaseWrite!: () => void;
+    let enteredWrite!: () => void;
+    const writeEntered = new Promise<void>((resolve) => {
+      enteredWrite = resolve;
+    });
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const writes: ModbusWrite[] = [];
+    const repository = new InMemoryCommandExecutionRepository();
+    let seq = 0;
+    const receiptIds = [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ];
+    const service = new MachineExecutionService({
+      actuator: {
+        snapshot: () => snapshot(2),
+        executeWrites: async (planned, _provenance, precondition) => {
+          enteredWrite();
+          await writeGate;
+          const locked = snapshot(2);
+          if (precondition && !precondition(locked)) {
+            return { succeeded: [], failed: null, snapshot: locked, blocked: true };
+          }
+          writes.push(...planned);
+          return {
+            succeeded: planned,
+            failed: null,
+            snapshot: snapshot(promoted.target_level),
+          };
+        },
+      },
+      repository,
+      capabilities,
+      approvedLineageAnchor,
+      siteCanonicalGateId: promoted.canonical_gate_id,
+      allowMachineCommands: true,
+      clock: () => NOW,
+      randomId: () => receiptIds[seq++] ?? '33333333-3333-4333-8333-333333333333',
+    });
+
+    const firstPromise = service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+    await writeEntered;
+    const secondPromise = service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+    // Yield a microtask/macrotask so a non-serialized duplicate would race ahead
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseWrite();
+
+    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+    expect(first.status).toBe('execution_succeeded');
+    expect(second).toEqual(first);
+    expect(writes).toHaveLength(2);
+  });
+
+  it('returns idempotency_conflict to a concurrent same-key request with different binding without poisoning the winner', async () => {
+    let releaseWrite!: () => void;
+    let enteredWrite!: () => void;
+    const writeEntered = new Promise<void>((resolve) => {
+      enteredWrite = resolve;
+    });
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const writes: ModbusWrite[] = [];
+    const repository = new InMemoryCommandExecutionRepository();
+    const service = new MachineExecutionService({
+      actuator: {
+        snapshot: () => snapshot(2),
+        executeWrites: async (planned) => {
+          enteredWrite();
+          await writeGate;
+          writes.push(...planned);
+          return {
+            succeeded: planned,
+            failed: null,
+            snapshot: snapshot(promoted.target_level),
+          };
+        },
+      },
+      repository,
+      capabilities,
+      approvedLineageAnchor,
+      siteCanonicalGateId: promoted.canonical_gate_id,
+      allowMachineCommands: true,
+      clock: () => NOW,
+      randomId: () => '11111111-1111-4111-8111-111111111111',
+    });
+
+    const conflictingRequest: ExecuteCommandIntentRequest = {
+      ...request,
+      grant_id: '88888888-8888-4888-8888-888888888888',
+    };
+    const firstPromise = service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+    await writeEntered;
+    const conflictPromise = service.executeCommandIntent(conflictingRequest, TOKEN_EXPIRES_AT);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseWrite();
+
+    const [first, conflict] = await Promise.all([firstPromise, conflictPromise]);
+    expect(first.status).toBe('execution_succeeded');
+    expect(conflict.status).toBe('execution_rejected');
+    expect(conflict.reason_code).toBe('idempotency_conflict');
+    expect(writes).toHaveLength(2);
+  });
+
+  it('rejects an expired authority before reserving an unreserved key', async () => {
+    const { service, repository, writes } = harness({ clock: () => TOKEN_EXPIRES_AT });
+    const receipt = await service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+    expect(receipt.status).toBe('execution_rejected');
+    expect(receipt.reason_code).toBe('authority_binding_mismatch');
+    expect(await repository.getReservation(promoted.idempotency_key)).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it('fails closed on lock timeout without poisoning the in-flight winner outcome', async () => {
+    let releaseWrite!: () => void;
+    let enteredWrite!: () => void;
+    const writeEntered = new Promise<void>((resolve) => {
+      enteredWrite = resolve;
+    });
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const writes: ModbusWrite[] = [];
+    const repository = new InMemoryCommandExecutionRepository(25);
+    const service = new MachineExecutionService({
+      actuator: {
+        snapshot: () => snapshot(2),
+        executeWrites: async (planned) => {
+          enteredWrite();
+          await writeGate;
+          writes.push(...planned);
+          return {
+            succeeded: planned,
+            failed: null,
+            snapshot: snapshot(promoted.target_level),
+          };
+        },
+      },
+      repository,
+      capabilities,
+      approvedLineageAnchor,
+      siteCanonicalGateId: promoted.canonical_gate_id,
+      allowMachineCommands: true,
+      clock: () => NOW,
+      randomId: () => '11111111-1111-4111-8111-111111111111',
+    });
+
+    const firstPromise = service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+    await writeEntered;
+    const secondPromise = service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+
+    await expect(secondPromise).rejects.toThrow(/timed out waiting for execution lock/);
+    releaseWrite();
+
+    const first = await firstPromise;
+    expect(first.status).toBe('execution_succeeded');
+    expect(writes).toHaveLength(2);
+    const replay = await service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
+    expect(replay).toEqual(first);
+  });
 });

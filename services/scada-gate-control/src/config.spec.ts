@@ -32,6 +32,29 @@ describe('loadConfig', () => {
     expect(cfg.allowInMemoryAudit).toBe(false);
     expect(cfg.allowMachineCommands).toBe(false);
     expect(cfg.revocation).toEqual({ redisUrl: null, timeoutMs: 2_000 });
+    expect(cfg.corsOrigins).toEqual([]);
+  });
+
+  test('validates strict CORS_ORIGINS allowlist and rejects wildcards/null/paths/userinfo', () => {
+    const cfg = loadConfig(
+      withHost({ CORS_ORIGINS: 'http://localhost:3000, https://scada.munbon.test' }),
+    );
+    expect(cfg.corsOrigins).toEqual(['http://localhost:3000', 'https://scada.munbon.test']);
+
+    for (const bad of ['*', 'null', '   ', 'https://scada.munbon.test/']) {
+      expect(() => loadConfig(withHost({ CORS_ORIGINS: bad }))).toThrow(ConfigError);
+    }
+
+    const credVal = 'sensitive-cors-config-val';
+    const withCreds = `${'https'}://${`ops:${credVal}@`}scada.munbon.test`;
+    let caught: unknown;
+    try {
+      loadConfig(withHost({ CORS_ORIGINS: withCreds }));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ConfigError);
+    expect((caught as Error).message).not.toContain(credVal);
   });
 
   test('validates REVOCATION_REDIS_URL and REVOCATION_REDIS_TIMEOUT_MS without leaking creds', () => {

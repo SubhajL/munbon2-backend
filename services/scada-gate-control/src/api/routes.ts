@@ -22,6 +22,17 @@ import type { ServiceTokenVerifier } from './service-auth';
 import { requireAuth } from './middleware';
 import { commandRateLimit, SlidingWindowRateLimiter, type RateLimitConfig } from './rate-limit';
 
+export type ReadinessDependencyStatus = 'ok' | 'unready' | 'not_configured';
+
+export type ReadinessCheck = () => Promise<boolean> | boolean;
+
+export type ReadinessChecks = {
+  readonly database?: ReadinessCheck;
+  readonly revocationStore?: ReadinessCheck;
+  readonly actuator?: ReadinessCheck;
+  readonly isShuttingDown?: () => boolean;
+};
+
 export type ApiDeps = {
   readonly verifier: TokenVerifier;
   readonly commandService: CommandService;
@@ -47,6 +58,10 @@ export type ApiDeps = {
   readonly metrics: ScadaMetrics;
   /** Absent keeps the physical endpoint mounted but dark (503). */
   readonly machineExecutionService?: Pick<MachineExecutionService, 'executeCommandIntent'>;
+  /** Strict CORS origin allowlist for browser-facing `/api/*` routes. Default: deny-all (`[]`). */
+  readonly corsOrigins?: readonly string[];
+  /** Optional dependency probes evaluated by `GET /ready`. */
+  readonly readinessChecks?: ReadinessChecks;
 };
 
 const commandLevelSchema = z.object({ targetValue: z.number(), confirmed: z.boolean() });

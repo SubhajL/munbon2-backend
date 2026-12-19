@@ -6,6 +6,7 @@ import { ModbusSerialTransport } from './transport/modbus-serial-transport';
 import { GateController } from './state/gate-controller';
 import { JwtTokenVerifier } from './api/auth';
 import { RedisRevocationStore } from './api/revocation-store';
+import { createCoalescedReadinessProbe, createDatabaseReadinessProbe } from './api/readiness';
 import { buildServer } from './api/server';
 import { loadDeviceCapabilitySnapshot } from './domain/device-registry';
 import { loadApprovedLineageAnchor } from './domain/approved-field-artifact';
@@ -24,12 +25,18 @@ import { MachineExecutionService } from './services/machine-execution-service';
 import { SchedulerServiceTokenVerifier, type ServiceTokenVerifier } from './api/service-auth';
 import { createScadaMetrics } from './metrics/registry';
 import { logger } from './utils/logger';
+import { isWritableQuality } from './domain/quality';
 import { REGISTERS } from './domain/registers';
+
+const PG_CONNECTION_TIMEOUT_MS = 5_000;
+const PG_READINESS_TIMEOUT_MS = 2_000;
 
 type Storage = {
   readonly audit: AuditRepository;
   readonly receipts: CommandIntentReceiptRepository;
   readonly executions: CommandExecutionRepository;
+  readonly checkReady?: () => Promise<boolean>;
+  readonly close: () => Promise<void>;
 };
 
 /**
@@ -38,7 +45,10 @@ type Storage = {
  */
 async function resolveStorage(config: AppConfig): Promise<Storage> {
   if (config.databaseUrl) {
-    const pool = new Pool({ connectionString: config.databaseUrl });
+    const pool = new Pool({
+      connectionString: config.databaseUrl,
+      connectionTimeoutMillis: PG_CONNECTION_TIMEOUT_MS,
+    });
     // An idle pooled client dropping (DB restart / network blip) emits 'error' on the
     // Pool; with no listener Node rethrows it as an uncaught exception and kills the
     // process — which also runs the Modbus poll loop + operator gate control. Log and
@@ -49,7 +59,13 @@ async function resolveStorage(config: AppConfig): Promise<Storage> {
     const executions = new PostgresCommandExecutionRepository(pool);
     // Independent DDLs — provision both in parallel (max round-trip, not sum).
     await Promise.all([audit.ensureSchema(), receipts.ensureSchema(), executions.ensureSchema()]);
-    return { audit, receipts, executions };
+    return {
+      audit,
+      receipts,
+      executions,
+      checkReady: createDatabaseReadinessProbe(pool, PG_READINESS_TIMEOUT_MS),
+      close: () => pool.end(),
+    };
   }
   if (!config.allowInMemoryAudit) {
     throw new Error(
@@ -61,6 +77,7 @@ async function resolveStorage(config: AppConfig): Promise<Storage> {
     audit: new InMemoryAuditRepository(),
     receipts: new InMemoryCommandIntentReceiptRepository(),
     executions: new InMemoryCommandExecutionRepository(),
+    close: async () => undefined,
   };
 }
 
@@ -85,7 +102,8 @@ async function main(): Promise<void> {
       logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'poll error'),
   });
 
-  const { audit, receipts, executions } = await resolveStorage(config);
+  const storage = await resolveStorage(config);
+  const { audit, receipts, executions } = storage;
 
   const commandService = new CommandService({
     actuator: controller,
@@ -164,6 +182,7 @@ async function main(): Promise<void> {
     logger.warn('REVOCATION_REDIS_URL is unset — operator JWT revocation checks are disabled');
   }
 
+  let shuttingDown = false;
   const app = buildServer({
     verifier: new JwtTokenVerifier({
       secret: config.auth.jwtSecret,
@@ -184,6 +203,25 @@ async function main(): Promise<void> {
     siteCanonicalGateId: config.siteCanonicalGateId,
     metrics,
     machineExecutionService,
+    corsOrigins: config.corsOrigins,
+    readinessChecks: {
+      database: storage.checkReady,
+      revocationStore: revocationStore
+        ? createCoalescedReadinessProbe(() =>
+            revocationStore.ping().then(
+              () => true,
+              () => false,
+            ),
+          )
+        : undefined,
+      actuator: config.allowMachineCommands
+        ? () => isWritableQuality(controller.snapshot().gateLevel.quality)
+        : () => {
+            controller.snapshot();
+            return true;
+          },
+      isShuttingDown: () => shuttingDown,
+    },
   });
 
   controller.start();
@@ -201,12 +239,15 @@ async function main(): Promise<void> {
   });
 
   const shutdown = (signal: string): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logger.info({ signal }, 'shutting down');
     controller.stop();
     server.close();
     void Promise.allSettled([
       transport.close(),
       revocationStore ? revocationStore.close() : Promise.resolve(),
+      storage.close(),
     ]).finally(() => process.exit(0));
   };
   process.on('SIGINT', () => shutdown('SIGINT'));

@@ -4,6 +4,7 @@
  * Validation fails fast on incoherent values.
  */
 import type { SchedulerServiceTokenConfig } from './api/service-auth';
+import { parseCorsOrigins } from './api/cors';
 import { parseRedisUrl } from './api/revocation-store';
 import { DEFAULT_UNIT_ID } from './domain/registers';
 import type { FreshnessThresholds } from './state/freshness';
@@ -21,6 +22,7 @@ export type AppConfig = {
   readonly timezone: string;
   readonly httpHost: string;
   readonly httpPort: number;
+  readonly corsOrigins: readonly string[];
   readonly site: { readonly gateId: string; readonly name: string };
   readonly modbus: ModbusConnectionConfig & { readonly pollIntervalMs: number };
   readonly freshness: FreshnessThresholds;
@@ -126,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     timezone: optionalEnv(env, 'TZ', 'Asia/Bangkok'),
     httpHost: optionalEnv(env, 'HTTP_HOST', '0.0.0.0'),
     httpPort: optionalEnvInt(env, 'PORT', 3030),
+    corsOrigins: loadCorsOrigins(env),
     site: {
       gateId: optionalEnv(env, 'SITE_GATE_ID', 'waste-way'),
       name: optionalEnv(env, 'SITE_NAME', 'Waste Way'),
@@ -167,6 +170,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
  * cryptographically separate from the operator JWT_SECRET). Unset -> null -> the
  * validate endpoint fails closed (503) without blocking operator gate control.
  */
+function loadCorsOrigins(env: NodeJS.ProcessEnv): readonly string[] {
+  try {
+    return parseCorsOrigins(env.CORS_ORIGINS);
+  } catch (error) {
+    throw new ConfigError(error instanceof Error ? error.message : 'Invalid CORS_ORIGINS');
+  }
+}
+
 function loadRevocationConfig(env: NodeJS.ProcessEnv): AppConfig['revocation'] {
   const rawUrl = env.REVOCATION_REDIS_URL;
   let redisUrl: string | null = null;

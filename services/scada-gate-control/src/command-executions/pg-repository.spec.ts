@@ -100,4 +100,46 @@ suite('PostgresCommandExecutionRepository (real Postgres)', () => {
       ]),
     ).rejects.toThrow(/immutable/);
   });
+
+  it('serializes concurrent executions on the same idempotency key across Postgres sessions', async () => {
+    const events: string[] = [];
+    const secondRepo = new PostgresCommandExecutionRepository(pool, {
+      lockTimeoutMs: 5_000,
+      lockPollIntervalMs: 10,
+    });
+    let releaseFirst!: () => void;
+    let enteredFirst!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      enteredFirst = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const p1 = repository.withIdempotencyLock(reservation().idempotency_key, async () => {
+      events.push('first-enter');
+      enteredFirst();
+      await firstGate;
+      await repository.reserveIfAbsent(reservation());
+      await repository.insertOutcomeIfAbsent({
+        idempotency_key: reservation().idempotency_key,
+        receipt_document: '{"receipt_id":"winner"}',
+      });
+      events.push('first-exit');
+    });
+
+    await firstEntered;
+    const p2 = secondRepo.withIdempotencyLock(reservation().idempotency_key, async () => {
+      events.push('second-enter');
+      const outcome = await secondRepo.getOutcome(reservation().idempotency_key);
+      expect(outcome?.receipt_document).toBe('{"receipt_id":"winner"}');
+      events.push('second-exit');
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(events).toEqual(['first-enter']);
+    releaseFirst();
+    await Promise.all([p1, p2]);
+    expect(events).toEqual(['first-enter', 'first-exit', 'second-enter', 'second-exit']);
+  });
 });

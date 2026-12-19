@@ -163,6 +163,61 @@ describe('GateController.executeWrites', () => {
     expect(log).toEqual([]);
   });
 
+  it('commits poll failure state inside the mutex before a queued executeWrites evaluates its precondition', async () => {
+    let failNextRead = false;
+    let releaseRead!: () => void;
+    let enteredRead!: () => void;
+    const readEntered = new Promise<void>((resolve) => {
+      enteredRead = resolve;
+    });
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const writes: number[] = [];
+    const transport: ModbusTransport = {
+      connect: async () => undefined,
+      readAll: async () => {
+        if (!failNextRead) return validReads;
+        enteredRead();
+        await readGate;
+        throw new Error('PLC unreachable');
+      },
+      writeHoldingRegister: async (addr) => {
+        writes.push(addr);
+      },
+      writeCoil: async (addr) => {
+        writes.push(addr);
+      },
+      close: async () => undefined,
+    };
+    const ctrl = new GateController({
+      transport,
+      thresholds,
+      intervalMs: 3_000,
+      now: () => 1_000,
+      writeMeter: noopWriteMeter,
+    });
+    await ctrl.poll();
+    expect(ctrl.snapshot().connection).toBe('ok');
+
+    failNextRead = true;
+    const pollPromise = ctrl.poll();
+    await readEntered;
+
+    let seenQuality = '';
+    const writePromise = ctrl.executeWrites(gateWrites, 'operator', (locked) => {
+      seenQuality = locked.connection;
+      return locked.connection === 'ok';
+    });
+
+    releaseRead();
+    const [, execution] = await Promise.all([pollPromise, writePromise]);
+    expect(seenQuality).toBe('offline');
+    expect(execution.blocked).toBe(true);
+    expect(execution.snapshot.connection).toBe('offline');
+    expect(writes).toEqual([]);
+  });
+
   test('applies all writes and reads back the new state', async () => {
     const { transport, log } = loggingTransport();
     const ctrl = new GateController({

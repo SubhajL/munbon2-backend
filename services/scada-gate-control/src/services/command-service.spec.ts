@@ -191,3 +191,67 @@ describe('CommandService.commandHorn', () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe('CommandService inside-mutex freshness re-check (TOCTOU guard)', () => {
+  const offlineSnapshot = snapshotFrom(okReads, 1_000, 25_000);
+
+  test('rejects commandGateLevel without writing when snapshot becomes stale inside the mutex', async () => {
+    const calls: ModbusWrite[][] = [];
+    const actuator: GateActuator = {
+      snapshot: () => okSnapshot,
+      executeWrites: async (writes, _provenance, precondition) => {
+        if (precondition && !precondition(staleSnapshot)) {
+          return { succeeded: [], failed: null, snapshot: staleSnapshot, blocked: true };
+        }
+        calls.push([...writes]);
+        return { succeeded: writes, failed: null, snapshot: staleSnapshot };
+      },
+    };
+    const { service, audit } = makeService(actuator);
+
+    const outcome = await service.commandGateLevel(operator, 2, true);
+
+    expect(outcome).toEqual({
+      status: 'rejected',
+      reason: 'data_stale',
+      snapshot: staleSnapshot,
+    });
+    expect(calls).toEqual([]);
+    expect(audit.entries).toMatchObject([
+      {
+        commandType: 'command-level',
+        requestedTarget: 2,
+        result: 'rejected',
+        writes: [],
+        error: null,
+      },
+    ]);
+  });
+
+  test('rejects commandHorn without writing when snapshot goes offline inside the mutex', async () => {
+    const calls: ModbusWrite[][] = [];
+    const actuator: GateActuator = {
+      snapshot: () => okSnapshot,
+      executeWrites: async (writes, _provenance, precondition) => {
+        if (precondition && !precondition(offlineSnapshot)) {
+          return { succeeded: [], failed: null, snapshot: offlineSnapshot, blocked: true };
+        }
+        calls.push([...writes]);
+        return { succeeded: writes, failed: null, snapshot: offlineSnapshot };
+      },
+    };
+    const { service, audit } = makeService(actuator);
+
+    const outcome = await service.commandHorn(operator, true, true);
+
+    expect(outcome).toEqual({
+      status: 'rejected',
+      reason: 'data_offline',
+      snapshot: offlineSnapshot,
+    });
+    expect(calls).toEqual([]);
+    expect(audit.entries).toMatchObject([
+      { commandType: 'horn', requestedTarget: true, result: 'rejected', writes: [], error: null },
+    ]);
+  });
+});
