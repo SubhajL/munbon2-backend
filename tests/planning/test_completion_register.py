@@ -384,10 +384,21 @@ def test_documentation_points_to_one_current_status_owner():
 def test_sensor_data_is_qualified_or_explicitly_blocked():
     records = load_completion_register()
     for record_id in ("SEN-GATE", "SEN-ACK", "P06-S"):
-        assert records[record_id]["Source"] in {"planned", "source-partial"}
+        assert records[record_id]["Source"] == "source-complete"
         assert records[record_id]["Local"] == "pending"
+        assert records[record_id]["Runtime"] == "not-reverified"
+        assert records[record_id]["Production"] == "unaccepted"
         assert "P06" in records[record_id]["Next gate"]
+        assert "PR #232" in records[record_id]["Next gate"]
+        assert "4e4f4f3f" in records[record_id]["Disposition"]
+        assert "BLOCKED" in records[record_id]["Disposition"]
     assert "DeleteMessage" in records["SEN-ACK"]["Disposition"]
+    assert records["P06-L"]["Source"] == "source-partial"
+    assert records["P06-L"]["Local"] == "pending"
+    assert records["P06-L"]["Runtime"] == "not-reverified"
+    assert records["P06-L"]["Production"] == "unaccepted"
+    assert "BLOCKED" in records["P06-L"]["Disposition"]
+    assert "runner" in records["P06-L"]["Next gate"].lower()
 
 
 @pytest.mark.parametrize(
@@ -717,5 +728,94 @@ def test_register_sync_tracks_p1_1_s4_p1_2a_p1_2b_and_p1_2c():
         "P1-2B",
         "P1-2C",
         "P1-3",
+    ):
+        assert token in body
+
+
+def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
+    records = load_completion_register()
+    assert records["P01"]["Source"] == "source-complete"
+    assert records["P01"]["Local"] == "local-gates-passed"
+    assert records["P01"]["Runtime"] == "not-applicable"
+    assert records["P01"]["Production"] == "not-applicable"
+    for record_id in ("P02", "P02-D"):
+        assert records[record_id]["Source"] == "source-complete"
+        assert records[record_id]["Local"] == "pending"
+        assert records[record_id]["Runtime"] == "not-reverified"
+        assert records[record_id]["Production"] == "unaccepted"
+        assert "BLOCKED" in records[record_id]["Disposition"]
+        assert "PR #233" in records[record_id]["Disposition"]
+        assert "63c3a6de" in records[record_id]["Disposition"]
+    for record_id in ("P03", "P04"):
+        assert records[record_id]["Source"] == "source-complete"
+        assert records[record_id]["Local"] == "local-gates-passed"
+        assert records[record_id]["Runtime"] == "not-reverified"
+        assert records[record_id]["Production"] == "unaccepted"
+        assert "PR #234" in records[record_id]["Disposition"]
+        assert "eca4a40f" in records[record_id]["Disposition"]
+        assert "unauthorized" in records[record_id]["Disposition"].lower()
+    assert "unauthorized" in records["P04"]["Next gate"].lower()
+    assert "remains separately authorized" not in records["P04"]["Next gate"].lower()
+    for open_id in ("O-SEC", "O-HIST", "O-CI", "O-PROT-1", "O-PROT-2"):
+        assert records[open_id]["Local"] == "pending"
+        assert records[open_id]["Production"] == "unaccepted"
+    assert "PRs #224–#234" in records["O-CI"]["Disposition"]
+    assert (
+        records["LOCAL-RC-1"]["evidence_record"]["Candidate"]
+        == f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
+    )
+    assert records["P01"]["Evidence"] == "EV-P01"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p2-closeout"
+    assert records["P01"]["evidence_record"]["Candidate"].startswith(
+        "backend=eca4a40f1b2e40ba8b5f8adb0bcb23352f61fa21"
+    )
+    assert records["P02"]["Evidence"] == "EV-SF"
+    assert records["P02-D"]["Evidence"] == "EV-SF-PM2"
+    for record_id in ("P02", "P02-D"):
+        assert records[record_id]["evidence_record"]["Origin"] == "p2-1-merged-main"
+        assert records[record_id]["evidence_record"]["Candidate"].startswith(
+            "backend=63c3a6de36fa4222672131a1f50ce9251cb182b6"
+        )
+    for record_id in ("P03", "P04"):
+        assert records[record_id]["Evidence"] == "EV-NOTIFIER"
+        assert records[record_id]["evidence_record"]["Origin"] == "p2-2-merged-main"
+        assert records[record_id]["evidence_record"]["Candidate"].startswith(
+            "backend=eca4a40f1b2e40ba8b5f8adb0bcb23352f61fa21"
+        )
+    for record_id in ("P06-S", "SEN-GATE", "SEN-ACK"):
+        assert records[record_id]["Evidence"] == "EV-SENSOR"
+        assert records[record_id]["evidence_record"]["Origin"] == "p1-3-merged-main"
+        assert records[record_id]["evidence_record"]["Candidate"].startswith(
+            "backend=4e4f4f3fd5aba37251d63785221b4b4b9c4182e0"
+        )
+    assert records["P06-L"]["Evidence"] == "EV-LAB"
+    assert records["P06-L"]["evidence_record"]["Origin"] == "p1-3-p2-1-merged-main"
+    assert records["P06-L"]["evidence_record"]["Candidate"].startswith(
+        "backend=63c3a6de36fa4222672131a1f50ce9251cb182b6"
+    )
+    assert records["CP-SOURCE"]["Evidence"] == "EV-CP"
+    assert "PR #231" in records["CP-SOURCE"]["Disposition"]
+    assert records["CP-SOURCE"]["evidence_record"]["Origin"] == "retained-V2-audit"
+    assert (
+        records["CP-SOURCE"]["evidence_record"]["Candidate"]
+        == "backend=2a53090c608331b282e331502ae1ec5851ae9c15"
+    )
+    body = REGISTER.read_text(encoding="utf-8")
+    assert "approved future implementation contract" not in body
+    for token in (
+        "PR #231",
+        "a6f095ef",
+        "PR #232",
+        "4e4f4f3f",
+        "PR #233",
+        "63c3a6de",
+        "PR #234",
+        "eca4a40f",
+        "eca4a40f1b2e40ba8b5f8adb0bcb23352f61fa21",
+        "P2-1",
+        "P2-2",
+        "v22.22.3",
+        "release/dark-pm2-hardened",
+        "v0.9-dark-pm2-hardened",
     ):
         assert token in body
