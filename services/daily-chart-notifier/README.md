@@ -1,22 +1,25 @@
 # Daily Chart Notifier
 
-Automated daily email notification service that captures dashboard screenshots and sends them with PM2 logs.
+Automated daily email notification service that captures dashboard screenshots and sends them with a bounded last-24-hour PM2 log report.
 
 ## Features
 
-- Daily scheduled job at 1:00 PM Bangkok time
+- Daily scheduled job at 1:00 PM Asia/Bangkok (`0 13 * * *`)
+- Inert module exports (`src/index.ts` only starts the scheduler when executed directly)
 - Captures full-page screenshots of:
   - Moisture sensor monitoring dashboard
   - Water level monitoring dashboard
-- Fetches last 24 hours of PM2 logs from EC2 via SSH
-- Sends email with screenshots and logs attached
+- Fetches a byte-bounded, offset-aware last-24-hour window of PM2 logs from EC2 via SSH with explicit `complete` / `truncated` / `unavailable` coverage states
+- Sends email with screenshots and truthful log coverage status/attachments
 
 ## Setup
+
+Requires **Node.js 18–22** (canonical runtime: `22.x`; transitive `yargs@17.7.2` under `puppeteer@21.11.0` is incompatible with Node 26 `require(esm)`).
 
 ### 1. Install Dependencies
 
 ```bash
-npm install
+npm ci --ignore-scripts
 ```
 
 ### 2. Configure Environment
@@ -35,6 +38,7 @@ cp .env.example .env
 | `SMTP_PASS` | Gmail App Password (not regular password) |
 | `EMAIL_TO` | Recipient email address |
 | `SSH_HOST` | EC2 instance IP |
+| `SSH_USER` | SSH username (e.g. `ubuntu`) |
 | `SSH_KEY_PATH` | Path to SSH private key |
 | `DASHBOARD_MOISTURE_URL` | URL to moisture dashboard |
 | `DASHBOARD_WATER_LEVEL_URL` | URL to water level dashboard |
@@ -52,7 +56,8 @@ To use Gmail SMTP, you need an App Password:
 ### 4. Build
 
 ```bash
-npm run build
+npm run build        # Clean atomic build via scripts/build-clean.mjs -> dist/
+npm run build:clean  # Alias for npm run build
 ```
 
 ## Running
@@ -79,9 +84,13 @@ RUN_IMMEDIATELY=true npm start
 ## Testing
 
 ```bash
-npm test              # Run all tests
-npm run test:watch    # Watch mode
-npm run test:coverage # Coverage report
+npm test                                                 # Unit tests (run with TZ=UTC and TZ=Asia/Bangkok)
+npm run test:coverage                                    # Unit tests with v8 coverage
+npm run test:artifact                                    # Clean build parity & inert import checks
+PUPPETEER_EXECUTABLE_PATH=/path/to/chrome npm run test:integration  # Real loopback Chrome/HTTP/SSH/SMTP tests
+npm run type-check                                       # TypeScript check across src/ and test/
+npm run lint                                             # ESLint check across src/ and test/
+npm run format:check                                     # Prettier check across src/ and test/
 ```
 
 ## Schedule
@@ -94,24 +103,33 @@ Cron expression: `0 13 * * *`
 
 ```
 src/
-├── index.ts         # Entry point + scheduler
-├── config.ts        # Environment configuration
-├── types.ts         # TypeScript types
-├── runner.ts        # Job orchestration
+├── index.ts         # Inert exports + guarded executable entrypoint
+├── scheduler.ts     # Stoppable Bangkok cron scheduler + overlap guard
+├── config.ts        # Environment validation (strict ports, valid IANA TZ)
+├── types.ts         # Shared TypeScript types
+├── runner.ts        # Stage-attributed job orchestration with frozen 24h window
 ├── screenshot.ts    # Puppeteer screenshot capture
-├── log-fetcher.ts   # SSH log fetching
-├── email.ts         # Nodemailer email sending
+├── log-window.ts    # Offset-aware 24h PM2 log parser and coverage classifier
+├── log-fetcher.ts   # Byte-bounded SSH log fetching with pre-transport validation
+├── email.ts         # Report renderer and Nodemailer email sender
 └── utils/
     ├── logger.ts    # Pino logger
-    ├── time.ts      # Timezone utilities
+    ├── time.ts      # Aware-instant UTC/Bangkok formatting helpers
     └── temp.ts      # Temp directory management
+scripts/
+└── build-clean.mjs  # Atomic sibling-staged clean build with manifest check
+test/
+├── artifact/
+│   └── build-parity.test.mjs
+└── integration/
+    └── report-flow.spec.ts
 ```
 
 ## Troubleshooting
 
 ### Puppeteer Issues on EC2
 
-Install Chrome dependencies:
+Install Chrome dependencies and optionally set `PUPPETEER_EXECUTABLE_PATH`:
 
 ```bash
 sudo apt-get update

@@ -1,5 +1,6 @@
 import { describe, expect, test, afterEach } from "vitest";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { createTempWorkspace, ensureDir } from "./temp";
 
@@ -43,10 +44,7 @@ describe("createTempWorkspace", () => {
 
 describe("ensureDir", () => {
   test("creates directory if it does not exist", () => {
-    const tempDir = path.join(
-      require("os").tmpdir(),
-      `ensure-test-${Date.now()}`,
-    );
+    const tempDir = path.join(os.tmpdir(), `ensure-test-${Date.now()}`);
 
     try {
       expect(fs.existsSync(tempDir)).toBe(false);
@@ -58,10 +56,7 @@ describe("ensureDir", () => {
   });
 
   test("does not throw if directory already exists", () => {
-    const tempDir = path.join(
-      require("os").tmpdir(),
-      `ensure-existing-${Date.now()}`,
-    );
+    const tempDir = path.join(os.tmpdir(), `ensure-existing-${Date.now()}`);
 
     try {
       fs.mkdirSync(tempDir);

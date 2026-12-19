@@ -1,14 +1,66 @@
 import nodemailer from "nodemailer";
-import type { Config, Attachment } from "./types";
+import type {
+  Attachment,
+  Config,
+  LogWindowReport,
+  ReportWindow,
+} from "./types";
+import { formatLogAttachmentBanner } from "./log-window";
 import { logger } from "./utils/logger";
 import {
+  captureReportWindow,
   formatForEmailSubject,
   formatForLogTimestamp,
-  bangkokNow,
 } from "./utils/time";
 
-export function buildEmailHtml(date: Date, timezone: string): string {
-  const formattedDate = formatForLogTimestamp(date, timezone);
+export type RenderReportInput = {
+  window: ReportWindow;
+  logReport?: LogWindowReport;
+};
+
+export type RenderedReport = {
+  subject: string;
+  html: string;
+  logAttachmentContent: string;
+};
+
+export type SendEmailOptions = {
+  window?: ReportWindow;
+  logReport?: LogWindowReport;
+};
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildLogListItem(logReport?: LogWindowReport): string {
+  if (!logReport) {
+    return "<li><strong>PM2 Logs</strong> - Coverage status unavailable (no log report supplied)</li>";
+  }
+  if (logReport.coverage === "complete") {
+    return `<li><strong>PM2 Logs</strong> - Complete 24-hour PM2 log coverage (${logReport.matchedRecordCount} record(s))</li>`;
+  }
+  return `<li><strong>PM2 Logs</strong> - <strong>${escapeHtml(logReport.coverage.toUpperCase())}</strong> (${escapeHtml(logReport.reason)})</li>`;
+}
+
+export function buildEmailHtml(
+  date: Date,
+  timezone: string,
+  logReport?: LogWindowReport,
+): string {
+  const formattedDate = escapeHtml(formatForLogTimestamp(date, timezone));
+  const safeTimezone = escapeHtml(timezone);
+  const windowHtml = logReport
+    ? `<p>Report window: <strong>${escapeHtml(formatForLogTimestamp(logReport.window.start, timezone))}</strong> to <strong>${escapeHtml(formatForLogTimestamp(logReport.window.end, timezone))}</strong></p>`
+    : "";
+  const coverageHtml = logReport
+    ? `<p>PM2 log coverage: <strong>${escapeHtml(logReport.coverage.toUpperCase())}</strong> &mdash; ${escapeHtml(logReport.reason)}</p>`
+    : "";
 
   return `
 <!DOCTYPE html>
@@ -29,13 +81,15 @@ export function buildEmailHtml(date: Date, timezone: string): string {
   </div>
   <div class="content">
     <p>Report generated: <strong>${formattedDate}</strong></p>
-    <p>Timezone: ${timezone}</p>
+    <p>Timezone: ${safeTimezone}</p>
+    ${windowHtml}
+    ${coverageHtml}
 
     <h3>Attachments:</h3>
     <ul>
       <li><strong>Moisture Dashboard</strong> - Screenshot of moisture sensor monitoring</li>
       <li><strong>Water Level Dashboard</strong> - Screenshot of water level monitoring</li>
-      <li><strong>PM2 Logs</strong> - Last 24 hours of moisture sensor service logs</li>
+      ${buildLogListItem(logReport)}
     </ul>
 
     <p>This is an automated daily report from the Munbon Irrigation System.</p>
@@ -48,9 +102,24 @@ export function buildEmailHtml(date: Date, timezone: string): string {
 `.trim();
 }
 
+export function renderReport(input: RenderReportInput): RenderedReport {
+  const { window, logReport } = input;
+  const subject = `Munbon Daily Report - ${formatForEmailSubject(window.end, window.timezone)}`;
+  const html = buildEmailHtml(window.end, window.timezone, logReport);
+  const banner = logReport ? formatLogAttachmentBanner(logReport) : "";
+  const logAttachmentContent = logReport ? `${banner}${logReport.content}` : "";
+
+  return {
+    subject,
+    html,
+    logAttachmentContent,
+  };
+}
+
 export async function sendEmail(
   config: Config,
   attachments: Attachment[],
+  options: SendEmailOptions = {},
 ): Promise<void> {
   const transporter = nodemailer.createTransport({
     host: config.smtp.host,
@@ -62,9 +131,12 @@ export async function sendEmail(
     },
   });
 
-  const now = bangkokNow(config.timezone);
-  const subject = `Munbon Daily Report - ${formatForEmailSubject(now, config.timezone)}`;
-  const html = buildEmailHtml(now, config.timezone);
+  const window =
+    options.window ?? captureReportWindow(new Date(), config.timezone);
+  const { subject, html } = renderReport({
+    window,
+    logReport: options.logReport,
+  });
 
   const mailOptions = {
     from: config.smtp.from,
@@ -73,8 +145,8 @@ export async function sendEmail(
     html,
     attachments: attachments.map((att) => ({
       filename: att.filename,
-      ...(att.path ? { path: att.path } : {}),
-      ...(att.content ? { content: att.content } : {}),
+      ...(att.path !== undefined ? { path: att.path } : {}),
+      ...(att.content !== undefined ? { content: att.content } : {}),
     })),
   };
 
