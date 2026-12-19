@@ -167,7 +167,7 @@ describe('getFreshSensorReadingsForPlot', () => {
     );
     expect(mockPool.query).toHaveBeenNthCalledWith(
       2,
-      expect.stringContaining('water_level_cm'),
+      expect.stringContaining('level_cm'),
       expect.any(Array)
     );
   });

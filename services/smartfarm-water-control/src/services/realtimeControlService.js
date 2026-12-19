@@ -1,3 +1,15 @@
+const {
+  OUTCOME_CODES,
+  ValveCommandDisabledError,
+  ValveCommandUncertainError,
+  PostSendBookkeepingError,
+  PreSendValidationError,
+  processedOutcome,
+  ignoredOutcome,
+  retryableFailedOutcome,
+  heldOutcome
+} = require('./sensorDeliveryOutcome');
+
 class RealtimeControlService {
   constructor(
     repository,
@@ -11,7 +23,7 @@ class RealtimeControlService {
     this.logger = logger;
     this.valveAuditService = valveAuditService;
 
-    // Optional separate repository for writing sensor_plot_readings (e.g., config DB)
+    // Optional separate repository for writing sensor_plot_readings / config reads (e.g., munbon_dev)
     this.readingsRepository = options.readingsRepository || repository;
 
     // Optional geo-spatial resolver for water level sensors
@@ -30,22 +42,13 @@ class RealtimeControlService {
     }
   }
 
-  /**
-   * Normalize sensor ID from gateway-sensor format (0001-0001) to 8-digit format (00000001)
-   * for DB lookup in sensor_plot_mapping and sensor_plot_readings tables.
-   * @param {string} sensorId - Raw sensor ID from notification payload
-   * @returns {string} Normalized 8-digit sensor ID
-   */
   normalizeSensorId(sensorId) {
     if (!sensorId || typeof sensorId !== 'string') return sensorId;
-    // Match pattern: gatewayID-sensorID (e.g., 0001-0001, 0001-0002, 0001-0010)
     const match = sensorId.match(/^\d{4}-(\d{4})$/);
     if (match) {
-      // Extract sensor part and pad to 8 digits
       const sensorPart = match[1];
       return sensorPart.padStart(8, '0');
     }
-    // Already 8-digit or other format: return as-is
     return sensorId;
   }
 
@@ -144,7 +147,6 @@ class RealtimeControlService {
   }
 
   async ensureWaterLevelMappingFromCoordinates({ sensorId, locationLat, locationLng }) {
-    // Validate inputs
     if (
       typeof locationLat !== 'number' ||
       typeof locationLng !== 'number' ||
@@ -154,13 +156,11 @@ class RealtimeControlService {
       return { changed: false, plotId: null, previousPlotId: null };
     }
 
-    // Fetch existing mapping (if any)
     const existing = await this.readingsRepository.getSensorPlotMapping(
       this.readingsRepository.pool,
       sensorId
     );
 
-    // Resolve plot from coordinates using resolver
     const resolvedPlotId = await this.geoSpatialResolver.resolvePlotFromCoordinates(
       locationLng,
       locationLat,
@@ -179,8 +179,12 @@ class RealtimeControlService {
       return { changed: false, plotId: resolvedPlotId, previousPlotId: existing.plotId };
     }
 
-    // Upsert new mapping
-    await this.repository.upsertSensorPlotMapping(this.repository.pool, {
+    const mappingTargetRepo =
+      typeof this.readingsRepository.upsertSensorPlotMapping === 'function'
+        ? this.readingsRepository
+        : this.repository;
+
+    await mappingTargetRepo.upsertSensorPlotMapping(mappingTargetRepo.pool, {
       sensorId,
       plotId: resolvedPlotId,
       sensorType: 'water_level'
@@ -193,21 +197,23 @@ class RealtimeControlService {
     };
   }
 
-  async handleSensorReading({
-    sensorId,
-    value,
-    timestamp,
-    sensorType,
-    locationLat,
-    locationLng
-  }) {
+  async handleSensorReading(
+    {
+      sensorId,
+      value,
+      timestamp,
+      sensorType,
+      locationLat,
+      locationLng
+    },
+    context = {}
+  ) {
     const configPool = this.readingsRepository.pool;
     const controlPool = this.repository.pool;
 
     try {
-      // Normalize sensor ID: 0001-0001 → 00000001 for DB lookup
       const normalizedSensorId = this.normalizeSensorId(sensorId);
-      if (normalizedSensorId !== sensorId) {
+      if (normalizedSensorId !== sensorId && typeof this.logger.debug === 'function') {
         this.logger.debug(
           { rawSensorId: sensorId, normalizedSensorId },
           'Normalized sensor ID for DB lookup'
@@ -222,7 +228,7 @@ class RealtimeControlService {
             { sensorId, timestamp },
             'Invalid moisture timestamp: unable to determine age'
           );
-          return;
+          return ignoredOutcome(OUTCOME_CODES.INVALID_TIMESTAMP);
         }
 
         if (!this.isReadingFresh(timestamp)) {
@@ -230,11 +236,10 @@ class RealtimeControlService {
             { sensorId, ageMs },
             'Stale moisture reading ignored: data too old for control decision'
           );
-          return;
+          return ignoredOutcome(OUTCOME_CODES.STALE_READING);
         }
       }
 
-      // Attempt automatic relocation for water level sensors when coordinates present
       if (sensorType === 'water_level' && this.geoSpatialResolver) {
         try {
           await this.ensureWaterLevelMappingFromCoordinates({
@@ -252,7 +257,6 @@ class RealtimeControlService {
         normalizedSensorId
       );
 
-      // For water_level sensors without mapping, try geo-spatial resolution
       if (!mapping && sensorType === 'water_level' && this.geoSpatialResolver) {
         if (
           typeof locationLat === 'number' &&
@@ -280,7 +284,6 @@ class RealtimeControlService {
               'Geo-spatial resolution successful'
             );
 
-            // Re-fetch mapping after creation
             mapping = await this.readingsRepository.getSensorPlotMapping(
               configPool,
               normalizedSensorId
@@ -294,7 +297,7 @@ class RealtimeControlService {
           { sensorId, normalizedSensorId, sensorType },
           'Sensor not mapped to any plot'
         );
-        return;
+        return ignoredOutcome(OUTCOME_CODES.SENSOR_UNMAPPED);
       }
 
       const thresholds = await this.readingsRepository.getControlThresholds(
@@ -307,7 +310,9 @@ class RealtimeControlService {
           { plotId: mapping.plotId },
           'Plot has no configured thresholds'
         );
-        return;
+        return ignoredOutcome(OUTCOME_CODES.THRESHOLDS_MISSING, {
+          plotId: mapping.plotId
+        });
       }
 
       const valveState = await this.readingsRepository.getValveState(
@@ -315,115 +320,126 @@ class RealtimeControlService {
         mapping.plotId
       );
 
-      // Persist latest reading snapshot for monitoring
-      try {
-        // First, clean up any stale readings for this sensor in other plots
-        // (handles case where sensor physically moved between plots)
-        const stalePlots =
-          await this.readingsRepository.deleteStaleReadingsForSensor(
-            this.readingsRepository.pool,
-            {
-              sensorId: normalizedSensorId,
-              sensorType,
-              currentPlotId: mapping.plotId
-            }
-          );
+      let effectiveValue = value;
+      const hasSnapshotOps =
+        typeof this.readingsRepository.deleteStaleReadingsForSensor === 'function' &&
+        typeof this.readingsRepository.getFreshSensorReadingsForPlot === 'function' &&
+        typeof this.readingsRepository.upsertSensorPlotReading === 'function';
 
-        if (stalePlots.length > 0) {
-          this.logger.info(
-            {
-              sensorId: normalizedSensorId,
-              stalePlots,
-              currentPlot: mapping.plotId
-            },
-            'Cleaned up stale sensor readings from previous plots'
-          );
-        }
+      if (hasSnapshotOps) {
+        try {
+          const stalePlots =
+            await this.readingsRepository.deleteStaleReadingsForSensor(
+              this.readingsRepository.pool,
+              {
+                sensorId: normalizedSensorId,
+                sensorType,
+                currentPlotId: mapping.plotId
+              }
+            );
 
-        // Fetch all fresh sensor readings for this plot and sensor type
-        const freshReadings =
-          await this.readingsRepository.getFreshSensorReadingsForPlot(
-            this.readingsRepository.pool,
-            {
+          if (stalePlots.length > 0) {
+            this.logger.info(
+              {
+                sensorId: normalizedSensorId,
+                stalePlots,
+                currentPlot: mapping.plotId
+              },
+              'Cleaned up stale sensor readings from previous plots'
+            );
+          }
+
+          const freshReadings =
+            await this.readingsRepository.getFreshSensorReadingsForPlot(
+              this.readingsRepository.pool,
+              {
+                plotId: mapping.plotId,
+                sensorType,
+                moistureLayer:
+                  sensorType === 'moisture'
+                    ? (thresholds && thresholds.moistureLayer) || 'surface'
+                    : undefined
+              },
+              this.repository.pool
+            );
+
+          let readingToStore;
+
+          if (freshReadings.length >= 2) {
+            const sensorIds = freshReadings.map((r) => r.sensorId);
+            const values = freshReadings.map((r) => r.value);
+            const avgValue =
+              values.reduce((sum, v) => sum + v, 0) / values.length;
+            effectiveValue = avgValue;
+
+            readingToStore = {
               plotId: mapping.plotId,
+              sensorId: `AVG_${freshReadings.length}_sensors`,
               sensorType,
-              moistureLayer:
-                sensorType === 'moisture'
-                  ? (thresholds && thresholds.moistureLayer) || 'surface'
-                  : undefined
-            }
-          );
+              value: avgValue,
+              units: sensorType === 'moisture' ? '%' : 'cm',
+              timestamp,
+              contributingSensorIds: sensorIds
+            };
 
-        let readingToStore;
+            this.logger.info(
+              {
+                plotId: mapping.plotId,
+                sensorType,
+                contributingSensors: sensorIds,
+                individualValues: values,
+                averageValue: avgValue
+              },
+              'Computed average from multiple sensors'
+            );
+          } else {
+            const preferredId =
+              sensorType === 'water_level' && freshReadings.length === 1
+                ? freshReadings[0].sensorId
+                : normalizedSensorId;
 
-        if (freshReadings.length >= 2) {
-          // Multiple sensors: compute average
-          const sensorIds = freshReadings.map((r) => r.sensorId);
-          const values = freshReadings.map((r) => r.value);
-          const avgValue =
-            values.reduce((sum, v) => sum + v, 0) / values.length;
-
-          readingToStore = {
-            plotId: mapping.plotId,
-            sensorId: `AVG_${freshReadings.length}_sensors`,
-            sensorType,
-            value: avgValue,
-            units: sensorType === 'moisture' ? '%' : 'cm',
-            timestamp,
-            contributingSensorIds: sensorIds
-          };
-
-          this.logger.info(
-            {
+            readingToStore = {
               plotId: mapping.plotId,
+              sensorId: preferredId,
               sensorType,
-              contributingSensors: sensorIds,
-              individualValues: values,
-              averageValue: avgValue
-            },
-            'Computed average from multiple sensors'
+              value,
+              units: sensorType === 'moisture' ? '%' : 'cm',
+              timestamp,
+              contributingSensorIds: [preferredId]
+            };
+          }
+
+          await this.readingsRepository.upsertSensorPlotReading(
+            this.readingsRepository.pool,
+            readingToStore
           );
-        } else {
-          // Single sensor or no other fresh readings
-          // For water_level, prefer the mapped sensor id (e.g., AWD-xxxx) from freshReadings if available
-          const preferredId =
-            sensorType === 'water_level' && freshReadings.length === 1
-              ? freshReadings[0].sensorId
-              : normalizedSensorId;
-
-          readingToStore = {
-            plotId: mapping.plotId,
-            sensorId: preferredId,
-            sensorType,
-            value,
-            units: sensorType === 'moisture' ? '%' : 'cm',
-            timestamp,
-            contributingSensorIds: [preferredId]
-          };
-        }
-
-        await this.readingsRepository.upsertSensorPlotReading(
-          this.readingsRepository.pool,
-          readingToStore
-        );
-      } catch (e) {
-        this.logger.warn(
-          {
-            error: e,
-            rawSensorId: sensorId,
-            normalizedSensorId,
+        } catch (e) {
+          this.logger.warn(
+            {
+              error: e,
+              rawSensorId: sensorId,
+              normalizedSensorId,
+              plotId: mapping.plotId
+            },
+            'Failed to upsert sensor_plot_readings'
+          );
+          return retryableFailedOutcome(OUTCOME_CODES.TRANSIENT_DB_ERROR, {
             plotId: mapping.plotId
-          },
-          'Failed to upsert sensor_plot_readings'
-        );
+          });
+        }
       }
 
       const decision = this.evaluateControlDecision({
-        value,
+        value: effectiveValue,
         sensorType,
         thresholds,
         currentState: valveState.currentState
       });
+
+      const commandsEnabled =
+        typeof this.valveCommandService.isEnabled === 'function'
+          ? this.valveCommandService.isEnabled()
+          : true;
 
       const logId = await this.repository.logControlDecision(controlPool, {
         plotId: mapping.plotId,
@@ -431,29 +447,33 @@ class RealtimeControlService {
         sensorType,
         action: decision.action,
         reason: decision.reason,
-        sensorValue: value,
+        sensorValue: effectiveValue,
         lowerThreshold: decision.thresholds.lower,
         upperThreshold: decision.thresholds.upper,
         previousState: valveState.currentState,
         newState: decision.newState,
-        valveCommandSent: decision.action !== 'MAINTAIN'
+        valveCommandSent: decision.action !== 'MAINTAIN' && commandsEnabled
       });
 
       if (decision.action !== 'MAINTAIN') {
         let auditId = null;
+        let remoteCommandSucceeded = false;
 
         try {
-          // Log to audit table before executing command
           if (this.valveAuditService) {
             const valveName = this.valveCommandService.valveMapping.get(
               mapping.plotId
             );
-            const config = await this.repository.getPlotConfiguration(
+            const configRepo =
+              typeof this.readingsRepository.getPlotConfiguration === 'function'
+                ? this.readingsRepository
+                : this.repository;
+            const plotConfig = await configRepo.getPlotConfiguration(
               mapping.plotId
             );
 
             const controlMode =
-              config?.controlMode ||
+              plotConfig?.controlMode ||
               (sensorType === 'moisture' ? 'MOISTURE' : 'AWD');
 
             auditId = await this.valveAuditService.logValveChange({
@@ -462,8 +482,8 @@ class RealtimeControlService {
               changedAt: new Date(),
               previousState: valveState.currentState || 'UNKNOWN',
               newState: decision.newState,
-              moistureValue: sensorType === 'moisture' ? value : null,
-              waterLevelValue: sensorType === 'water_level' ? value : null,
+              moistureValue: sensorType === 'moisture' ? effectiveValue : null,
+              waterLevelValue: sensorType === 'water_level' ? effectiveValue : null,
               sensorId: normalizedSensorId,
               sensorTimestamp: timestamp,
               controlMode,
@@ -473,7 +493,7 @@ class RealtimeControlService {
               waterLevelUpperThreshold: thresholds.waterLevelUpperThreshold,
               action: decision.action,
               reason: decision.reason,
-              valveCommandSent: true,
+              valveCommandSent: commandsEnabled,
               mssqlTableUsed: this.valveCommandService.tableName,
               triggeredBy: 'AUTO'
             });
@@ -484,45 +504,107 @@ class RealtimeControlService {
             mapping.plotId,
             decision,
             timestamp,
-            logId
-          );
-
-          await this.repository.updateDecisionLogResult(
-            controlPool,
             logId,
-            true
+            context && typeof context.onBeforeCommand === 'function'
+              ? { onBeforeSend: context.onBeforeCommand }
+              : undefined,
+            () => {
+              remoteCommandSucceeded = true;
+            }
           );
 
-          // Update audit with success
+          try {
+            await this.repository.updateDecisionLogResult(
+              controlPool,
+              logId,
+              true
+            );
+          } catch (logErr) {
+            this.logger.error({ error: logErr, plotId: mapping.plotId }, 'Failed to update decision log success result');
+          }
+
           if (this.valveAuditService && auditId) {
-            await this.valveAuditService.updateCommandResult(auditId, true);
+            try {
+              await this.valveAuditService.updateCommandResult(auditId, true);
+            } catch (auditErr) {
+              this.logger.error({ error: auditErr, plotId: mapping.plotId, auditId }, 'Failed to update audit success result');
+            }
           }
 
           this.logger.info(
             {
               plotId: mapping.plotId,
               action: decision.action,
-              value,
+              value: effectiveValue,
               sensorType,
               auditId
             },
             'Control action executed successfully'
           );
-        } catch (error) {
-          await this.repository.updateDecisionLogResult(
-            controlPool,
-            logId,
-            false,
-            error.message
-          );
 
-          // Update audit with failure
-          if (this.valveAuditService && auditId) {
-            await this.valveAuditService.updateCommandResult(
-              auditId,
+          return processedOutcome(OUTCOME_CODES.VALVE_COMMAND_EXECUTED, {
+            plotId: mapping.plotId,
+            decision,
+            valveCommandExecuted: true
+          });
+        } catch (error) {
+          const isDisabled =
+            error instanceof ValveCommandDisabledError ||
+            error.code === OUTCOME_CODES.VALVE_COMMANDS_DISABLED;
+          const isUncertain =
+            error instanceof ValveCommandUncertainError ||
+            error.code === OUTCOME_CODES.VALVE_COMMAND_UNCERTAIN;
+          const isPostSend =
+            remoteCommandSucceeded ||
+            error instanceof PostSendBookkeepingError ||
+            error.code === OUTCOME_CODES.POST_SEND_BOOKKEEPING_FAILED;
+          const isPreSendValidation =
+            error instanceof PreSendValidationError ||
+            error.code === OUTCOME_CODES.PRE_SEND_VALIDATION_FAILED;
+
+          const safeMessage = isDisabled
+            ? OUTCOME_CODES.VALVE_COMMANDS_DISABLED
+            : isUncertain
+              ? OUTCOME_CODES.VALVE_COMMAND_UNCERTAIN
+              : isPostSend
+                ? OUTCOME_CODES.POST_SEND_BOOKKEEPING_FAILED
+                : isPreSendValidation
+                  ? OUTCOME_CODES.PRE_SEND_VALIDATION_FAILED
+                  : (error && typeof error.code === 'string' ? error.code : OUTCOME_CODES.TRANSIENT_DB_ERROR);
+
+          try {
+            await this.repository.updateDecisionLogResult(
+              controlPool,
+              logId,
               false,
-              error.message
+              safeMessage
             );
+          } catch (logErr) {
+            this.logger.error({ error: logErr, plotId: mapping.plotId }, 'Failed to update decision log result');
+          }
+
+          if (this.valveAuditService && auditId) {
+            try {
+              await this.valveAuditService.updateCommandResult(
+                auditId,
+                false,
+                safeMessage
+              );
+            } catch (auditErr) {
+              this.logger.error({ error: auditErr, plotId: mapping.plotId, auditId }, 'Failed to update audit result');
+            }
+          }
+
+          if (isDisabled) {
+            this.logger.info(
+              { plotId: mapping.plotId, action: decision.action, code: OUTCOME_CODES.VALVE_COMMANDS_DISABLED },
+              'Valve command suppressed by dark default-deny gate'
+            );
+            return processedOutcome(OUTCOME_CODES.VALVE_COMMANDS_DISABLED, {
+              plotId: mapping.plotId,
+              decision,
+              valveCommandExecuted: false
+            });
           }
 
           this.logger.error(
@@ -534,17 +616,52 @@ class RealtimeControlService {
             },
             'Failed to execute control action'
           );
+
+          if (isUncertain) {
+            return heldOutcome(OUTCOME_CODES.VALVE_COMMAND_UNCERTAIN, {
+              plotId: mapping.plotId,
+              decision,
+              valveCommandExecuted: false
+            });
+          }
+
+          if (isPostSend) {
+            return heldOutcome(OUTCOME_CODES.POST_SEND_BOOKKEEPING_FAILED, {
+              plotId: mapping.plotId,
+              decision,
+              valveCommandExecuted: true
+            });
+          }
+
+          if (isPreSendValidation) {
+            return heldOutcome(OUTCOME_CODES.PRE_SEND_VALIDATION_FAILED, {
+              plotId: mapping.plotId,
+              decision,
+              valveCommandExecuted: false
+            });
+          }
+
+          return retryableFailedOutcome(OUTCOME_CODES.TRANSIENT_DB_ERROR, {
+            plotId: mapping.plotId,
+            decision,
+            valveCommandExecuted: false
+          });
         }
       } else {
         this.logger.info(
           {
             plotId: mapping.plotId,
-            value,
+            value: effectiveValue,
             sensorType,
             currentState: valveState.currentState
           },
           'No action required'
         );
+        return processedOutcome(OUTCOME_CODES.NO_ACTION_REQUIRED, {
+          plotId: mapping.plotId,
+          decision,
+          valveCommandExecuted: false
+        });
       }
     } catch (error) {
       this.logger.error(
@@ -556,6 +673,7 @@ class RealtimeControlService {
         },
         'Failed to handle sensor reading'
       );
+      return retryableFailedOutcome(OUTCOME_CODES.TRANSIENT_DB_ERROR);
     }
   }
 
@@ -564,18 +682,40 @@ class RealtimeControlService {
     plotId,
     decision,
     timestamp,
-    _logId
+    _logId,
+    commandOptions = undefined,
+    onRemoteSuccess = undefined
   ) {
     const level = decision.action === 'TURN_ON' ? 1 : 0;
 
-    await this.valveCommandService.sendValveCommandWithRetry(
-      plotId,
-      level,
-      timestamp,
-      decision.reason
-    );
+    if (commandOptions) {
+      await this.valveCommandService.sendValveCommandWithRetry(
+        plotId,
+        level,
+        timestamp,
+        decision.reason,
+        3,
+        commandOptions
+      );
+    } else {
+      await this.valveCommandService.sendValveCommandWithRetry(
+        plotId,
+        level,
+        timestamp,
+        decision.reason
+      );
+    }
 
-    await this.repository.updateValveState(
+    if (typeof onRemoteSuccess === 'function') {
+      onRemoteSuccess();
+    }
+
+    const stateTargetRepo =
+      typeof this.readingsRepository.updateValveState === 'function'
+        ? this.readingsRepository
+        : this.repository;
+
+    await stateTargetRepo.updateValveState(
       pool,
       plotId,
       decision.newState,

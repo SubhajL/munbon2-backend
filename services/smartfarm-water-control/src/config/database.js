@@ -8,14 +8,11 @@ class DatabaseConfig {
     this.mssqlPool = null;
   }
 
-  async initializeTimescaleDB(config) {
+  async initializeTimescaleDB(config, options = {}) {
+    const autoCreateSchemas = options.autoCreateSchemas === true;
     try {
       this.timescalePool = new Pool({
-        host: config.host,
-        port: config.port,
-        database: config.database,
-        user: config.user,
-        password: config.password,
+        ...config,
         max: 5,
         idleTimeoutMillis: 0, // Disable idle timeout for LISTEN connection
         connectionTimeoutMillis: 5000,
@@ -29,17 +26,29 @@ class DatabaseConfig {
 
       // Test connection
       const client = await this.timescalePool.connect();
-      await client.query('SELECT NOW()');
-      client.release();
+      try {
+        await client.query('SELECT NOW()');
+      } finally {
+        client.release();
+      }
 
       logger.info('TimescaleDB connected successfully');
 
-      // Create schemas if they don't exist
-      await this.createSchemas();
+      if (autoCreateSchemas) {
+        await this.createSchemas();
+      }
 
       return this.timescalePool;
     } catch (error) {
       logger.error({ error }, 'Failed to connect to TimescaleDB');
+      if (this.timescalePool) {
+        try {
+          await this.timescalePool.end();
+        } catch (closeErr) {
+          logger.debug({ error: closeErr }, 'Ignoring pool close error after failed TimescaleDB init');
+        }
+        this.timescalePool = null;
+      }
       throw error;
     }
   }
@@ -369,10 +378,14 @@ class DatabaseConfig {
 
   async close() {
     if (this.timescalePool) {
-      await this.timescalePool.end();
+      const pool = this.timescalePool;
+      this.timescalePool = null;
+      await pool.end();
     }
     if (this.mssqlPool) {
-      await this.mssqlPool.close();
+      const pool = this.mssqlPool;
+      this.mssqlPool = null;
+      await pool.close();
     }
   }
 }

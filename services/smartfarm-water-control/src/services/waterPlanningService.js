@@ -50,7 +50,6 @@ class WaterPlanningService {
   }
 
   async calculateDailyDemandInternal(plotId, date) {
-    const repo = this.planningRepository;
     const cfg = this.plotConfigs.find((p) => p.plotId === plotId) || {};
 
     // Prefer config repository (munbon_dev) for planting_date and area_rai

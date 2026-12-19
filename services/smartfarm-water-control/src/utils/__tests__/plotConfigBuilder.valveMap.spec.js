@@ -27,9 +27,11 @@ describe('plotConfigBuilder valve map', () => {
     expect(valveMapping.get('SF-L2')).toBe('SV-L2');
   });
 
-  test('mergeValveMapping throws when required valve missing', () => {
+  test('mergeValveMapping skips plots without explicit DB valve mapping', () => {
     const plots = [ { plotId: 'SF-U1', controlMode: 'MOISTURE', areaRai: 1.0 } ];
     const dbValveMap = new Map();
-    expect(() => mergeValveMapping({ plots, dbValveMap })).toThrow(/missing valve mapping/i);
+    const { plots: out, valveMapping } = mergeValveMapping({ plots, dbValveMap });
+    expect(out).toEqual([]);
+    expect(valveMapping.size).toBe(0);
   });
 });

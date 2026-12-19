@@ -4,14 +4,34 @@ const {
   convertUTCToLocalTime,
   formatDateForMSSQL
 } = require('../utils/timezone');
+const {
+  OUTCOME_CODES,
+  ValveCommandDisabledError,
+  ValveCommandUncertainError,
+  PostSendBookkeepingError,
+  PreSendValidationError,
+  isNonRetryableCommandError
+} = require('./sensorDeliveryOutcome');
+
+const TABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+function parseAllowValveCommands(value) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') return value.trim().toLowerCase() === 'true';
+  return false;
+}
 
 class ValveCommandService {
-  constructor(config) {
-    this.mssqlPool = config.mssqlPool;
+  constructor(config = {}) {
+    this.mssqlPool = config.mssqlPool || null;
     this.timescaleRepository = config.timescaleRepository;
-    this.valveMapping = config.valveMapping;
+    this.valveMapping = config.valveMapping || new Map();
     this.tableName = config.tableName;
     this.timezone = config.timezone || 'Asia/Bangkok';
+    this.allowValveCommands =
+      config.allowValveCommands !== undefined
+        ? config.allowValveCommands === true
+        : parseAllowValveCommands(process.env.SMARTFARM_ALLOW_VALVE_COMMANDS);
     this.valveStates = new Map();
 
     // SCADA valve name mapping: smartfarm -> SCADA
@@ -33,36 +53,69 @@ class ValveCommandService {
     ]);
   }
 
-  async sendValveCommand(plotId, level, timestamp, reason) {
-    const smartfarmValveName = this.valveMapping.get(plotId);
-    if (!smartfarmValveName) {
-      throw new Error(`Valve not found for plot: ${plotId}`);
-    }
-    if (!this.mssqlPool) {
-      throw new Error('MSSQL unavailable for valve commands');
+  isEnabled() {
+    return this.allowValveCommands === true;
+  }
+
+  async sendValveCommand(plotId, level, timestamp, reason, options = {}) {
+    if (!this.isEnabled()) {
+      throw new ValveCommandDisabledError();
     }
 
-    // Translate smartfarm valve name to SCADA name
+    const smartfarmValveName = this.valveMapping.get(plotId);
+    if (!smartfarmValveName) {
+      throw new PreSendValidationError(`Valve not found for plot: ${plotId}`);
+    }
+
+    if (typeof this.tableName !== 'string' || !TABLE_NAME_PATTERN.test(this.tableName)) {
+      throw new PreSendValidationError('Invalid MSSQL table name');
+    }
+
+    if (!this.mssqlPool) {
+      throw new PreSendValidationError('MSSQL unavailable for valve commands');
+    }
+
     const scadaValveName =
       this.scadaNameMapping.get(smartfarmValveName) || smartfarmValveName;
 
+    const localTime = convertUTCToLocalTime(timestamp, this.timezone);
+    const formattedTime = formatDateForMSSQL(localTime);
+
+    const query = `
+      INSERT INTO ${this.tableName}
+      (valve_name, valve_level, startdatetime)
+      VALUES (@valve_name, @valve_level, @startdatetime)
+    `;
+
+    if (options && typeof options.onBeforeSend === 'function') {
+      await options.onBeforeSend();
+    }
+
     try {
-      const localTime = convertUTCToLocalTime(timestamp, this.timezone);
-      const formattedTime = formatDateForMSSQL(localTime);
-
-      const query = `
-        INSERT INTO ${this.tableName}
-        (valve_name, valve_level, startdatetime)
-        VALUES (@valve_name, @valve_level, @startdatetime)
-      `;
-
       await this.mssqlPool
         .request()
         .input('valve_name', sql.VarChar(50), scadaValveName)
         .input('valve_level', sql.Int, level)
         .input('startdatetime', sql.VarChar(50), formattedTime)
         .query(query);
+    } catch (error) {
+      logger.error(
+        { plotId, level, code: OUTCOME_CODES.VALVE_COMMAND_UNCERTAIN },
+        'Valve command query failed after invocation; holding without automatic retry'
+      );
+      throw new ValveCommandUncertainError(error);
+    }
 
+    const remoteResult = {
+      success: true,
+      smartfarmValveName,
+      scadaValveName,
+      valveName: smartfarmValveName,
+      level,
+      timestamp
+    };
+
+    try {
       logger.info(
         {
           plotId,
@@ -70,29 +123,29 @@ class ValveCommandService {
           scadaValveName,
           level,
           reason,
-          timestamp: timestamp.toISOString()
+          timestamp: timestamp instanceof Date ? timestamp.toISOString() : String(timestamp)
         },
         'Valve command sent to MSSQL'
       );
+    } catch {
+      // Never throw logging errors after remote command succeeded
+    }
 
-      // Update local state tracking
+    try {
       await this.updateValveStatus(
         plotId,
         level === 1 ? 'ON' : 'OFF',
         timestamp
       );
-
-      return {
-        success: true,
-        smartfarmValveName,
-        scadaValveName,
-        level,
-        timestamp
-      };
     } catch (error) {
-      logger.error({ error, plotId, level }, 'Failed to send valve command');
-      throw error;
+      logger.error(
+        { plotId, level, code: OUTCOME_CODES.POST_SEND_BOOKKEEPING_FAILED },
+        'Post-send valve status update failed; holding without repeating MSSQL command'
+      );
+      throw new PostSendBookkeepingError(error, remoteResult);
     }
+
+    return remoteResult;
   }
 
   async updateValveStatus(plotId, status, timestamp) {
@@ -101,14 +154,12 @@ class ValveCommandService {
       return;
     }
 
-    // Update local state
     this.valveStates.set(plotId, {
       status,
       valveName,
       lastChanged: timestamp
     });
 
-    // Store in TimescaleDB
     await this.timescaleRepository.updateValveStatus(
       plotId,
       valveName,
@@ -173,7 +224,6 @@ class ValveCommandService {
   }
 
   formatDateForMSSQL(date) {
-    // Format date for MSSQL: YYYY-MM-DD HH:MM:SS
     const pad = (num) => String(num).padStart(2, '0');
 
     return (
@@ -209,17 +259,20 @@ class ValveCommandService {
     level,
     timestamp,
     reason,
-    maxRetries = 3
+    maxRetries = 3,
+    options = {}
   ) {
     let lastError;
+    const attempts = Math.max(1, maxRetries);
 
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
         const result = await this.sendValveCommand(
           plotId,
           level,
           timestamp,
-          reason
+          reason,
+          options
         );
 
         this.recordValveMetric(plotId, attempt, true, null);
@@ -227,13 +280,17 @@ class ValveCommandService {
       } catch (error) {
         lastError = error;
 
-        this.recordValveMetric(plotId, attempt, false, error.message);
+        this.recordValveMetric(plotId, attempt, false, error.code || error.message);
 
-        if (attempt < maxRetries) {
+        if (isNonRetryableCommandError(error)) {
+          throw error;
+        }
+
+        if (attempt < attempts) {
           const delayMs = Math.pow(2, attempt - 1) * 1000;
           logger.warn(
-            { plotId, attempt, delayMs, error: error.message },
-            'Valve command failed, retrying...'
+            { plotId, attempt, delayMs },
+            'Pre-send valve command attempt failed, retrying...'
           );
           await this.sleep(delayMs);
         }
@@ -241,7 +298,7 @@ class ValveCommandService {
     }
 
     logger.error(
-      { plotId, maxRetries, error: lastError.message },
+      { plotId, maxRetries: attempts },
       'Valve command failed after all retries'
     );
     throw lastError;

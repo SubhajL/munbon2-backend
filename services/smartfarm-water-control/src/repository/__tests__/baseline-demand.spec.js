@@ -8,8 +8,10 @@ const {
   afterAll
 } = require('@jest/globals');
 
-// Load environment
-require('dotenv').config();
+const {
+  resolveDisposableSmartfarmDbConfigs,
+  verifyDisposableDbIdentity
+} = require('../../config/disposableDbGuard');
 
 // Kc values calibrated from Excel: คบ.มูลบน_ROS_ฤดูฝน(2568).xlsm
 const KC_CURVES = {
@@ -54,7 +56,7 @@ const SEASONAL_ET0 = {
   wet: 4.5
 };
 
-const PERCOLATION_BY_MODE = {
+const _PERCOLATION_BY_MODE = {
   AWD: 2.0,
   MOISTURE: 0.0
 };
@@ -66,16 +68,12 @@ describe('baseline water demand calculations', () => {
   let testSeasonId;
 
   beforeAll(async () => {
-    pool = new Pool({
-      host: process.env.TIMESCALE_HOST,
-      port: parseInt(process.env.TIMESCALE_PORT || '5432'),
-      database: process.env.TIMESCALE_DB,
-      user: process.env.TIMESCALE_USER,
-      password: process.env.TIMESCALE_PASSWORD
-    });
+    const { configDb } = resolveDisposableSmartfarmDbConfigs(process.env);
+    pool = new Pool(configDb.poolConfig);
 
     // Create a test season
     const client = await pool.connect();
+    await verifyDisposableDbIdentity(client, configDb.database);
     const result = await client.query(
       `INSERT INTO ros_gis_smartfarm.crop_seasons (
         plot_id, crop_type, planting_date, expected_harvest_date,
@@ -95,14 +93,20 @@ describe('baseline water demand calculations', () => {
   });
 
   afterAll(async () => {
-    // Cleanup test data
-    const client = await pool.connect();
-    await client.query(
-      'DELETE FROM ros_gis_smartfarm.crop_seasons WHERE plot_id = $1',
-      ['test-plot-001']
-    );
-    client.release();
-    await pool.end();
+    if (!pool) return;
+    try {
+      const client = await pool.connect();
+      try {
+        await client.query(
+          'DELETE FROM ros_gis_smartfarm.crop_seasons WHERE plot_id = $1',
+          ['test-plot-001']
+        );
+      } finally {
+        client.release();
+      }
+    } finally {
+      await pool.end();
+    }
   });
 
   test('calculates gross demand correctly for AWD rice initial stage (week 1)', () => {
@@ -330,14 +334,12 @@ describe('baseline water demand calculations', () => {
     const wetMonths = [5, 6, 7, 8, 9, 10];
 
     dryMonths.forEach((month) => {
-      const date = new Date(2025, month - 1, 15);
       const et0 =
         month >= 11 || month <= 4 ? SEASONAL_ET0.dry : SEASONAL_ET0.wet;
       expect(et0).toBe(5.5);
     });
 
     wetMonths.forEach((month) => {
-      const date = new Date(2025, month - 1, 15);
       const et0 =
         month >= 5 && month <= 10 ? SEASONAL_ET0.wet : SEASONAL_ET0.dry;
       expect(et0).toBe(4.5);
@@ -349,22 +351,30 @@ describe('crop season management', () => {
   let pool;
 
   beforeAll(async () => {
-    pool = new Pool({
-      host: process.env.TIMESCALE_HOST,
-      port: parseInt(process.env.TIMESCALE_PORT || '5432'),
-      database: process.env.TIMESCALE_DB,
-      user: process.env.TIMESCALE_USER,
-      password: process.env.TIMESCALE_PASSWORD
-    });
+    const { configDb } = resolveDisposableSmartfarmDbConfigs(process.env);
+    pool = new Pool(configDb.poolConfig);
+    const client = await pool.connect();
+    try {
+      await verifyDisposableDbIdentity(client, configDb.database);
+    } finally {
+      client.release();
+    }
   });
 
   afterAll(async () => {
-    const client = await pool.connect();
-    await client.query(
-      'DELETE FROM ros_gis_smartfarm.crop_seasons WHERE plot_id LIKE \'test-%\''
-    );
-    client.release();
-    await pool.end();
+    if (!pool) return;
+    try {
+      const client = await pool.connect();
+      try {
+        await client.query(
+          'DELETE FROM ros_gis_smartfarm.crop_seasons WHERE plot_id LIKE \'test-%\''
+        );
+      } finally {
+        client.release();
+      }
+    } finally {
+      await pool.end();
+    }
   });
 
   test('creates crop season with correct harvest date', async () => {

@@ -4,7 +4,7 @@ const util = require('util');
 // Extract the consoleFormat function for testing
 const createConsoleFormat = () => {
   return winston.format.printf((info) => {
-    const { level, message, timestamp, error, service, ...rawMetadata } = info;
+    const { level, message, timestamp, error, service: _service, ...rawMetadata } = info;
 
     // Filter out winston internal symbols
     const metadata = {};

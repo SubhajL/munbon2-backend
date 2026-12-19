@@ -75,18 +75,18 @@ class PlotConfigController {
       const { cropType, controlMode, updatedBy, notes } = req.body;
 
       // Validation
-      const validCropTypes = ["rice", "corn", "-", "durian", "banana", "durian + banana", "stevia"];
+      const validCropTypes = ['rice', 'corn', '-', 'durian', 'banana', 'durian + banana', 'stevia'];
       if (!cropType || !validCropTypes.includes(cropType)) {
         return res.status(400).json({
           success: false,
-          error: `Invalid cropType. Must be one of: ${validCropTypes.join(", ")}`,
+          error: `Invalid cropType. Must be one of: ${validCropTypes.join(', ')}`
         });
       }
 
-      if (!controlMode || !["AWD", "MOISTURE", "-"].includes(controlMode)) {
+      if (!controlMode || !['AWD', 'MOISTURE', '-'].includes(controlMode)) {
         return res.status(400).json({
           success: false,
-          error: "Invalid controlMode. Must be 'AWD', 'MOISTURE', or '-'",
+          error: 'Invalid controlMode. Must be \'AWD\', \'MOISTURE\', or \'-\''
         });
       }
 
@@ -132,7 +132,7 @@ class PlotConfigController {
       }
 
       // Validate each configuration
-      const validCropTypes = ["rice", "corn", "-", "durian", "banana", "durian + banana", "stevia"];
+      const validCropTypes = ['rice', 'corn', '-', 'durian', 'banana', 'durian + banana', 'stevia'];
       for (const config of configurations) {
         if (!config.plotId || !config.cropType || !config.controlMode) {
           return res.status(400).json({
@@ -149,7 +149,7 @@ class PlotConfigController {
           });
         }
 
-        if (!["AWD", "MOISTURE", "-"].includes(config.controlMode)) {
+        if (!['AWD', 'MOISTURE', '-'].includes(config.controlMode)) {
           return res.status(400).json({
             success: false,
             error: `Invalid controlMode '${config.controlMode}' for plot ${config.plotId}`

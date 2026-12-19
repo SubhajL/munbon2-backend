@@ -33,7 +33,7 @@ describe('cron scheduling (gated)', () => {
       cron: { control: false, planning: true, progress: true }
     };
 
-    const { jobs, summary } = scheduleCrons({ cronLib: cron, logger }, controller, services, config);
+    const { summary } = scheduleCrons({ cronLib: cron, logger }, controller, services, config);
 
     // Only 2 jobs scheduled for planning and progress
     expect(cron.calls.map(c => c.pattern)).toEqual(['0 6 * * *', '0 23 * * *']);

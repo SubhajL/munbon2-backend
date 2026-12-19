@@ -573,7 +573,7 @@ describe("RealtimeControlService", () => {
         mockRepository.pool,
         1,
         false,
-        "Network timeout",
+        "TRANSIENT_DB_ERROR",
       );
     });
 
@@ -861,7 +861,7 @@ describe("RealtimeControlService", () => {
       expect(mockValveAuditService.updateCommandResult).toHaveBeenCalledWith(
         42,
         false,
-        "MSSQL connection timeout",
+        "TRANSIENT_DB_ERROR",
       );
     });
   });

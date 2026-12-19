@@ -130,7 +130,7 @@ describe('WaterController audit integration', () => {
     expect(services.valveAudit.updateCommandResult).toHaveBeenCalledWith(
       42,
       false,
-      'MSSQL unavailable',
+      'VALVE_COMMAND_FAILED',
     );
   });
 });

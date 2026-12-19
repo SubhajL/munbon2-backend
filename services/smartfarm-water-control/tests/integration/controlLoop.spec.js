@@ -128,10 +128,11 @@ describe("Control Loop Integration Tests", () => {
         mssqlPool: mockMssqlPool,
         timescaleRepository: mockRepository,
         valveMapping: new Map([
-          ["SF01", "SV_SF01"],
-          ["SF06", "SV_SF06"],
+          ['SF01', 'SV_SF01'],
+          ['SF06', 'SV_SF06']
         ]),
-        tableName: "tb_valve_command_v2",
+        tableName: 'tb_valve_command_v2',
+        allowValveCommands: true
       }),
       waterPlanning: new WaterPlanningService({
         timescaleRepository: mockRepository,
@@ -327,6 +328,7 @@ describe("Control Loop Integration Tests", () => {
       );
       expect(mockServices.sensorData.getSensorReading).toHaveBeenCalledWith(
         "MOIST-SF06",
+        { moistureLayer: "surface" },
       );
     });
 
