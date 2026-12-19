@@ -6,6 +6,7 @@ describe("loadConfig", () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv };
+    delete process.env.TZ;
   });
 
   afterEach(() => {
@@ -14,13 +15,13 @@ describe("loadConfig", () => {
 
   const validEnv = {
     SMTP_USER: "test@example.com",
-    SMTP_PASS: "test-password",
+    SMTP_PASS: "REDACTED",
     EMAIL_TO: "recipient@example.com",
-    SSH_HOST: "192.168.1.1",
+    SSH_HOST: "192.0.2.10",
     SSH_USER: "ubuntu",
     SSH_KEY_PATH: "/path/to/key.pem",
-    DASHBOARD_MOISTURE_URL: "http://localhost:8080/moisture.html",
-    DASHBOARD_WATER_LEVEL_URL: "http://localhost:8080/water.html",
+    DASHBOARD_MOISTURE_URL: "http://127.0.0.1:8080/moisture.html",
+    DASHBOARD_WATER_LEVEL_URL: "http://127.0.0.1:8080/water.html",
     PM2_LOG_PATH: "~/.pm2/logs/app.log",
   };
 
@@ -30,6 +31,14 @@ describe("loadConfig", () => {
 
     expect(() => loadConfig()).toThrow(
       "Missing required environment variable: SMTP_PASS",
+    );
+  });
+
+  test("throws ConfigError when a required env var is whitespace-only", () => {
+    Object.assign(process.env, validEnv, { SSH_HOST: "   " });
+
+    expect(() => loadConfig()).toThrow(
+      "Missing required environment variable: SSH_HOST",
     );
   });
 
@@ -121,15 +130,28 @@ describe("loadConfig", () => {
     expect(config.timezone).toBe("America/New_York");
   });
 
-  test("throws ConfigError when SMTP_PORT is non-numeric string", () => {
-    Object.assign(process.env, validEnv, { SMTP_PORT: "abc" });
+  test("throws ConfigError when TZ is invalid", () => {
+    Object.assign(process.env, validEnv, { TZ: "Not/A_Zone" });
 
+    expect(() => loadConfig()).toThrow("Invalid timezone for TZ");
+  });
+
+  test("throws ConfigError when SMTP_PORT is non-numeric or trailing-garbage", () => {
+    Object.assign(process.env, validEnv, { SMTP_PORT: "abc" });
+    expect(() => loadConfig()).toThrow("Invalid numeric value for SMTP_PORT");
+
+    Object.assign(process.env, validEnv, { SMTP_PORT: "587abc" });
     expect(() => loadConfig()).toThrow("Invalid numeric value for SMTP_PORT");
   });
 
-  test("throws ConfigError when SSH_PORT is non-numeric string", () => {
+  test("throws ConfigError when SSH_PORT is non-numeric or out of range", () => {
     Object.assign(process.env, validEnv, { SSH_PORT: "not-a-number" });
+    expect(() => loadConfig()).toThrow("Invalid numeric value for SSH_PORT");
 
+    Object.assign(process.env, validEnv, { SSH_PORT: "0" });
+    expect(() => loadConfig()).toThrow("Invalid numeric value for SSH_PORT");
+
+    Object.assign(process.env, validEnv, { SSH_PORT: "65536" });
     expect(() => loadConfig()).toThrow("Invalid numeric value for SSH_PORT");
   });
 
