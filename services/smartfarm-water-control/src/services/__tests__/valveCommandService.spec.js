@@ -7,7 +7,8 @@ describe('ValveCommandService', () => {
       timescaleRepository: { updateValveStatus: jest.fn() },
       valveMapping: new Map([['P1', 'SV_P1']]),
       tableName: 'tb_valve_command_v2_test',
-      timezone: 'Asia/Bangkok'
+      timezone: 'Asia/Bangkok',
+      allowValveCommands: true
     });
 
     await expect(
@@ -34,7 +35,8 @@ describe('sendValveCommand', () => {
       timescaleRepository: mockRepo,
       valveMapping: new Map([['P1', 'SV-U1']]),
       tableName: 'tb_valve_command_v2_test',
-      timezone: 'Asia/Bangkok'
+      timezone: 'Asia/Bangkok',
+      allowValveCommands: true
     });
 
     const utcTime = new Date('2024-01-15T17:30:00Z');
@@ -64,7 +66,8 @@ describe('sendValveCommand', () => {
       timescaleRepository: mockRepo,
       valveMapping: new Map([['P1', 'SV-U1']]),
       tableName: 'tb_valve_command_v2_test',
-      timezone: 'Asia/Bangkok'
+      timezone: 'Asia/Bangkok',
+      allowValveCommands: true
     });
 
     const utc = new Date('2024-01-15T17:30:00Z');
@@ -93,7 +96,8 @@ describe('sendValveCommand', () => {
       timescaleRepository: mockRepo,
       valveMapping: new Map([['P1', 'SV-U1']]),
       tableName: 'tb_valve_command_v2_test',
-      timezone: 'Asia/Bangkok'
+      timezone: 'Asia/Bangkok',
+      allowValveCommands: true
     });
 
     const utcMidnight = new Date('2024-01-15T00:00:00Z');

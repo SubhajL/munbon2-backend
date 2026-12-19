@@ -1,7 +1,7 @@
 const { WaterPlanningService } = require('../waterPlanningService');
 
 describe('WaterPlanningService (internal daily demand)', () => {
-function makeService() {
+  function makeService({ areaRai, kcValue, et0, effectiveRainfall, maxWeek = 13 }) {
     const repo = {
       saveWaterDemand: jest.fn(),
       getAreaRai: jest.fn(),
@@ -13,7 +13,28 @@ function makeService() {
     };
     const configRepo = {
       pool: {
-        query: jest.fn()
+        query: jest.fn(async (sql) => {
+          const text = String(sql);
+          if (text.includes('SELECT planting_date')) {
+            return { rows: [{ planting_date: new Date('2025-06-01') }] };
+          }
+          if (text.includes('SELECT area_rai')) {
+            return { rows: [{ area_rai: areaRai }] };
+          }
+          if (text.includes('MAX(kc.crop_week)')) {
+            return { rows: [{ max_week: maxWeek }] };
+          }
+          if (text.includes('SELECT kc.kc_value')) {
+            return { rows: [{ kc_value: kcValue }] };
+          }
+          if (text.includes('ros_smartfarm.eto_weekly')) {
+            return { rows: [{ v: et0 }] };
+          }
+          if (text.includes('ros_smartfarm.weekly_effective_rainfall')) {
+            return { rows: [{ v: effectiveRainfall }] };
+          }
+          return { rows: [] };
+        })
       },
       schemas: {
         control: 'water_control_smartfarm'
@@ -23,7 +44,6 @@ function makeService() {
       timescaleRepository: repo,
       configRepository: configRepo,
       waterPlanningUrl: 'n/a',
-      waterPlanningApiKey: 'n/a',
       waterPlanningEndpoint: '/n/a',
       timeout: 1000,
       plotConfigs: [{ plotId: 'P1', cropType: 'rice', controlMode: 'MOISTURE', areaRai: 2.5 }]
@@ -32,20 +52,16 @@ function makeService() {
   }
 
   test('compute_cropWeek_from_planting_date', async () => {
-    const { svc, repo, configRepo } = makeService();
+    const { svc, repo } = makeService({
+      areaRai: 2.5,
+      kcValue: 1.1,
+      et0: 30,
+      effectiveRainfall: 0
+    });
     const targetDate = new Date('2025-06-29'); // 28 days after 2025-06-01 => week 5
-    
-    // Mock configRepo database queries
-    configRepo.pool.query
-      .mockResolvedValueOnce({ rows: [{ planting_date: new Date('2025-06-01') }] }) // planting_date query
-      .mockResolvedValueOnce({ rows: [{ area_rai: 2.5 }] }) // area_rai query
-      .mockResolvedValueOnce({ rows: [{ kc_value: 1.1 }] }) // kc query
-      .mockResolvedValueOnce({ rows: [{ v: 30 }] }) // et0 query
-      .mockResolvedValueOnce({ rows: [{ v: 0 }] }); // effective rainfall query
 
     await svc.calculateDailyDemandInternal('P1', targetDate);
 
-    // Implicitly validates no throw; demand saved once
     expect(repo.saveWaterDemand).toHaveBeenCalledTimes(1);
     const arg = repo.saveWaterDemand.mock.calls[0][0];
     expect(arg.plotId).toBe('P1');
@@ -55,15 +71,12 @@ function makeService() {
   });
 
   test('clamp_negative_net_demand_to_zero', async () => {
-    const { svc, repo, configRepo } = makeService();
-    
-    // Mock configRepo database queries
-    configRepo.pool.query
-      .mockResolvedValueOnce({ rows: [{ planting_date: new Date('2025-06-01') }] }) // planting_date query
-      .mockResolvedValueOnce({ rows: [{ area_rai: 2.0 }] }) // area_rai query
-      .mockResolvedValueOnce({ rows: [{ kc_value: 0.6 }] }) // kc query
-      .mockResolvedValueOnce({ rows: [{ v: 20 }] }) // et0 query
-      .mockResolvedValueOnce({ rows: [{ v: 500 }] }); // effective rainfall query (huge rain)
+    const { svc, repo } = makeService({
+      areaRai: 2.0,
+      kcValue: 0.6,
+      et0: 20,
+      effectiveRainfall: 500
+    });
 
     await svc.calculateDailyDemandInternal('P2', new Date('2025-06-15'));
 

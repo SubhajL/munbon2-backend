@@ -13,6 +13,7 @@
     "format": "prettier --write \"*.{ts,js,json,md}\" \"__tests__/*.ts\"",
     "verify": "npm run format:check && npm run typecheck && npm run lint && npm test",
     "preflight": "node dist/deploy-preflight-cli.js",
+    "preflight:smartfarm": "node dist/preflight-smartfarm-cli.js",
     "collect-evidence": "node dist/collect-control-plane-evidence.js"
   },
   "devDependencies": {

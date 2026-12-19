@@ -11,6 +11,7 @@ class WaterController {
     this.waterBalance = services.waterBalance;
     this.sensorData = services.sensorData;
     this.repository = services.timescaleRepository;
+    this.configRepository = services.configRepository || services.timescaleRepository;
     this.config = services.config;
   }
 
@@ -18,7 +19,6 @@ class WaterController {
     try {
       const { plotId, sensorId } = plotConfig;
 
-      // Get control mode from database
       const controlMode = this.controlMode.getMode(plotId);
       if (!controlMode || String(controlMode).trim() === '' || String(controlMode).toLowerCase() === 'none') {
         logger.info({ plotId }, 'Skipping plot without control_mode');
@@ -27,13 +27,11 @@ class WaterController {
 
       logger.info({ plotId, controlMode }, 'Processing plot');
 
-      // Get thresholds from database once (also carries moisture_layer)
-      const thresholds = await this.repository.getControlThresholds(
-        this.repository.pool,
+      const thresholds = await this.configRepository.getControlThresholds(
+        this.configRepository.pool,
         plotId
       );
 
-      // Get current sensor reading (respect moisture layer only for MOISTURE mode)
       let sensorReading;
       if (controlMode === 'MOISTURE') {
         sensorReading = await this.sensorData.getSensorReading(sensorId, {
@@ -48,7 +46,6 @@ class WaterController {
         return null;
       }
 
-      // Get current valve status
       const currentValveStatus = await this.valveCommand.getValveStatus(plotId);
 
       if (!thresholds) {
@@ -78,7 +75,6 @@ class WaterController {
         throw new Error(`Unknown control mode: ${controlMode}`);
       }
 
-      // Execute valve command if needed
       if (decision.action !== 'MAINTAIN') {
         await this.executeValveCommand(plotConfig, decision, {
           controlMode,
@@ -86,6 +82,14 @@ class WaterController {
           thresholds,
           valveState: currentValveStatus
         });
+
+        await this.recordCycleTransition(
+          plotConfig,
+          controlMode,
+          decision,
+          sensorReading,
+          currentValveStatus
+        );
       }
 
       return decision;
@@ -98,78 +102,70 @@ class WaterController {
     }
   }
 
+  async recordCycleTransition(
+    plotConfig,
+    controlMode,
+    decision,
+    sensorReading,
+    currentValveStatus
+  ) {
+    const { plotId } = plotConfig;
+    const value = sensorReading.value;
+
+    if (decision.action === 'ON' && currentValveStatus.status !== 'ON') {
+      this.waterBalance.startIrrigation(
+        plotId,
+        plotConfig.valveName,
+        controlMode,
+        value
+      );
+      if (controlMode === 'AWD') {
+        this.awdControl.recordIrrigationStart(plotId);
+      }
+    } else if (
+      decision.action === 'OFF' &&
+      currentValveStatus.status === 'ON'
+    ) {
+      await this.waterBalance.stopIrrigation(plotId);
+    }
+  }
+
   async processMoistureControl(
     plotConfig,
     sensorReading,
-    currentValveStatus,
+    _currentValveStatus,
     thresholds
   ) {
     const { plotId } = plotConfig;
     const moisturePercent = sensorReading.value;
 
-    const decision = this.moistureControl.evaluateMoistureStatus(
+    return this.moistureControl.evaluateMoistureStatus(
       plotId,
       moisturePercent,
       thresholds.moistureLowerThreshold,
       thresholds.moistureUpperThreshold
     );
-
-    // Track irrigation cycles
-    if (decision.action === 'ON' && currentValveStatus.status !== 'ON') {
-      this.waterBalance.startIrrigation(
-        plotId,
-        plotConfig.valveName,
-        'MOISTURE',
-        moisturePercent
-      );
-    } else if (
-      decision.action === 'OFF' &&
-      currentValveStatus.status === 'ON'
-    ) {
-      await this.waterBalance.stopIrrigation(plotId);
-    }
-
-    return decision;
   }
 
   async processAWDControl(
     plotConfig,
     sensorReading,
-    currentValveStatus,
+    _currentValveStatus,
     thresholds
   ) {
     const { plotId } = plotConfig;
     const waterLevelCm = sensorReading.value;
 
-    // Pass thresholds explicitly without mutating state
     const thresholdOverrides = {
       minWaterLevelCm: thresholds.waterLevelLowerThreshold,
       maxWaterLevelCm: thresholds.waterLevelUpperThreshold
     };
 
-    const decision = this.awdControl.evaluateAWDStatus(
+    return this.awdControl.evaluateAWDStatus(
       plotId,
       waterLevelCm,
       thresholdOverrides
     );
-
-    // Track irrigation cycles
-    if (decision.action === 'ON' && currentValveStatus.status !== 'ON') {
-      this.waterBalance.startIrrigation(
-        plotId,
-        plotConfig.valveName,
-        'AWD',
-        waterLevelCm
-      );
-      this.awdControl.recordIrrigationStart(plotId);
-    } else if (
-      decision.action === 'OFF' &&
-      currentValveStatus.status === 'ON'
-    ) {
-      await this.waterBalance.stopIrrigation(plotId);
-    }
-
-    return decision;
   }
 
   async executeValveCommand(plotConfig, decision, context = {}) {
@@ -183,6 +179,10 @@ class WaterController {
     const sensorReading = context.sensorReading || {};
     const thresholds = context.thresholds || {};
     const valveState = context.valveState || {};
+    const commandsEnabled =
+      typeof this.valveCommand.isEnabled === 'function'
+        ? this.valveCommand.isEnabled()
+        : true;
     const valveName =
       plotConfig.valveName ||
       (this.valveCommand.valveMapping
@@ -193,8 +193,8 @@ class WaterController {
       decision.action === 'ON'
         ? 'TURN_ON'
         : decision.action === 'OFF'
-        ? 'TURN_OFF'
-        : decision.action;
+          ? 'TURN_OFF'
+          : decision.action;
 
     if (auditService) {
       try {
@@ -219,7 +219,7 @@ class WaterController {
             thresholds.waterLevelUpperThreshold || null,
           action: auditAction,
           reason: decision.reason,
-          valveCommandSent: true,
+          valveCommandSent: commandsEnabled,
           mssqlTableUsed: this.valveCommand.tableName || null,
           triggeredBy: 'SCHEDULED'
         });
@@ -238,15 +238,27 @@ class WaterController {
         timestamp,
         decision.reason
       );
-
-      if (auditService && auditId) {
-        await auditService.updateCommandResult(auditId, true, null);
-      }
     } catch (error) {
       if (auditService && auditId) {
-        await auditService.updateCommandResult(auditId, false, error.message);
+        try {
+          await auditService.updateCommandResult(
+            auditId,
+            false,
+            error.code || 'VALVE_COMMAND_FAILED'
+          );
+        } catch (auditErr) {
+          logger.error({ error: auditErr, plotId, auditId }, 'Failed to update audit failure result');
+        }
       }
       throw error;
+    }
+
+    if (auditService && auditId) {
+      try {
+        await auditService.updateCommandResult(auditId, true, null);
+      } catch (auditErr) {
+        logger.error({ error: auditErr, plotId, auditId }, 'Failed to update audit success result');
+      }
     }
 
     logger.info(
@@ -270,7 +282,6 @@ class WaterController {
           { error, plotId: plotConfig.plotId },
           'Failed to process plot in control loop'
         );
-        // Continue with next plot
       }
     }
 
@@ -284,13 +295,9 @@ class WaterController {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      // Calculate water demand for all plots
       const demands = await this.waterPlanning.calculateAllPlotsDemand(today);
-
-      // Sync to TimescaleDB
       await this.waterPlanning.syncToTimescale(demands);
 
-      // Seed daily_progress rows with 0 actual usage (updated later by progress job)
       for (const d of demands) {
         try {
           await this.waterPlanning.updateDailyProgress(d.plotId, 0, today);
@@ -315,16 +322,13 @@ class WaterController {
 
     for (const plotConfig of this.config.plots) {
       try {
-        // Get today's water usage
         const balance = await this.waterBalance.calculateDailyBalance(
           plotConfig.plotId,
           today
         );
 
-        // Convert liters to cubic meters
         const actualUsageM3 = balance.totalUsageLiters / 1000;
 
-        // Update progress
         await this.waterPlanning.updateDailyProgress(
           plotConfig.plotId,
           actualUsageM3,

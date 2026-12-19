@@ -1,32 +1,63 @@
 class WaterLevelLocationListener {
-  constructor({ sensorDbPool, configDbPool, logger }) {
+  constructor({ sensorDbPool, configDbPool, logger, recentLimit, pollMs = 30000 }) {
     this.sensorDb = sensorDbPool; // connects to sensor_data
     this.configDb = configDbPool; // connects to munbon_dev
     this.logger = logger || console;
-    this.pollMs = 30000;
-    this.recentLimit = parseInt(process.env.WL_RECENT_LIMIT || '10');
+    this.pollMs = pollMs;
+    const rawLimit = recentLimit !== undefined ? recentLimit : process.env.WL_RECENT_LIMIT;
+    const parsedLimit = parseInt(String(rawLimit ?? '10'), 10);
+    this.recentLimit =
+      Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 1000) : 10;
     this.timer = null;
+    this.listenClient = null;
+    this.isStopped = false;
   }
 
   async start() {
+    this.isStopped = false;
     if (process.env.WL_LISTEN === 'true') {
       await this.startListen();
       return;
     }
     await this.processOnce();
     this.timer = setInterval(
-      () => this.processOnce().catch((e) => this.logger.error(e)),
+      () => {
+        if (!this.isStopped) {
+          this.processOnce().catch((e) => this.logger.error(e));
+        }
+      },
       this.pollMs
     );
     this.logger.info('WaterLevelLocationListener started');
   }
 
-  stop() {
-    if (this.timer) clearInterval(this.timer);
+  async stop() {
+    this.isStopped = true;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    if (this.listenClient) {
+      const client = this.listenClient;
+      this.listenClient = null;
+      try {
+        await client.query('UNLISTEN wl_location_changed');
+      } catch (e) {
+        this.logger.error('WL UNLISTEN error', e);
+      }
+      try {
+        client.removeAllListeners();
+        if (typeof client.on === 'function') {
+          client.on('error', () => {});
+        }
+        await client.end();
+      } catch (e) {
+        this.logger.error('WL listenClient close error', e);
+      }
+    }
   }
 
   async processOnce() {
-    // Select from only the most recent N rows overall (performance-friendly)
     const q = `
       WITH recent AS (
         SELECT sensor_id,
@@ -36,7 +67,7 @@ class WaterLevelLocationListener {
         FROM public.water_level_readings
         WHERE location_lng IS NOT NULL AND location_lat IS NOT NULL
         ORDER BY time DESC
-        LIMIT ${this.recentLimit}
+        LIMIT $1
       )
       SELECT DISTINCT ON (sensor_id)
         sensor_id AS device_id,
@@ -46,7 +77,7 @@ class WaterLevelLocationListener {
       ORDER BY sensor_id, timestamp DESC
     `;
 
-    const { rows } = await this.sensorDb.query(q);
+    const { rows } = await this.sensorDb.query(q, [this.recentLimit]);
     for (const r of rows) {
       await this._upsertLocation({
         deviceId: r.device_id,
@@ -58,23 +89,53 @@ class WaterLevelLocationListener {
 
   async startListen() {
     const { Client } = require('pg');
-    this.listenClient = new Client({
+    const client = new Client({
       host: process.env.TIMESCALE_HOST,
-      port: parseInt(process.env.TIMESCALE_PORT || '5432'),
+      port: parseInt(process.env.TIMESCALE_PORT || '5432', 10),
       database: process.env.TIMESCALE_DB || 'sensor_data',
       user: process.env.TIMESCALE_USER,
       password: process.env.TIMESCALE_PASSWORD
     });
-    await this.listenClient.connect();
-    await this.listenClient.query('LISTEN wl_location_changed');
-    this.listenClient.on('notification', async (msg) => {
-      try {
-        await this._handleNotify(msg.payload);
-      } catch (e) {
-        this.logger.error('WL notify handler error', e);
+    this.listenClient = client;
+    try {
+      client.on('error', (error) => {
+        this.logger.error({ error }, 'WL listen client error');
+      });
+      await client.connect();
+      if (this.isStopped) {
+        client.removeAllListeners();
+        await client.end();
+        this.listenClient = null;
+        return;
       }
-    });
-    this.logger.info('Listening on channel wl_location_changed');
+      await client.query('LISTEN wl_location_changed');
+      if (this.isStopped) {
+        client.removeAllListeners();
+        if (typeof client.on === 'function') {
+          client.on('error', () => {});
+        }
+        await client.end();
+        this.listenClient = null;
+        return;
+      }
+      client.on('notification', async (msg) => {
+        try {
+          await this._handleNotify(msg.payload);
+        } catch (e) {
+          this.logger.error('WL notify handler error', e);
+        }
+      });
+      this.logger.info('Listening on channel wl_location_changed');
+    } catch (error) {
+      this.listenClient = null;
+      try {
+        client.removeAllListeners();
+        await client.end();
+      } catch (closeErr) {
+        this.logger.error({ error: closeErr }, 'WL listen client cleanup error');
+      }
+      throw error;
+    }
   }
 
   async _handleNotify(payload) {

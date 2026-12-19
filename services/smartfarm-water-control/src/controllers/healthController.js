@@ -1,19 +1,22 @@
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const { promisify } = require('util');
 const logger = require('../utils/logger');
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 class HealthController {
   constructor(services) {
     this.repository = services.timescaleRepository;
     this.configRepository = services.configRepository;
+    this.processProbe = services.processProbe || null;
   }
 
   async checkHealth(req, res) {
     try {
+      const database = await this.checkDatabase();
+      const healthy = database.connected && (!database.configDb || database.configDb.connected);
       const health = {
-        status: 'healthy',
+        status: healthy ? 'healthy' : 'degraded',
         timestamp: new Date().toISOString(),
         app: {
           uptime: process.uptime(),
@@ -21,67 +24,87 @@ class HealthController {
           pid: process.pid
         },
         workers: await this.checkWorkers(),
-        database: await this.checkDatabase()
+        database
       };
 
-      res.json(health);
+      res.status(healthy ? 200 : 503).json(health);
     } catch (error) {
       logger.error({ error }, 'Health check failed');
       res.status(500).json({
         status: 'unhealthy',
-        error: error.message
+        error: 'HEALTH_CHECK_FAILED'
       });
     }
   }
 
   async checkWorkers() {
     try {
-      const { stdout } = await execAsync(
-        'ps aux | grep -E "(start-zip-watcher|run-waterlevel-listener)" | grep -v grep'
-      );
+      const stdout = this.processProbe
+        ? await this.processProbe()
+        : (await execFileAsync('ps', ['ax', '-o', 'pid=,command='], { timeout: 2000 })).stdout;
 
-      const lines = stdout
-        .trim()
+      const lines = String(stdout || '')
         .split('\n')
-        .filter((l) => l);
-      const zipWatcher = lines.find((l) => l.includes('start-zip-watcher'));
-      const waterLevelListener = lines.find((l) =>
-        l.includes('run-waterlevel-listener')
-      );
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      const findWorker = (marker) => {
+        const pattern = new RegExp(`(?:^|[\\s/])${marker}\\.js(?:\\s|$)`);
+        const match = lines.find((line) => pattern.test(line));
+        if (!match) return { running: false, pid: null };
+        const pid = parseInt(match.split(/\s+/)[0], 10);
+        return { running: true, pid: Number.isInteger(pid) ? pid : null };
+      };
 
       return {
-        zipWatcher: {
-          running: !!zipWatcher,
-          pid: zipWatcher ? parseInt(zipWatcher.trim().split(/\s+/)[1]) : null
-        },
-        waterLevelListener: {
-          running: !!waterLevelListener,
-          pid: waterLevelListener
-            ? parseInt(waterLevelListener.trim().split(/\s+/)[1])
-            : null
-        }
+        supervisor: findWorker('start-smartfarm-workers'),
+        zipWatcher: findWorker('start-zip-watcher'),
+        waterLevelListener: findWorker('run-waterlevel-listener'),
+        listenWorker: findWorker('listen-worker')
       };
     } catch (error) {
+      logger.warn({ error }, 'Worker process probe failed');
       return {
-        zipWatcher: { running: false, error: error.message },
-        waterLevelListener: { running: false, error: error.message }
+        supervisor: { running: false, pid: null, error: 'WORKER_PROBE_FAILED' },
+        zipWatcher: { running: false, pid: null, error: 'WORKER_PROBE_FAILED' },
+        waterLevelListener: { running: false, pid: null, error: 'WORKER_PROBE_FAILED' },
+        listenWorker: { running: false, pid: null, error: 'WORKER_PROBE_FAILED' }
       };
     }
   }
 
   async checkDatabase() {
+    const result = {
+      connected: false,
+      configDb: null
+    };
+
     try {
-      const result = await this.repository.pool.query('SELECT NOW()');
-      return {
-        connected: true,
-        timestamp: result.rows[0].now
-      };
+      const res = await this.repository.pool.query('SELECT NOW()');
+      result.connected = true;
+      result.timestamp = res.rows[0]?.now || null;
     } catch (error) {
-      return {
-        connected: false,
-        error: error.message
-      };
+      logger.error({ error }, 'TimescaleDB health probe failed');
+      result.error = 'TIMESCALE_UNAVAILABLE';
     }
+
+    if (this.configRepository && this.configRepository.pool) {
+      try {
+        const cfgRes = await this.configRepository.pool.query('SELECT NOW()');
+        result.configDb = {
+          connected: true,
+          timestamp: cfgRes.rows[0]?.now || null
+        };
+      } catch (error) {
+        logger.error({ error }, 'Config DB health probe failed');
+        result.configDb = {
+          connected: false,
+          error: 'CONFIG_DB_UNAVAILABLE'
+        };
+      }
+    }
+
+    return result;
   }
 
   async getSensorData(req, res) {
@@ -100,7 +123,17 @@ class HealthController {
         });
       }
 
-      const targetDate = new Date(date);
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+        return res.status(400).json({
+          error: 'Invalid date parameter'
+        });
+      }
+      const targetDate = new Date(`${date.trim()}T00:00:00.000Z`);
+      if (Number.isNaN(targetDate.getTime())) {
+        return res.status(400).json({
+          error: 'Invalid date parameter'
+        });
+      }
       const nextDate = new Date(targetDate);
       nextDate.setDate(nextDate.getDate() + 1);
 
@@ -137,7 +170,7 @@ class HealthController {
     } catch (error) {
       logger.error({ error }, 'Failed to fetch sensor data');
       res.status(500).json({
-        error: error.message
+        error: 'SENSOR_DATA_QUERY_FAILED'
       });
     }
   }

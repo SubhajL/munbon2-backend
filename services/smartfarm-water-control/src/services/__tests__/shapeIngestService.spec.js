@@ -1,5 +1,4 @@
 const { describe, it, expect, beforeEach } = require('@jest/globals');
-const fs = require('fs');
 
 let ShapeIngestService;
 

@@ -320,13 +320,14 @@ describe('handleSensorReading - averaging behavior', () => {
       new Error('Database error')
     );
 
-    await service.handleSensorReading({
+    const outcome = await service.handleSensorReading({
       sensorId: '00000001',
       value: 45.0,
       timestamp: new Date(),
       sensorType: 'moisture'
     });
 
+    expect(outcome).toMatchObject({ status: 'retryable_failed', code: 'TRANSIENT_DB_ERROR' });
     expect(mockLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({
         error: expect.any(Error)

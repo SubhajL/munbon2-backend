@@ -1,5 +1,3 @@
-const path = require('path');
-
 // Ensure minimal env so config module loads without throwing validation errors
 beforeAll(() => {
   process.env.TIMESCALE_HOST = 'localhost';

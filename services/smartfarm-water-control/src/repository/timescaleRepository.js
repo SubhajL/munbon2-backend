@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const logger = require('../utils/logger');
 
 // Helper: map layer -> column name for moisture
@@ -28,7 +29,7 @@ class TimescaleRepository {
       valueColumn = moistureColumnForLayer(layer);
     } else if (sensorType === 'water_level') {
       tableName = 'water_level_readings';
-      valueColumn = 'water_level_cm';
+      valueColumn = 'level_cm';
     } else {
       throw new Error(`Unknown sensor type: ${sensorType}`);
     }
@@ -90,7 +91,7 @@ class TimescaleRepository {
       valueColumn = moistureColumnForLayer(layer);
     } else if (sensorType === 'water_level') {
       tableName = 'water_level_readings';
-      valueColumn = 'water_level_cm';
+      valueColumn = 'level_cm';
     } else {
       throw new Error(`Unknown sensor type: ${sensorType}`);
     }
@@ -276,7 +277,7 @@ class TimescaleRepository {
     }
   }
 
-  // Update valve status
+  // Update valve status (throws on DB error so post-send bookkeeping failure holds delivery)
   async updateValveStatus(plotId, valveName, status, timestamp) {
     const query = `
       INSERT INTO ${this.schemas.control}.valve_status
@@ -288,7 +289,7 @@ class TimescaleRepository {
       await this.pool.query(query, [plotId, valveName, status, timestamp]);
     } catch (error) {
       logger.error({ error, plotId, status }, 'Failed to update valve status');
-      // Non-critical, don't throw
+      throw error;
     }
   }
 
@@ -801,12 +802,12 @@ class TimescaleRepository {
 
 // Get all fresh sensor readings for a given plot and sensor type
   // Returns array of {sensorId, value, timestamp}
-  async getFreshSensorReadingsForPlot(db, { plotId, sensorType, moistureLayer = 'surface' }) {
+  async getFreshSensorReadingsForPlot(db, { plotId, sensorType, moistureLayer = 'surface' }, sensorDb = db) {
     // Freshness window: water_level = 4 hours, moisture = 30 mins
     const freshnessWindowMs =
       sensorType === 'water_level' ? 4 * 60 * 60 * 1000 : 30 * 60 * 1000;
 
-    // Query sensor_plot_mapping to find all sensors mapped to this plot+type
+    // Query sensor_plot_mapping to find all sensors mapped to this plot+type (on config DB)
     const mappingQuery = `
       SELECT sensor_id
       FROM ${this.schemas.control}.sensor_plot_mapping
@@ -815,33 +816,43 @@ class TimescaleRepository {
 
     try {
       const mappingResult = await db.query(mappingQuery, [plotId, sensorType]);
-      const sensorIds = mappingResult.rows.map((row) => row.sensor_id);
+      const rawSensorIds = mappingResult.rows.map((row) => row.sensor_id);
 
-      if (sensorIds.length === 0) {
+      if (rawSensorIds.length === 0) {
         return [];
       }
 
-      // Get latest reading from timescale for each mapped sensor
+      const normalizedIds = rawSensorIds.map((id) => {
+        const match = String(id).match(/^\d{4}-(\d{4})$/);
+        return match ? match[1].padStart(8, '0') : id;
+      });
+      const sensorIds = Array.from(new Set([...rawSensorIds, ...normalizedIds]));
+
+      // Get latest reading from sensor DB per canonical sensor ID
       const tableName =
         sensorType === 'moisture' ? 'moisture_readings' : 'water_level_readings';
       const valueColumn =
         sensorType === 'moisture'
           ? moistureColumnForLayer(moistureLayer)
-          : 'water_level_cm';
+          : 'level_cm';
 
-      // Use DISTINCT ON to get latest reading per sensor
+      const canonicalExpr = 'CASE WHEN sensor_id ~ \'^\\d{4}-\\d{4}$\' THEN LPAD(SUBSTRING(sensor_id FROM \'^\\d{4}-(\\d{4})$\'), 8, \'0\') ELSE sensor_id END';
       const readingsQuery = `
-        SELECT DISTINCT ON (sensor_id)
+        SELECT DISTINCT ON (${canonicalExpr})
           sensor_id,
           ${valueColumn} as value,
           time as timestamp
         FROM ${tableName}
-        WHERE sensor_id = ANY($1)
-          AND time >= NOW() - INTERVAL '${freshnessWindowMs} milliseconds'
-        ORDER BY sensor_id, time DESC
+        WHERE (
+          sensor_id = ANY($1)
+          OR (${canonicalExpr}) = ANY($1)
+        )
+          AND time >= NOW() - ($2::bigint * INTERVAL '1 millisecond')
+          AND ${valueColumn} IS NOT NULL
+        ORDER BY ${canonicalExpr}, time DESC
       `;
 
-      const readingsResult = await db.query(readingsQuery, [sensorIds]);
+      const readingsResult = await sensorDb.query(readingsQuery, [sensorIds, freshnessWindowMs]);
 
       return readingsResult.rows.map((row) => ({
         sensorId: row.sensor_id,
@@ -1135,22 +1146,303 @@ class TimescaleRepository {
     }
   }
 
-  async deleteProcessedOutboxEntries(db, olderThanDate) {
+  async holdUnresolvedDeliveriesOnStartup(db, reasonCode = 'UNRESOLVED_IN_FLIGHT_RESTART') {
     const query = `
-      DELETE FROM ${this.schemas.control}.sensor_readings_outbox
-      WHERE processed_at IS NOT NULL
-        AND processed_at < $1
+      UPDATE ${this.schemas.control}.sensor_event_deliveries
+      SET
+        status = 'held',
+        error_code = $1,
+        updated_at = NOW()
+      WHERE status IN ('claimed', 'command_started')
+      RETURNING outbox_id
     `;
 
     try {
-      const result = await db.query(query, [olderThanDate]);
+      const result = await db.query(query, [reasonCode]);
       return result.rowCount || 0;
     } catch (error) {
+      logger.error({ error, reasonCode }, 'Failed to hold unresolved deliveries on startup');
+      throw error;
+    }
+  }
+
+  async claimOutboxBatch(
+    db,
+    limit = 100,
+    { workerId = 'smartfarm-worker', maxAttempts = 5, retryBackoffSeconds = 30 } = {}
+  ) {
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 1000));
+    const safeMaxAttempts = Math.max(1, Math.min(Number(maxAttempts) || 5, 100));
+    const safeBackoffSec = Math.max(0, Math.min(Number(retryBackoffSeconds) || 30, 3600));
+    const useClient = typeof db.connect === 'function';
+    const client = useClient ? await db.connect() : db;
+
+    try {
+      if (useClient) {
+        await client.query('BEGIN');
+      }
+
+      await client.query(
+        `
+          UPDATE ${this.schemas.control}.sensor_event_deliveries
+          SET status = 'held',
+              error_code = COALESCE(error_code, 'RETRY_LIMIT_EXCEEDED'),
+              updated_at = NOW()
+          WHERE status = 'retryable_failed'
+            AND attempt_count >= $1
+        `,
+        [safeMaxAttempts]
+      );
+
+      const selectQuery = `
+        SELECT
+          o.id,
+          o.sensor_id,
+          o.sensor_type,
+          o.value,
+          o.timestamp,
+          o.location_lat,
+          o.location_lng,
+          o.created_at
+        FROM ${this.schemas.control}.sensor_readings_outbox o
+        LEFT JOIN ${this.schemas.control}.sensor_event_deliveries d
+          ON d.outbox_id = o.id
+        WHERE o.processed_at IS NULL
+          AND (
+            d.outbox_id IS NULL
+            OR (
+              d.status = 'retryable_failed'
+              AND d.attempt_count < $2
+              AND d.updated_at <= NOW() - ($3::int * INTERVAL '1 second')
+            )
+          )
+        ORDER BY o.created_at ASC, o.id ASC
+        FOR UPDATE OF o SKIP LOCKED
+        LIMIT $1
+      `;
+
+      const candidatesResult = await client.query(selectQuery, [
+        safeLimit,
+        safeMaxAttempts,
+        safeBackoffSec
+      ]);
+      const candidates = candidatesResult.rows || [];
+
+      if (candidates.length === 0) {
+        if (useClient) await client.query('COMMIT');
+        return [];
+      }
+
+      const candidateIds = candidates.map((row) => row.id);
+      const attemptIds = candidates.map(() => crypto.randomUUID());
+
+      const claimQuery = `
+        WITH batch(outbox_id, attempt_id) AS (
+          SELECT UNNEST($1::int[]), UNNEST($2::uuid[])
+        )
+        INSERT INTO ${this.schemas.control}.sensor_event_deliveries
+          (outbox_id, attempt_id, status, error_code, attempt_count, claimed_by, updated_at)
+        SELECT b.outbox_id, b.attempt_id, 'claimed', NULL, 1, $3, NOW()
+        FROM batch b
+        ON CONFLICT (outbox_id) DO UPDATE
+          SET attempt_id = EXCLUDED.attempt_id,
+              status = 'claimed',
+              error_code = NULL,
+              attempt_count = ${this.schemas.control}.sensor_event_deliveries.attempt_count + 1,
+              claimed_by = EXCLUDED.claimed_by,
+              updated_at = NOW()
+          WHERE ${this.schemas.control}.sensor_event_deliveries.status = 'retryable_failed'
+        RETURNING outbox_id, attempt_id
+      `;
+
+      const claimedResult = await client.query(claimQuery, [
+        candidateIds,
+        attemptIds,
+        workerId
+      ]);
+
+      const attemptById = new Map(
+        (claimedResult.rows || []).map((row) => [row.outbox_id, row.attempt_id])
+      );
+
+      if (useClient) {
+        await client.query('COMMIT');
+      }
+
+      return candidates
+        .filter((row) => attemptById.has(row.id))
+        .map((row) => ({
+          id: row.id,
+          attemptId: attemptById.get(row.id),
+          sensorId: row.sensor_id,
+          sensorType: row.sensor_type,
+          value: parseFloat(row.value),
+          timestamp: row.timestamp,
+          locationLat: row.location_lat,
+          locationLng: row.location_lng,
+          createdAt: row.created_at
+        }));
+    } catch (error) {
+      if (useClient) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackErr) {
+          logger.debug({ error: rollbackErr }, 'Ignoring rollback error during claimOutboxBatch');
+        }
+      }
+      logger.error({ error, limit: safeLimit }, 'Failed to claim outbox batch');
+      throw error;
+    } finally {
+      if (useClient && typeof client.release === 'function') {
+        client.release();
+      }
+    }
+  }
+
+  async markCommandStarted(db, { outboxId, attemptId }) {
+    const query = `
+      UPDATE ${this.schemas.control}.sensor_event_deliveries
+      SET
+        status = 'command_started',
+        updated_at = NOW()
+      WHERE outbox_id = $1
+        AND attempt_id = $2
+        AND status = 'claimed'
+      RETURNING outbox_id
+    `;
+
+    try {
+      const result = await db.query(query, [outboxId, attemptId]);
+      if ((result.rowCount || 0) !== 1 && (!result.rows || result.rows.length !== 1)) {
+        throw new Error(`Unable to mark command_started for outbox_id=${outboxId}: attempt token mismatch or invalid state`);
+      }
+    } catch (error) {
+      logger.error({ error, outboxId }, 'Failed to mark delivery command_started');
+      throw error;
+    }
+  }
+
+  async recordDeliveryOutcome(
+    db,
+    { outboxId, attemptId, status, errorCode = null, processedAt = new Date() }
+  ) {
+    const normalizedStatus = status === 'processed' ? 'completed' : status;
+    const allowed = new Set(['completed', 'ignored', 'retryable_failed', 'held']);
+    if (!allowed.has(normalizedStatus)) {
+      throw new Error(`Invalid delivery outcome status: ${status}`);
+    }
+
+    const query = `
+      WITH updated AS (
+        UPDATE ${this.schemas.control}.sensor_event_deliveries
+        SET
+          status = $3,
+          error_code = $4,
+          updated_at = NOW()
+        WHERE outbox_id = $1
+          AND attempt_id = $2
+          AND status IN ('claimed', 'command_started')
+        RETURNING outbox_id, status
+      ),
+      marked AS (
+        UPDATE ${this.schemas.control}.sensor_readings_outbox o
+        SET processed_at = $5
+        FROM updated u
+        WHERE o.id = u.outbox_id
+          AND u.status IN ('completed', 'ignored')
+        RETURNING o.id
+      )
+      SELECT outbox_id, status FROM updated
+    `;
+
+    try {
+      const result = await db.query(query, [
+        outboxId,
+        attemptId,
+        normalizedStatus,
+        errorCode,
+        processedAt
+      ]);
+      if (!result.rows || result.rows.length !== 1) {
+        throw new Error(`Unable to record delivery outcome for outbox_id=${outboxId}: attempt token mismatch or invalid state`);
+      }
+      return result.rows[0];
+    } catch (error) {
+      logger.error(
+        { error, outboxId, status: normalizedStatus, errorCode },
+        'Failed to record outbox delivery outcome'
+      );
+      throw error;
+    }
+  }
+
+  async deleteProcessedOutboxEntries(db, olderThanDate) {
+    const useClient = typeof db.connect === 'function';
+    const client = useClient ? await db.connect() : db;
+
+    try {
+      if (useClient) {
+        await client.query('BEGIN');
+      }
+
+      const eligibleQuery = `
+        SELECT o.id
+        FROM ${this.schemas.control}.sensor_readings_outbox o
+        WHERE o.processed_at IS NOT NULL
+          AND o.processed_at < $1
+          AND NOT EXISTS (
+            SELECT 1
+            FROM ${this.schemas.control}.sensor_event_deliveries d
+            WHERE d.outbox_id = o.id
+              AND d.status NOT IN ('completed', 'ignored')
+          )
+        FOR UPDATE OF o SKIP LOCKED
+      `;
+      const eligibleResult = await client.query(eligibleQuery, [olderThanDate]);
+      const ids = (eligibleResult.rows || []).map((row) => row.id);
+      if (ids.length === 0) {
+        if (useClient) await client.query('COMMIT');
+        return 0;
+      }
+
+      await client.query(
+        `
+          DELETE FROM ${this.schemas.control}.sensor_event_deliveries
+          WHERE outbox_id = ANY($1::int[])
+            AND status IN ('completed', 'ignored')
+        `,
+        [ids]
+      );
+
+      const deleteOutboxResult = await client.query(
+        `
+          DELETE FROM ${this.schemas.control}.sensor_readings_outbox
+          WHERE id = ANY($1::int[])
+        `,
+        [ids]
+      );
+
+      if (useClient) {
+        await client.query('COMMIT');
+      }
+      return deleteOutboxResult.rowCount || 0;
+    } catch (error) {
+      if (useClient) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackErr) {
+          logger.debug({ error: rollbackErr }, 'Ignoring rollback error during deleteProcessedOutboxEntries');
+        }
+      }
       logger.error(
         { error, olderThanDate },
         'Failed to delete processed outbox entries'
       );
       throw error;
+    } finally {
+      if (useClient && typeof client.release === 'function') {
+        client.release();
+      }
     }
   }
 

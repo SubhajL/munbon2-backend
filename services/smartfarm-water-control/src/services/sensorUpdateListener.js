@@ -6,48 +6,74 @@ class SensorUpdateListener extends EventEmitter {
   constructor(connectionConfig, config = {}) {
     super();
     this.connectionConfig = connectionConfig;
+    this.clientFactory =
+      config.clientFactory || ((clientConfig) => new Client(clientConfig));
     this.client = null;
     this.isConnected = false;
     this.isStopped = false;
     this.reconnectDelay = config.reconnectDelay || 5000;
-    this.debounceWindow = config.debounceWindow || 5000;
+    this.debounceWindow = config.debounceWindow ?? 5000;
     this.heartbeatInterval = config.heartbeatInterval || 30000;
     this.recentNotifications = new Map();
     this.debounceTimeouts = new Map();
     this.heartbeatTimer = null;
+    this.reconnectTimeout = null;
   }
 
-  async start() {
+  async start(options = {}) {
     if (this.isConnected) {
       return;
     }
 
+    const fromReconnect = options && options.fromReconnect === true;
+    const preserveStopped = fromReconnect ? this.isStopped : false;
+    if (!fromReconnect) {
+      this.isStopped = false;
+    }
+
+    let client;
     try {
-      this.client = new Client({
+      client = this.clientFactory({
         ...this.connectionConfig,
         keepAlive: true,
         statement_timeout: 0,
         query_timeout: 0,
         application_name: 'smartfarm-water-control-listener'
       });
+      this.client = client;
 
-      await this.client.connect();
+      client.on('error', this.handleError.bind(this));
+
+      await client.connect();
+
+      if (!preserveStopped && this.isStopped) {
+        await this.cleanupClientAsync(client);
+        return;
+      }
+
       this.isConnected = true;
-      this.isStopped = false;
 
-      // Clear stale debounce entries on reconnect
       this.clearDebounceMap();
 
-      // Set session timeouts to 0 to prevent server-side disconnection
-      await this.client.query('SET idle_session_timeout = 0');
-      await this.client.query('SET idle_in_transaction_session_timeout = 0');
+      await client.query('SET idle_session_timeout = 0');
+      await client.query('SET idle_in_transaction_session_timeout = 0');
 
-      await this.client.query('LISTEN sensor_evaluation_needed');
+      if (!preserveStopped && this.isStopped) {
+        this.isConnected = false;
+        await this.cleanupClientAsync(client);
+        return;
+      }
 
-      this.client.on('notification', this.handleNotification.bind(this));
-      this.client.on('error', this.handleError.bind(this));
+      await client.query('LISTEN sensor_evaluation_needed');
 
-      // Start heartbeat to detect silent disconnections
+      if (!preserveStopped && this.isStopped) {
+        this.isConnected = false;
+        await this.cleanupClientAsync(client);
+        return;
+      }
+
+      client.on('notification', this.handleNotification.bind(this));
+
       this.startHeartbeat();
 
       logger.info(
@@ -56,7 +82,7 @@ class SensorUpdateListener extends EventEmitter {
     } catch (error) {
       logger.error({ error }, 'Failed to start sensor update listener');
       this.isConnected = false;
-      this.cleanupClient();
+      await this.cleanupClientAsync(client || this.client);
       throw error;
     }
   }
@@ -76,22 +102,27 @@ class SensorUpdateListener extends EventEmitter {
 
       const notificationKey = `${payload.sensor_id}-${payload.timestamp}`;
 
-      if (this.recentNotifications.has(notificationKey)) {
-        logger.debug(
-          { sensorId: payload.sensor_id },
-          'Debounced duplicate notification'
-        );
-        return;
+      if (this.debounceWindow > 0) {
+        if (this.recentNotifications.has(notificationKey)) {
+          logger.debug(
+            { sensorId: payload.sensor_id },
+            'Debounced duplicate notification'
+          );
+          return;
+        }
+
+        this.recentNotifications.set(notificationKey, Date.now());
+
+        const timeoutId = setTimeout(() => {
+          this.recentNotifications.delete(notificationKey);
+          this.debounceTimeouts.delete(notificationKey);
+        }, this.debounceWindow);
+        if (typeof timeoutId.unref === 'function') {
+          timeoutId.unref();
+        }
+
+        this.debounceTimeouts.set(notificationKey, timeoutId);
       }
-
-      this.recentNotifications.set(notificationKey, Date.now());
-
-      const timeoutId = setTimeout(() => {
-        this.recentNotifications.delete(notificationKey);
-        this.debounceTimeouts.delete(notificationKey);
-      }, this.debounceWindow);
-
-      this.debounceTimeouts.set(notificationKey, timeoutId);
 
       const event = {
         sensorId: payload.sensor_id,
@@ -125,36 +156,54 @@ class SensorUpdateListener extends EventEmitter {
     logger.error({ error }, 'Sensor update listener connection error');
     this.isConnected = false;
 
-    // Stop heartbeat
     this.stopHeartbeat();
-
-    // Cleanup failed client before reconnecting
     this.cleanupClient();
 
     if (!this.isStopped) {
       this.scheduleReconnect();
     }
 
-    // Emit error after scheduling reconnect to avoid unhandled errors in tests
     this.emit('error', error);
   }
 
   cleanupClient() {
-    if (this.client) {
+    const client = this.client;
+    this.client = null;
+    if (client) {
       try {
-        this.client.removeAllListeners();
-        this.client.end();
+        client.removeAllListeners();
+        const maybePromise = client.end();
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch((error) => {
+            logger.debug({ error }, 'Error during async client cleanup');
+          });
+        }
       } catch (error) {
-        // Ignore cleanup errors
         logger.debug({ error }, 'Error during client cleanup');
-      } finally {
-        this.client = null;
       }
     }
   }
 
+  async cleanupClientAsync(targetClient = null) {
+    const client = targetClient || this.client;
+    if (client === this.client) {
+      this.client = null;
+    }
+    if (!client) {
+      return;
+    }
+    try {
+      client.removeAllListeners();
+      if (typeof client.on === 'function') {
+        client.on('error', () => {});
+      }
+      await client.end();
+    } catch (error) {
+      logger.debug({ error }, 'Error during client cleanup');
+    }
+  }
+
   clearDebounceMap() {
-    // Clear all pending debounce timeouts
     for (const timeoutId of this.debounceTimeouts.values()) {
       clearTimeout(timeoutId);
     }
@@ -163,7 +212,7 @@ class SensorUpdateListener extends EventEmitter {
   }
 
   startHeartbeat() {
-    // Periodically ping DB to detect silent disconnections
+    this.stopHeartbeat();
     this.heartbeatTimer = setInterval(async () => {
       if (!this.client || !this.isConnected) {
         return;
@@ -187,17 +236,25 @@ class SensorUpdateListener extends EventEmitter {
   }
 
   scheduleReconnect() {
+    if (this.isStopped || this.reconnectTimeout) {
+      return;
+    }
+
     logger.info(
       { delay: this.reconnectDelay },
       'Scheduling reconnection attempt'
     );
 
     this.reconnectTimeout = setTimeout(async () => {
+      this.reconnectTimeout = null;
       if (!this.isStopped) {
         try {
-          await this.start();
+          await this.start({ fromReconnect: true });
         } catch (error) {
           logger.error({ error }, 'Reconnection attempt failed');
+          if (!this.isStopped) {
+            this.scheduleReconnect();
+          }
         }
       }
     }, this.reconnectDelay);
@@ -211,24 +268,24 @@ class SensorUpdateListener extends EventEmitter {
       this.reconnectTimeout = null;
     }
 
-    // Stop heartbeat
     this.stopHeartbeat();
-
-    // Clear all debounce timeouts
     this.clearDebounceMap();
 
-    if (this.client && this.isConnected) {
+    const client = this.client;
+    const wasConnected = this.isConnected;
+    this.client = null;
+    this.isConnected = false;
+
+    if (client) {
       try {
-        await this.client.query('UNLISTEN sensor_evaluation_needed');
-        this.client.removeAllListeners();
-        this.client.end();
-        logger.info('Sensor update listener stopped');
+        if (wasConnected) {
+          await client.query('UNLISTEN sensor_evaluation_needed');
+        }
       } catch (error) {
-        logger.error({ error }, 'Error stopping sensor update listener');
-      } finally {
-        this.client = null;
-        this.isConnected = false;
+        logger.error({ error }, 'Error unlistening sensor update listener');
       }
+      await this.cleanupClientAsync(client);
+      logger.info('Sensor update listener stopped');
     }
   }
 }

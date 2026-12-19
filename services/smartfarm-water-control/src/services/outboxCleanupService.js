@@ -10,7 +10,7 @@ class OutboxCleanupService {
     this.retentionDays = retentionDays;
     this.cleanupIntervalHours = cleanupIntervalHours;
     this.logger = logger;
-    this.pool = pool;
+    this.pool = pool || (repository && repository.pool) || null;
     this.cleanupTimer = null;
     this.isStopped = false;
   }

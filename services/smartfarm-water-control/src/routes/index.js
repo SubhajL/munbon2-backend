@@ -1,9 +1,16 @@
 const express = require('express');
-const router = express.Router();
 const logger = require('../utils/logger');
 const { HealthController } = require('../controllers/healthController');
+const {
+  OUTCOME_CODES,
+  ValveCommandDisabledError,
+  ValveCommandUncertainError,
+  PostSendBookkeepingError,
+  PreSendValidationError
+} = require('../services/sensorDeliveryOutcome');
 
 module.exports = (controller, services) => {
+  const router = express.Router();
   const healthController = new HealthController(services);
   // Health check with full system status
   router.get('/health', healthController.checkHealth.bind(healthController));
@@ -165,7 +172,7 @@ module.exports = (controller, services) => {
   router.post('/plots/:plotId/valve', async (req, res) => {
     try {
       const { plotId } = req.params;
-      const { action, reason = 'Manual control' } = req.body;
+      const { action, reason = 'Manual control' } = req.body || {};
 
       if (!['ON', 'OFF'].includes(action)) {
         return res.status(400).json({
@@ -182,14 +189,21 @@ module.exports = (controller, services) => {
         reason
       );
 
-      // Track manual irrigation
+      // Track manual irrigation only after command succeeds
+      const plotConfig = controller.config.plots.find(
+        (p) => p.plotId === plotId
+      );
+      const valveName =
+        plotConfig?.valveName ||
+        (controller.valveCommand.valveMapping
+          ? controller.valveCommand.valveMapping.get(plotId)
+          : undefined) ||
+        'UNKNOWN';
+
       if (action === 'ON') {
-        const plotConfig = controller.config.plots.find(
-          (p) => p.plotId === plotId
-        );
         controller.waterBalance.startIrrigation(
           plotId,
-          plotConfig.valveName,
+          valveName,
           'MANUAL',
           0
         );
@@ -206,9 +220,49 @@ module.exports = (controller, services) => {
         { error, plotId: req.params.plotId },
         'Failed to control valve'
       );
+      if (
+        error instanceof ValveCommandDisabledError ||
+        error.code === OUTCOME_CODES.VALVE_COMMANDS_DISABLED
+      ) {
+        return res.status(503).json({
+          success: false,
+          code: OUTCOME_CODES.VALVE_COMMANDS_DISABLED,
+          error: 'Valve commands are disabled'
+        });
+      }
+      if (
+        error instanceof ValveCommandUncertainError ||
+        error.code === OUTCOME_CODES.VALVE_COMMAND_UNCERTAIN
+      ) {
+        return res.status(502).json({
+          success: false,
+          code: OUTCOME_CODES.VALVE_COMMAND_UNCERTAIN,
+          error: 'Valve command outcome is uncertain; held for reconciliation'
+        });
+      }
+      if (
+        error instanceof PostSendBookkeepingError ||
+        error.code === OUTCOME_CODES.POST_SEND_BOOKKEEPING_FAILED
+      ) {
+        return res.status(502).json({
+          success: false,
+          code: OUTCOME_CODES.POST_SEND_BOOKKEEPING_FAILED,
+          error: 'Valve command sent but status bookkeeping failed; held for reconciliation'
+        });
+      }
+      if (
+        error instanceof PreSendValidationError ||
+        error.code === OUTCOME_CODES.PRE_SEND_VALIDATION_FAILED
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: OUTCOME_CODES.PRE_SEND_VALIDATION_FAILED,
+          error: 'Valve command validation failed'
+        });
+      }
       res.status(500).json({
         success: false,
-        error: error.message
+        error: 'VALVE_CONTROL_FAILED'
       });
     }
   });
