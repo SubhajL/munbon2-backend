@@ -4,6 +4,7 @@ import type { Proc } from 'pm2';
 
 // Mock pm2 module
 jest.mock('pm2', () => ({
+  __esModule: true,
   default: {
     connect: jest.fn((cb) => cb(null)),
     list: jest.fn(),
@@ -23,7 +24,7 @@ import {
   calculateUptime
 } from '../../src/services/service-manager.service';
 
-describe.skip('service-manager.service', () => {
+describe('service-manager.service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });

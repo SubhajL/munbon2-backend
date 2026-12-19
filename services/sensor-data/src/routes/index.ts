@@ -8,6 +8,7 @@ import { createMoistureRoutes } from './moisture.routes';
 import { createExternalRoutes } from './external.routes';
 import { createServiceManagementRoutes } from './service-management.routes';
 import type { SmartFarmRepositoryLike } from '../repository/smartfarm.repository';
+import { isAuthorizedAdminRequest } from '../utils/admin-auth';
 
 interface RouteOptions {
   sensorDataService: SensorDataService;
@@ -54,7 +55,7 @@ export function setupRoutes(app: Express, options: RouteOptions): void {
       
       // Debug logging removed for production
       
-      if (!validTokens[token]) {
+      if (!validTokens.has(token)) {
         res.status(401).json({ error: 'Invalid token' });
         return;
       }
@@ -76,12 +77,12 @@ export function setupRoutes(app: Express, options: RouteOptions): void {
     const token = req.params.token;
     const validTokens = getValidTokens();
     
-    if (!validTokens[token]) {
+    if (!validTokens.has(token)) {
       res.status(401).json({ error: 'Invalid token' });
       return;
     }
 
-    const sharedKeys = req.query.sharedKeys as string;
+    const rawSharedKeys = req.query.sharedKeys;
     
     const configs: Record<string, any> = {
       interval: {
@@ -101,7 +102,11 @@ export function setupRoutes(app: Express, options: RouteOptions): void {
       }
     };
     
-    const response = sharedKeys ? configs[sharedKeys] || {} : configs;
+    const response = rawSharedKeys === undefined
+      ? configs
+      : (typeof rawSharedKeys === 'string' && Object.prototype.hasOwnProperty.call(configs, rawSharedKeys)
+        ? configs[rawSharedKeys]
+        : {});
     res.json(response);
   });
 
@@ -177,15 +182,14 @@ export function setupRoutes(app: Express, options: RouteOptions): void {
   // Direct query endpoint (for development/debugging)
   app.post('/api/v1/admin/query', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      // Check for admin auth
-      const adminToken = req.headers['x-admin-token'];
-      if (adminToken !== process.env.ADMIN_TOKEN) {
+      // Fail-closed constant-time admin auth
+      if (!isAuthorizedAdminRequest(req)) {
         res.status(401).json({ error: 'Unauthorized' });
         return;
       }
 
-      const { query, params } = req.body;
-      if (!query) {
+      const { query, params } = req.body || {};
+      if (typeof query !== 'string' || !query.trim()) {
         res.status(400).json({ error: 'Query is required' });
         return;
       }
@@ -230,14 +234,16 @@ export function setupRoutes(app: Express, options: RouteOptions): void {
   });
 }
 
-function getValidTokens(): Record<string, string> {
-  const tokens: Record<string, string> = {};
+function getValidTokens(): Map<string, string> {
+  const tokens = new Map<string, string>();
   const tokenEnv = process.env.VALID_TOKENS || '';
   
   tokenEnv.split(',').forEach(pair => {
-    const [token, name] = pair.split(':');
-    if (token && name) {
-      tokens[token.trim()] = name.trim();
+    const [rawKey, rawName] = pair.split(':');
+    const keyPart = rawKey?.trim();
+    const name = rawName?.trim();
+    if (keyPart && name) {
+      tokens.set(keyPart, name);
     }
   });
   

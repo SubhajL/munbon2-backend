@@ -1,4 +1,5 @@
 import { Pool, PoolConfig } from 'pg';
+import { assertSafeSqlIdentifier } from '../utils/sql-validation';
 
 export type PlotThresholds = {
   moistureLower: number | null;
@@ -32,7 +33,7 @@ export class SmartFarmRepository implements SmartFarmRepositoryLike {
 
   async getPlotMappingsBySensorIds(sensorIds: string[]): Promise<Record<string, string>> {
     if (sensorIds.length === 0) return {};
-    const schema = process.env.CONFIG_DB_SCHEMA || 'water_control_smartfarm';
+    const schema = assertSafeSqlIdentifier(process.env.CONFIG_DB_SCHEMA || 'water_control_smartfarm', 'CONFIG_DB_SCHEMA');
     // Heuristic: some moisture IDs are in the form '0001-0001' but the mapping uses a
     // zero-padded numeric like '00000001'. For such IDs, try a normalized variant.
     const normalized: string[] = [];
@@ -62,7 +63,7 @@ export class SmartFarmRepository implements SmartFarmRepositoryLike {
 
   async getThresholdsByPlotIds(plotIds: string[]): Promise<Record<string, PlotThresholds>> {
     if (plotIds.length === 0) return {};
-    const schema = process.env.CONFIG_DB_SCHEMA || 'water_control_smartfarm';
+    const schema = assertSafeSqlIdentifier(process.env.CONFIG_DB_SCHEMA || 'water_control_smartfarm', 'CONFIG_DB_SCHEMA');
     const result = await this.pool.query(
       `SELECT plot_id, moisture_lower_threshold, moisture_upper_threshold, water_level_lower_threshold, water_level_upper_threshold
        FROM ${schema}.control_thresholds

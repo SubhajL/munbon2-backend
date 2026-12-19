@@ -10,7 +10,7 @@ export function buildRepositoryFromEnv(env: NodeJS.ProcessEnv): TimescaleReposit
     user: env.TIMESCALE_USER || 'postgres',
     password: env.TIMESCALE_PASSWORD || '',
   };
-  const pool = createTimescalePool(config);
+  createTimescalePool(config);
   // TimescaleRepository accepts PoolConfig, but internally builds a Pool itself.
   // To reuse our singleton pool, we pass the same config; the repository will create
   // its own Pool. This is acceptable for Lambda since the module is cached per warm instance.

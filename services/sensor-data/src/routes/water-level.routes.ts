@@ -5,6 +5,20 @@ import { WaterLevelChartDataService } from '../services/water-level-chart-data.s
 import { WaterLevelChartFormatter } from '../transformers/water-level-chart-formatter';
 import type { SmartFarmRepositoryLike } from '../repository/smartfarm.repository';
 import { isValidPeriod } from '../utils/time-period.utils';
+import {
+  InvalidQueryParameterError,
+  resolveAllowlistedColumn,
+  resolveSortOrder,
+  resolveTimeBucketInterval,
+} from '../utils/sql-validation';
+
+const WATER_LEVEL_AGGREGATIONS: ReadonlyMap<string, string> = new Map<string, string>([
+  ['avg', 'AVG(level_cm)'],
+  ['min', 'MIN(level_cm)'],
+  ['max', 'MAX(level_cm)'],
+  ['sum', 'SUM(level_cm)'],
+  ['count', 'COUNT(*)'],
+]);
 
 interface WaterLevelRoutesOptions {
   repository: TimescaleRepository;
@@ -30,6 +44,7 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
         sortOrder = 'desc'
       } = req.query;
 
+      const safeSortOrder = resolveSortOrder(sortOrder, 'DESC');
       const offset = (parseInt(page as string) - 1) * parseInt(limit as string);
       const startTime = new Date(start as string || Date.now() - 24 * 60 * 60 * 1000);
       const endTime = new Date(end as string || Date.now());
@@ -67,7 +82,7 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
         FROM water_level_readings w
         LEFT JOIN sensor_registry s ON w.sensor_id = s.sensor_id
         WHERE ${whereConditions.join(' AND ')}
-        ORDER BY time ${sortOrder}
+        ORDER BY time ${safeSortOrder}
         LIMIT $${paramIndex} OFFSET $${paramIndex + 1};
       `;
 
@@ -114,6 +129,10 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
         }
       });
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get water level readings');
       next(error);
     }
@@ -130,27 +149,25 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
         aggregation = 'avg'
       } = req.query;
 
+      const safeInterval = resolveTimeBucketInterval(interval, '1h');
+      const aggFunc = resolveAllowlistedColumn(
+        aggregation,
+        WATER_LEVEL_AGGREGATIONS,
+        'avg',
+        'aggregation'
+      );
+
       const startTime = new Date(start as string || Date.now() - 7 * 24 * 60 * 60 * 1000);
       const endTime = new Date(end as string || Date.now());
 
       let whereConditions = ['time >= $2', 'time <= $3'];
-      let params: any[] = [interval, startTime, endTime];
+      let params: any[] = [safeInterval, startTime, endTime];
       let paramIndex = 4;
 
       if (sensorId) {
         whereConditions.push(`sensor_id = $${paramIndex}`);
         params.push(sensorId);
       }
-
-      const aggregationFunctions: Record<string, string> = {
-        avg: 'AVG(level_cm)',
-        min: 'MIN(level_cm)',
-        max: 'MAX(level_cm)',
-        sum: 'SUM(level_cm)',
-        count: 'COUNT(*)'
-      };
-
-      const aggFunc = aggregationFunctions[aggregation as string] || 'AVG(level_cm)';
 
       const query = `
         SELECT 
@@ -173,8 +190,8 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
 
       res.json({
         aggregation: {
-          method: aggregation as string,
-          interval: interval as string
+          method: typeof aggregation === 'string' ? aggregation : 'avg',
+          interval: safeInterval
         },
         timeRange: {
           start: startTime,
@@ -195,6 +212,10 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
         }))
       });
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get aggregated water level data');
       next(error);
     }
@@ -300,6 +321,7 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
         return;
       }
 
+      const safeInterval = resolveTimeBucketInterval(interval, '1h');
       const sensorIdArray = (sensorIds as string).split(',');
       const startTime = new Date(start as string || Date.now() - 24 * 60 * 60 * 1000);
       const endTime = new Date(end as string || Date.now());
@@ -321,7 +343,7 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
       `;
 
       const result = await repository.query(query, [
-        interval,
+        safeInterval,
         sensorIdArray,
         startTime,
         endTime
@@ -352,11 +374,15 @@ export function createWaterLevelRoutes(options: WaterLevelRoutesOptions): Router
           start: startTime,
           end: endTime
         },
-        interval: interval as string,
+        interval: safeInterval,
         sensorIds: sensorIdArray,
         data: Array.from(dataByTime.values())
       });
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get water level comparison');
       next(error);
     }

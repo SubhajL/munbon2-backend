@@ -1,6 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { Logger } from 'pino';
 import { TimescaleRepository } from '../repository/timescale.repository';
+import {
+  InvalidQueryParameterError,
+  resolveTimeBucketInterval,
+} from '../utils/sql-validation';
 
 interface ExternalRoutesOptions {
   repository: TimescaleRepository;
@@ -128,11 +132,12 @@ export function createExternalRoutes(options: ExternalRoutesOptions): Router {
         return;
       }
 
+      const safeInterval = resolveTimeBucketInterval(interval, '1h');
       const startTime = new Date(start as string || Date.now() - 7 * 24 * 60 * 60 * 1000);
       const endTime = new Date(end as string || Date.now());
 
       let whereConditions = ['time >= $2', 'time <= $3'];
-      const params: any[] = [interval, startTime, endTime];
+      const params: any[] = [safeInterval, startTime, endTime];
       let paramIndex = 4;
 
       if (sensorId) {
@@ -190,7 +195,7 @@ export function createExternalRoutes(options: ExternalRoutesOptions): Router {
             end: endTime.toISOString()
           },
           aggregation: {
-            interval: interval as string,
+            interval: safeInterval,
             method: 'average'
           },
           totalRecords: result.rows.length
@@ -229,6 +234,10 @@ export function createExternalRoutes(options: ExternalRoutesOptions): Router {
         res.json(responseData);
       }
     } catch (error) {
+      if (error instanceof InvalidQueryParameterError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
       logger.error({ error }, 'Failed to get RID-MS readings');
       next(error);
     }

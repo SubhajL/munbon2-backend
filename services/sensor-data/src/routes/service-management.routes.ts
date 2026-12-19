@@ -6,6 +6,7 @@ import {
   startService,
   stopService
 } from '../services/service-manager.service';
+import { isAuthorizedAdminRequest } from '../utils/admin-auth';
 
 interface ServiceManagementRoutesOptions {
   repository: TimescaleRepository;
@@ -68,8 +69,7 @@ export function createServiceManagementRoutes(opts: ServiceManagementRoutesOptio
 
   // Admin: smoothing params (GET)
   router.get('/admin/smoothing/params', async (req: Request, res: Response) => {
-    const admin = req.headers['x-admin-token'];
-    if (admin !== process.env.ADMIN_TOKEN) {
+    if (!isAuthorizedAdminRequest(req)) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
@@ -90,8 +90,7 @@ export function createServiceManagementRoutes(opts: ServiceManagementRoutesOptio
 
   // Admin: smoothing params (POST upsert)
   router.post('/admin/smoothing/params', async (req: Request, res: Response) => {
-    const admin = req.headers['x-admin-token'];
-    if (admin !== process.env.ADMIN_TOKEN) {
+    if (!isAuthorizedAdminRequest(req)) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }

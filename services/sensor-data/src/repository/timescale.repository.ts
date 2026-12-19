@@ -8,6 +8,10 @@ import {
   SensorType
 } from '../models/sensor.model';
 import { toUTCTimestamp } from '../utils/timezone-fix';
+import {
+  assertSafeSqlIdentifier,
+  resolveTimeBucketInterval,
+} from '../utils/sql-validation';
 
 export class TimescaleRepository {
   private pool: Pool;
@@ -53,7 +57,7 @@ export class TimescaleRepository {
     this.pool = new Pool(this.config);
 
     // Ensure we query the intended schema first if provided
-    const schema = process.env.TIMESCALE_SCHEMA || 'public';
+    const schema = assertSafeSqlIdentifier(process.env.TIMESCALE_SCHEMA || 'public', 'TIMESCALE_SCHEMA');
     this.pool.on('connect', (client) => {
       client.query(`SET search_path TO ${schema}, public`).catch(() => {
         // ignore if schema does not exist; queries will hit public
@@ -268,23 +272,84 @@ export class TimescaleRepository {
       CREATE INDEX IF NOT EXISTS idx_location_history_lng 
       ON sensor_location_history (location_lng);
     `);
+
+    await this.ensureIdempotentIndexesWithClient(client);
+  }
+
+  private async ensureIdempotentIndexesWithClient(client: Client): Promise<void> {
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_sensor_readings_sensor_time
+      ON sensor_readings (sensor_id, time);
+    `);
+
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_water_level_readings_sensor_time
+      ON water_level_readings (sensor_id, time);
+    `);
+
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_moisture_readings_sensor_time
+      ON moisture_readings (sensor_id, time);
+    `);
+
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_sensor_location_history_sensor_time
+      ON sensor_location_history (sensor_id, time);
+    `);
+  }
+
+  async ensureIdempotentIndexes(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await this.ensureIdempotentIndexesWithClient(client as any);
+    } finally {
+      client.release();
+    }
+  }
+
+  async verifyIdempotentIndexes(): Promise<void> {
+    const requiredIndexes = [
+      'uq_sensor_readings_sensor_time',
+      'uq_water_level_readings_sensor_time',
+      'uq_moisture_readings_sensor_time',
+      'uq_sensor_location_history_sensor_time',
+    ];
+    const result = await this.pool.query(
+      `
+        SELECT indexname
+        FROM pg_indexes
+        WHERE schemaname = current_schema()
+          AND indexname = ANY($1::text[]);
+      `,
+      [requiredIndexes]
+    );
+    const present = new Set<string>(
+      (result?.rows || []).map((row: { indexname?: string }) => String(row.indexname))
+    );
+    const missing = requiredIndexes.filter((name) => !present.has(name));
+    if (missing.length > 0) {
+      throw new Error(
+        `Missing required unique indexes (${missing.join(', ')}); apply sql/migrations/0001_idempotent_reading_unique_indexes.up.sql before enabling dual-write`
+      );
+    }
   }
 
   async saveSensorReading(reading: SensorReading): Promise<void> {
     const query = `
       INSERT INTO sensor_readings (time, sensor_id, sensor_type, location_lat, location_lng, value, metadata, quality_score)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      ON CONFLICT (sensor_id, time) DO NOTHING;
     `;
     
     await this.pool.query(query, [
       toUTCTimestamp(reading.timestamp),  // Convert to UTC timestamp string
       reading.sensorId,
       reading.sensorType,
-      reading.location?.lat || null,
-      reading.location?.lng || null,
+      reading.location?.lat ?? null,
+      reading.location?.lng ?? null,
       reading.data || {},
       reading.metadata || {},
-      reading.qualityScore || 0.95
+      reading.qualityScore ?? 0.95
     ]);
   }
 
@@ -292,18 +357,19 @@ export class TimescaleRepository {
     const query = `
       INSERT INTO water_level_readings 
       (time, sensor_id, location_lat, location_lng, level_cm, voltage, rssi, temperature, quality_score)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      ON CONFLICT (sensor_id, time) DO NOTHING;
     `;
     
     await this.pool.query(query, [
       toUTCTimestamp(reading.timestamp),  // Convert to UTC timestamp string
       reading.sensorId,
-      reading.location?.lat || null,
-      reading.location?.lng || null,
+      reading.location?.lat ?? null,
+      reading.location?.lng ?? null,
       reading.levelCm,
-      reading.voltage,
-      reading.rssi,
-      reading.temperature,
+      reading.voltage ?? null,
+      reading.rssi ?? null,
+      reading.temperature ?? null,
       reading.qualityScore
     ]);
   }
@@ -314,22 +380,23 @@ export class TimescaleRepository {
       (time, sensor_id, location_lat, location_lng, moisture_surface_pct, moisture_deep_pct,
        temp_surface_c, temp_deep_c, ambient_humidity_pct, ambient_temp_c,
        flood_status, voltage, quality_score)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      ON CONFLICT (sensor_id, time) DO NOTHING;
     `;
     
     await this.pool.query(query, [
       toUTCTimestamp(reading.timestamp),  // Convert to UTC timestamp string
       reading.sensorId,
-      reading.location?.lat || null,
-      reading.location?.lng || null,
+      reading.location?.lat ?? null,
+      reading.location?.lng ?? null,
       reading.moistureSurfacePct,
       reading.moistureDeepPct,
-      reading.tempSurfaceC,
-      reading.tempDeepC,
-      reading.ambientHumidityPct,
-      reading.ambientTempC,
-      reading.floodStatus,
-      reading.voltage,
+      reading.tempSurfaceC ?? null,
+      reading.tempDeepC ?? null,
+      reading.ambientHumidityPct ?? null,
+      reading.ambientTempC ?? null,
+      reading.floodStatus ?? null,
+      reading.voltage ?? null,
       reading.qualityScore
     ]);
   }
@@ -337,13 +404,13 @@ export class TimescaleRepository {
   async updateSensorRegistry(sensor: Partial<SensorRegistry>): Promise<void> {
     const query = `
       INSERT INTO sensor_registry (sensor_id, sensor_type, manufacturer, location_lat, location_lng, last_seen, metadata)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamp, CURRENT_TIMESTAMP), $7)
       ON CONFLICT (sensor_id) 
       DO UPDATE SET 
-        location_lat = $4,
-        location_lng = $5,
-        last_seen = $6,
-        metadata = sensor_registry.metadata || $7,
+        location_lat = COALESCE(EXCLUDED.location_lat, sensor_registry.location_lat),
+        location_lng = COALESCE(EXCLUDED.location_lng, sensor_registry.location_lng),
+        last_seen = GREATEST(sensor_registry.last_seen, EXCLUDED.last_seen),
+        metadata = COALESCE(sensor_registry.metadata, '{}'::jsonb) || COALESCE(EXCLUDED.metadata, '{}'::jsonb),
         updated_at = CURRENT_TIMESTAMP;
     `;
     
@@ -351,8 +418,8 @@ export class TimescaleRepository {
       sensor.sensorId,
       sensor.sensorType,
       sensor.manufacturer || (sensor.sensorType === SensorType.WATER_LEVEL ? 'RID-R' : 'M2M'),
-      sensor.currentLocation?.lat || null,
-      sensor.currentLocation?.lng || null,
+      sensor.currentLocation?.lat ?? null,
+      sensor.currentLocation?.lng ?? null,
       sensor.lastSeen ? toUTCTimestamp(sensor.lastSeen) : null,  // Convert to UTC timestamp string
       sensor.metadata || {}
     ]);
@@ -361,16 +428,17 @@ export class TimescaleRepository {
   async addLocationHistory(history: SensorLocationHistory): Promise<void> {
     const query = `
       INSERT INTO sensor_location_history (sensor_id, time, location_lat, location_lng, accuracy, reason)
-      VALUES ($1, $2, $3, $4, $5, $6);
+      VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (sensor_id, time) DO NOTHING;
     `;
     
     await this.pool.query(query, [
       history.sensorId,
-      history.timestamp,
+      toUTCTimestamp(history.timestamp),
       history.location.lat,
       history.location.lng,
-      history.accuracy,
-      history.reason
+      history.accuracy ?? null,
+      history.reason ?? null
     ]);
   }
 
@@ -381,12 +449,15 @@ export class TimescaleRepository {
     aggregation?: string
   ): Promise<any[]> {
     let query: string;
+    const params: any[] = [sensorId, startTime, endTime];
     
     if (aggregation) {
+      const safeInterval = resolveTimeBucketInterval(aggregation);
+      params.push(safeInterval);
       // Time-based aggregation
       query = `
         SELECT 
-          time_bucket('${aggregation}', time) AS bucket,
+          time_bucket($4::interval, time) AS bucket,
           sensor_id,
           sensor_type,
           AVG((value->>'level')::numeric) as avg_value,
@@ -411,7 +482,7 @@ export class TimescaleRepository {
       `;
     }
     
-    const result = await this.pool.query(query, [sensorId, startTime, endTime]);
+    const result = await this.pool.query(query, params);
     return result.rows;
   }
 
