@@ -13,6 +13,7 @@ REGISTER = ROOT / "docs/development/DEVELOPMENT_COMPLETION_REGISTER.md"
 INDEX = ROOT / "docs/development/PLAN_SUPERSESSION_INDEX.md"
 BACKEND = "99a00692a3343c1207f0c6eb616beb780651b9e7"
 ACCEPTED_BACKEND = "a26c0fd000b0b6da443135ffeadb992eded8fb5b"
+ACCEPTED_RC_BACKEND = "deb416afb5b5ba72fd05d3839bafe7fd78b45dbb"
 FRONTEND = "067b3e22401854f8c6d6db42dc0c5c1872fca6f8"
 WORK_IDS = {
     "P01",
@@ -110,7 +111,12 @@ SOURCE_STATES = {
     "not-applicable",
 }
 LOCAL_STATES = {"pending", "historical-pass", "local-gates-passed", "not-applicable"}
-RUNTIME_STATES = {"not-reverified", "historical-accepted", "not-applicable"}
+RUNTIME_STATES = {
+    "not-reverified",
+    "historical-accepted",
+    "local-rc-accepted",
+    "not-applicable",
+}
 NEW_PATHS = (
     "docs/development/DEVELOPMENT_COMPLETION_REGISTER.md",
     "docs/development/PLAN_SUPERSESSION_INDEX.md",
@@ -167,7 +173,7 @@ def load_completion_register(body: str | None = None) -> dict:
 
 
 def validate_evidence_references(records: dict, root: Path = ROOT) -> None:
-    for record in records.values():
+    for record_id, record in records.items():
         evidence = record["evidence_record"]
         refs = re.findall(
             r"`(repo|frontend|local|external):([^`]+)`", evidence["Source refs"]
@@ -189,9 +195,24 @@ def validate_evidence_references(records: dict, root: Path = ROOT) -> None:
             kind in {"repo", "frontend"} for kind, _ in refs
         ):
             raise ValueError("source-complete needs source evidence")
+        if record["Runtime"] == "local-rc-accepted":
+            if (
+                record_id != "LOCAL-RC-1"
+                or record["Family"] != "local-rc"
+                or record["Local"] != "local-gates-passed"
+                or record["Production"] != "unaccepted"
+                or evidence["Origin"] != "exact-sha-local-rc"
+                or evidence["Candidate"]
+                != f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
+            ):
+                raise ValueError("runtime acceptance cannot transfer candidate/family")
         if record["Runtime"] == "historical-accepted":
-            if record["Family"] != "local-rc" or evidence["Candidate"] != (
-                f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
+            if (
+                record_id != "LOCAL-RC-1"
+                or record["Family"] != "local-rc"
+                or record["Production"] != "unaccepted"
+                or evidence["Candidate"]
+                != f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
             ):
                 raise ValueError("runtime acceptance cannot transfer candidate/family")
         if record["Local"] == "historical-pass" and evidence["Origin"] not in {
@@ -234,6 +255,11 @@ def test_source_and_activation_states_are_distinct():
         assert records[record_id]["Source"] == "source-complete"
         assert records[record_id]["Production"] == "unaccepted"
         assert records[record_id]["Runtime"] == "not-reverified"
+    assert {
+        rid
+        for rid, record in records.items()
+        if record["Runtime"] in {"local-rc-accepted", "historical-accepted"}
+    } == {"LOCAL-RC-1"}
     assert all(record["Production"] != "activated" for record in records.values())
 
 
@@ -301,7 +327,9 @@ def test_completed_control_plan_items_reference_existing_wiring():
 def test_historical_campaign_and_rc_remain_separate():
     records = load_completion_register()
     assert records["LOCAL-RC-1"]["Family"] == "local-rc"
-    assert records["LOCAL-RC-1"]["Runtime"] == "historical-accepted"
+    assert records["LOCAL-RC-1"]["Runtime"] == "local-rc-accepted"
+    assert "later code SHAs" not in records["LOCAL-RC-1"]["Disposition"]
+    assert "any later SHA" in records["LOCAL-RC-1"]["Disposition"]
     assert records["HIST-CAMPAIGN"]["Family"] == "frozen-campaign"
     body = REGISTER.read_text()
     for token in (
@@ -311,6 +339,7 @@ def test_historical_campaign_and_rc_remain_separate():
         "9 passed",
         BACKEND,
         ACCEPTED_BACKEND,
+        ACCEPTED_RC_BACKEND,
         FRONTEND,
     ):
         assert token in body
@@ -385,19 +414,20 @@ def test_sensor_data_is_qualified_or_explicitly_blocked():
     records = load_completion_register()
     for record_id in ("SEN-GATE", "SEN-ACK", "P06-S"):
         assert records[record_id]["Source"] == "source-complete"
-        assert records[record_id]["Local"] == "pending"
+        assert records[record_id]["Local"] == "local-gates-passed"
         assert records[record_id]["Runtime"] == "not-reverified"
         assert records[record_id]["Production"] == "unaccepted"
         assert "P06" in records[record_id]["Next gate"]
         assert "PR #232" in records[record_id]["Next gate"]
         assert "4e4f4f3f" in records[record_id]["Disposition"]
-        assert "BLOCKED" in records[record_id]["Disposition"]
+        assert "PR #237" in records[record_id]["Disposition"]
+        assert "13/13" in records[record_id]["Disposition"]
     assert "DeleteMessage" in records["SEN-ACK"]["Disposition"]
-    assert records["P06-L"]["Source"] == "source-partial"
-    assert records["P06-L"]["Local"] == "pending"
+    assert records["P06-L"]["Source"] == "source-complete"
+    assert records["P06-L"]["Local"] == "local-gates-passed"
     assert records["P06-L"]["Runtime"] == "not-reverified"
     assert records["P06-L"]["Production"] == "unaccepted"
-    assert "BLOCKED" in records["P06-L"]["Disposition"]
+    assert "12/12" in records["P06-L"]["Disposition"]
     assert "runner" in records["P06-L"]["Next gate"].lower()
 
 
@@ -433,9 +463,23 @@ def test_register_parser_rejects_incomplete_or_ambiguous_records(mutation):
 
 
 @pytest.mark.parametrize(
-    "mutation", ["no-evidence", "missing-source", "wrong-sha", "wrong-family"]
+    ("mutation", "expected_error"),
+    [
+        ("no-evidence", "missing typed evidence reference/date"),
+        ("missing-source", "missing or unsafe repository source reference"),
+        ("wrong-sha", "runtime acceptance cannot transfer candidate/family"),
+        ("stale-rc-sha", "runtime acceptance cannot transfer candidate/family"),
+        ("wrong-family", "runtime acceptance cannot transfer candidate/family"),
+        ("row-transfer", "runtime acceptance cannot transfer candidate/family"),
+        (
+            "historical-accepted-wrong-sha",
+            "runtime acceptance cannot transfer candidate/family",
+        ),
+    ],
 )
-def test_completed_claims_reject_missing_evidence_or_candidate_transfer(mutation):
+def test_completed_claims_reject_missing_evidence_or_candidate_transfer(
+    mutation, expected_error
+):
     records = copy.deepcopy(load_completion_register())
     evidence = records["LOCAL-RC-1"]["evidence_record"]
     if mutation == "no-evidence":
@@ -444,9 +488,20 @@ def test_completed_claims_reject_missing_evidence_or_candidate_transfer(mutation
         evidence["Source refs"] = "`repo:nonexistent/source.py`"
     elif mutation == "wrong-sha":
         evidence["Candidate"] = f"backend={BACKEND}; frontend={FRONTEND}"
-    else:
+    elif mutation == "stale-rc-sha":
+        evidence["Candidate"] = f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
+    elif mutation == "wrong-family":
+        records["LOCAL-RC-1"]["Family"] = "frozen-campaign"
         evidence["Family"] = "frozen-campaign"
-    with pytest.raises(ValueError):
+    elif mutation == "row-transfer":
+        records["C-PROD"]["Family"] = "local-rc"
+        records["C-PROD"]["Runtime"] = "local-rc-accepted"
+        records["C-PROD"]["Local"] = "local-gates-passed"
+        records["C-PROD"]["evidence_record"] = copy.deepcopy(evidence)
+    else:
+        records["LOCAL-RC-1"]["Runtime"] = "historical-accepted"
+        evidence["Candidate"] = f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
+    with pytest.raises(ValueError, match=expected_error):
         validate_evidence_references(records)
 
 
@@ -710,7 +765,7 @@ def test_register_sync_tracks_p1_1_s4_p1_2a_p1_2b_and_p1_2c():
         assert records[open_id]["Production"] == "unaccepted"
     assert (
         records["LOCAL-RC-1"]["evidence_record"]["Candidate"]
-        == f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
+        == f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
     )
     body = REGISTER.read_text(encoding="utf-8")
     for token in (
@@ -740,12 +795,12 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
     assert records["P01"]["Production"] == "not-applicable"
     for record_id in ("P02", "P02-D"):
         assert records[record_id]["Source"] == "source-complete"
-        assert records[record_id]["Local"] == "pending"
+        assert records[record_id]["Local"] == "local-gates-passed"
         assert records[record_id]["Runtime"] == "not-reverified"
         assert records[record_id]["Production"] == "unaccepted"
-        assert "BLOCKED" in records[record_id]["Disposition"]
         assert "PR #233" in records[record_id]["Disposition"]
         assert "63c3a6de" in records[record_id]["Disposition"]
+        assert "unauthorized" in records[record_id]["Disposition"].lower()
     for record_id in ("P03", "P04"):
         assert records[record_id]["Source"] == "source-complete"
         assert records[record_id]["Local"] == "local-gates-passed"
@@ -759,22 +814,22 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
     for open_id in ("O-SEC", "O-HIST", "O-CI", "O-PROT-1", "O-PROT-2"):
         assert records[open_id]["Local"] == "pending"
         assert records[open_id]["Production"] == "unaccepted"
-    assert "PRs #224–#234" in records["O-CI"]["Disposition"]
+    assert "PRs #224–#238" in records["O-CI"]["Disposition"]
     assert (
         records["LOCAL-RC-1"]["evidence_record"]["Candidate"]
-        == f"backend={ACCEPTED_BACKEND}; frontend={FRONTEND}"
+        == f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
     )
     assert records["P01"]["Evidence"] == "EV-P01"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p2-closeout"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3a-closeout"
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        "backend=eca4a40f1b2e40ba8b5f8adb0bcb23352f61fa21"
+        f"backend={ACCEPTED_RC_BACKEND}"
     )
     assert records["P02"]["Evidence"] == "EV-SF"
     assert records["P02-D"]["Evidence"] == "EV-SF-PM2"
-    for record_id in ("P02", "P02-D"):
-        assert records[record_id]["evidence_record"]["Origin"] == "p2-1-merged-main"
+    for record_id in ("P02", "P02-D", "P06-S", "SEN-GATE", "SEN-ACK", "P06-L"):
+        assert records[record_id]["evidence_record"]["Origin"] == "p3a-p06l-verified"
         assert records[record_id]["evidence_record"]["Candidate"].startswith(
-            "backend=63c3a6de36fa4222672131a1f50ce9251cb182b6"
+            f"backend={ACCEPTED_RC_BACKEND}"
         )
     for record_id in ("P03", "P04"):
         assert records[record_id]["Evidence"] == "EV-NOTIFIER"
@@ -784,15 +839,7 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
         )
     for record_id in ("P06-S", "SEN-GATE", "SEN-ACK"):
         assert records[record_id]["Evidence"] == "EV-SENSOR"
-        assert records[record_id]["evidence_record"]["Origin"] == "p1-3-merged-main"
-        assert records[record_id]["evidence_record"]["Candidate"].startswith(
-            "backend=4e4f4f3fd5aba37251d63785221b4b4b9c4182e0"
-        )
     assert records["P06-L"]["Evidence"] == "EV-LAB"
-    assert records["P06-L"]["evidence_record"]["Origin"] == "p1-3-p2-1-merged-main"
-    assert records["P06-L"]["evidence_record"]["Candidate"].startswith(
-        "backend=63c3a6de36fa4222672131a1f50ce9251cb182b6"
-    )
     assert records["CP-SOURCE"]["Evidence"] == "EV-CP"
     assert "PR #231" in records["CP-SOURCE"]["Disposition"]
     assert records["CP-SOURCE"]["evidence_record"]["Origin"] == "retained-V2-audit"
@@ -817,5 +864,59 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
         "v22.22.3",
         "release/dark-pm2-hardened",
         "v0.9-dark-pm2-hardened",
+    ):
+        assert token in body
+
+
+def test_register_sync_tracks_phase_3a_p06l_and_fresh_local_rc_1():
+    records = load_completion_register()
+    for record_id in ("P02", "P02-D", "P06-L", "P06-S", "SEN-GATE", "SEN-ACK"):
+        assert records[record_id]["Source"] == "source-complete"
+        assert records[record_id]["Local"] == "local-gates-passed"
+        assert records[record_id]["Runtime"] == "not-reverified"
+        assert records[record_id]["Production"] == "unaccepted"
+        refs = records[record_id]["evidence_record"]["Source refs"]
+        assert "`external:p06-l-20261220-deb416af/`" in refs
+        assert ACCEPTED_RC_BACKEND in records[record_id]["evidence_record"]["Candidate"]
+    assert "344/344" in records["P02"]["Disposition"]
+    assert "344/344" in records["P02"]["evidence_record"]["Candidate"]
+    assert "336/336" not in records["P02"]["Disposition"]
+    assert "336/336" not in records["P02"]["evidence_record"]["Candidate"]
+    assert "12/12 PASS (4 targets x3)" in records["P06-L"]["evidence_record"]["Candidate"]
+    assert "12/12 PASS x3" not in records["P06-L"]["evidence_record"]["Candidate"]
+    assert records["LOCAL-RC-1"]["Source"] == "source-complete"
+    assert records["LOCAL-RC-1"]["Local"] == "local-gates-passed"
+    assert records["LOCAL-RC-1"]["Runtime"] == "local-rc-accepted"
+    assert records["LOCAL-RC-1"]["Production"] == "unaccepted"
+    assert "01MA9R2ADVS3SA9049DNTJ9Y0Q" in records["LOCAL-RC-1"]["Disposition"]
+    assert (
+        "1e7a06387b8e5860ac947cffac5f545c70ac675d40e69629f997c5ea0cac0fa6"
+        in records["LOCAL-RC-1"]["Disposition"]
+    )
+    assert records["LOCAL-RC-1"]["evidence_record"]["Candidate"] == (
+        f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
+    )
+    for open_id in ("O-CI", "O-PROT-2", "O-SEC", "O-HIST", "O-PROT-1", "P08-final"):
+        assert records[open_id]["Local"] == "pending"
+        assert records[open_id]["Production"] == "unaccepted"
+    assert "secret-scan.yml" in records["O-PROT-2"]["Disposition"]
+    assert "paths:" in records["O-PROT-2"]["Disposition"]
+    assert "app_id" in records["O-PROT-2"]["Next gate"]
+    assert "frontend required checks" in records["O-PROT-2"]["Next gate"]
+    body = REGISTER.read_text(encoding="utf-8")
+    for token in (
+        "2026-12-20",
+        "PR #235",
+        "254772b7",
+        "PR #236",
+        "ccf44bcc",
+        "PR #237",
+        "28164376",
+        "PR #238",
+        "deb416af",
+        "v0.9.1-dark-pm2-hardened",
+        "01MA9R2ADVS3SA9049DNTJ9Y0Q",
+        "1e7a06387b8e5860ac947cffac5f545c70ac675d40e69629f997c5ea0cac0fa6",
+        "p06-l-20261220-deb416af",
     ):
         assert token in body

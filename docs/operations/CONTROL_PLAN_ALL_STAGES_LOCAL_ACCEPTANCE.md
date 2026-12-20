@@ -52,6 +52,25 @@ The historical campaign ledger remains frozen at nine stages. Its existing 9/9 r
 ## Current LOCAL-RC-1 result
 
 - Outcome: **11 passed / 0 failed / 0 unreached**.
+- Accepted backend: `deb416afb5b5ba72fd05d3839bafe7fd78b45dbb`.
+- Accepted frontend: `067b3e22401854f8c6d6db42dc0c5c1872fca6f8`.
+- Dependency archive SHA-256: `60a7e7d5a8eef2166ce12df95e8b5d40d299d54fc71152394fadbfd5c9e88ffa`.
+- Guest: `munbon-control-plan-local`, Orb ID `01MA9R2ADVS3SA9049DNTJ9Y0Q`, machine ID `d8805440e1b04ec4af71ecc42b3b7e0d`.
+- Operational date: `2026-12-20`; attempt 1 of 1.
+- Evidence: `../munbon-control-plan-rc-evidence/2026-12-20-local-rc1-deb416afb5b5-067b3e224018-20261220T125349Z/`.
+- Inner checksum-index (`RC-SHA256SUMS`) SHA-256: `844c88babe32feee5f762a1ecfbbd253c127db20c3accd34cb4bef492f520cf2` (`SHA256SUMS`: `5dc24cd806ff923f562e963458b99aed5c0cba55cbf881ac2b33410f3974af06`).
+- Outer checksum-index (`RC-OUTER-SHA256SUMS`) SHA-256: `1e7a06387b8e5860ac947cffac5f545c70ac675d40e69629f997c5ea0cac0fa6`.
+- Summary (`RC-SUMMARY.json`) SHA-256: `0ce1765a0d8caf3150dc5ced05ab28f91ed2cf7ed43947c674a26df8d54729f1`.
+- The 900-second stability window passed with 31 samples (`900.12s`, 0 restarts during hold); all four PM2 services stayed online and ready.
+- Final runtime, frontend, write, readback, execution, producer, authority, and machine-command gates: dark.
+- All operator logouts accepted and refresh-token reuse rejected with `401`.
+- Acceptance evidence: true; campaign-ledger eligible: false; AWS actions authorized: false.
+
+This local acceptance does not authorize deployment, activation, AWS action, or production promotion. Those remain separate decisions and lifecycles.
+
+### Historical LOCAL-RC-1 result (2026-08-21)
+
+- Outcome: **11 passed / 0 failed / 0 unreached**.
 - Accepted backend: `a26c0fd000b0b6da443135ffeadb992eded8fb5b`.
 - Accepted frontend: `067b3e22401854f8c6d6db42dc0c5c1872fca6f8`.
 - Dependency archive SHA-256: `a5124da66a423c9902ec6b69d1659c4605aeb108d53c85b8fc7ab130d82e672c`.

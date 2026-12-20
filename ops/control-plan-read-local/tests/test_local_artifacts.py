@@ -1313,6 +1313,33 @@ def test_all_stages_runbook_records_exact_local_rc_acceptance():
     result = body.split("## Current LOCAL-RC-1 result\n", maxsplit=1)[1].split(
         "\n## ", maxsplit=1
     )[0]
+    current, historical = result.split(
+        "\n### Historical LOCAL-RC-1 result (2026-08-21)\n", maxsplit=1
+    )
+
+    for required in (
+        "**11 passed / 0 failed / 0 unreached**",
+        "deb416afb5b5ba72fd05d3839bafe7fd78b45dbb",
+        "067b3e22401854f8c6d6db42dc0c5c1872fca6f8",
+        "60a7e7d5a8eef2166ce12df95e8b5d40d299d54fc71152394fadbfd5c9e88ffa",
+        "01MA9R2ADVS3SA9049DNTJ9Y0Q",
+        "d8805440e1b04ec4af71ecc42b3b7e0d",
+        "attempt 1 of 1",
+        "2026-12-20",
+        "844c88babe32feee5f762a1ecfbbd253c127db20c3accd34cb4bef492f520cf2",
+        "5dc24cd806ff923f562e963458b99aed5c0cba55cbf881ac2b33410f3974af06",
+        "1e7a06387b8e5860ac947cffac5f545c70ac675d40e69629f997c5ea0cac0fa6",
+        "0ce1765a0d8caf3150dc5ced05ab28f91ed2cf7ed43947c674a26df8d54729f1",
+        "900-second stability window passed with 31 samples",
+        "Final runtime, frontend, write, readback, execution, producer, authority, and machine-command gates: dark",
+        "All operator logouts accepted and refresh-token reuse rejected with `401`",
+        "Acceptance evidence: true",
+        "campaign-ledger eligible: false",
+        "AWS actions authorized: false",
+        "does not authorize deployment, activation, AWS action, or production promotion",
+        "../munbon-control-plan-rc-evidence/2026-12-20-local-rc1-deb416afb5b5-067b3e224018-20261220T125349Z/",
+    ):
+        assert required in current
 
     for required in (
         "**11 passed / 0 failed / 0 unreached**",
@@ -1335,7 +1362,7 @@ def test_all_stages_runbook_records_exact_local_rc_acceptance():
         "does not authorize deployment, activation, AWS action, or production promotion",
         "../munbon-control-plan-rc-evidence/2026-08-21-local-rc1-a26c0fd000b0-067b3e224018-20260821T162700Z-5d7a9c31/success-attempt-1/",
     ):
-        assert required in result
+        assert required in historical
 
     for stale in (
         "Implemented in source; not yet accepted",
@@ -1343,6 +1370,8 @@ def test_all_stages_runbook_records_exact_local_rc_acceptance():
         "still requires a separately authorized passing `LOCAL-RC-1`",
     ):
         assert stale not in body
+    assert "a26c0fd000b0b6da443135ffeadb992eded8fb5b" not in current
+    assert "deb416afb5b5ba72fd05d3839bafe7fd78b45dbb" not in historical
 
 
 def test_active_github_workflows_exclude_disarmed_legacy_deployers():
