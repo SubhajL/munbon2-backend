@@ -1,6 +1,6 @@
 # Munbon backend — implemented architecture and ownership
 
-Updated: 2026-12-13, Asia/Bangkok. [Development completion register](docs/development/DEVELOPMENT_COMPLETION_REGISTER.md) owns current named-scope status; [supersession index](docs/development/PLAN_SUPERSESSION_INDEX.md) preserves historical architecture/plans. [CLAUDE.md](CLAUDE.md) owns development policy.
+Updated: 2026-12-20, Asia/Bangkok (local-RC runtime baseline refreshed; service-boundary prose from 2026-12-13). [Development completion register](docs/development/DEVELOPMENT_COMPLETION_REGISTER.md) owns current named-scope status; [supersession index](docs/development/PLAN_SUPERSESSION_INDEX.md) preserves historical architecture/plans. [CLAUDE.md](CLAUDE.md) owns development policy.
 
 This document describes inspected source, not fresh production inventory or permission to operate a system. There is **no root workspace**, root build, Turborepo or pnpm workspace. Services are standalone Node.js/JavaScript/TypeScript and Python applications; historical Go/Java/Kubernetes aspirations are not evidence those service implementations or deployment states exist.
 
@@ -57,7 +57,7 @@ Irrigation Canal work must not incidentally change Smart Farm source/automatic c
 
 `ops/control-plan-read-local/orchestrate.py` and `run-stage-suite.py` already implement the current ten local stages and LOCAL-RC-1 wrapper. Preserve their exact acceptance/campaign families; do not rebuild them or invoke a nonexistent `aws-inventory` action.
 
-Accepted runtime remains backend `a26c0fd000b0b6da443135ffeadb992eded8fb5b` with frontend `067b3e22401854f8c6d6db42dc0c5c1872fca6f8`. Current backend baseline `99a00692a3343c1207f0c6eb616beb780651b9e7` (after PR #222 S01 source clearance) is a later descendant, not automatically runtime-accepted. No runtime acceptance transfers to a new combined candidate SHA without fresh acceptance.
+Current exact-SHA accepted local runtime is backend `deb416afb5b5ba72fd05d3839bafe7fd78b45dbb` with frontend `067b3e22401854f8c6d6db42dc0c5c1872fca6f8` (verified 2026-12-20 via 10 local stages + wrapper incl. 900s hold `LOCAL-RC-1`, 11/11 passed; `campaign_ledger_eligible=false`, `aws_actions_authorized=false`); backend `a26c0fd000b0b6da443135ffeadb992eded8fb5b` with the same frontend is retained as the historical local-RC predecessor. Backend `99a00692a3343c1207f0c6eb616beb780651b9e7` (after PR #222 S01 source clearance) was the earlier source-inspection baseline, and any later descendant commit (including docs/test refreshes after `deb416afb5b5ba72fd05d3839bafe7fd78b45dbb`) is not automatically runtime-accepted. No runtime acceptance transfers to a new combined candidate SHA without fresh acceptance, and local-RC acceptance grants no deployment, activation, or AWS authority.
 
 Use per-service package/venv commands from canonical service guides, with pinned application runtimes. Host Node/Python availability is not permission to replace application-pinned Node/Linux/Python environments. Ports, hosts, credentials, targets and live process inventory must be read from separately authorized current configuration—not copied from historical examples into a new artifact.
 

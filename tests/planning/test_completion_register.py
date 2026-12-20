@@ -394,10 +394,27 @@ def test_documentation_points_to_one_current_status_owner():
         assert ((ROOT / relative).parent / link).resolve() == REGISTER
     agents = (ROOT / "AGENTS.md").read_text()
     assert "CLAUDE.md" in agents and "turbo typecheck" not in agents
-    context = (ROOT / "CONTEXT.md").read_text()
+    context = (ROOT / "CONTEXT.md").read_text(encoding="utf-8")
     assert "no root workspace" in context
     assert "Sensor Data Service (Go)" not in context
     assert "smartfarm-water-control" in context and "Irrigation Canal" in context
+    assert "Updated: 2026-12-20" in context
+    assert "Updated: 2026-12-13" not in context
+    assert f"Accepted runtime remains backend `{ACCEPTED_BACKEND}`" not in context
+    assert (
+        f"Current exact-SHA accepted local runtime is backend `{ACCEPTED_RC_BACKEND}` with frontend `{FRONTEND}`"
+        in context
+    )
+    assert (
+        f"backend `{ACCEPTED_BACKEND}` with the same frontend is retained as the historical local-RC predecessor"
+        in context
+    )
+    assert f"Backend `{BACKEND}`" in context
+    assert "2026-12-20" in context and "11/11 passed" in context
+    assert "campaign_ledger_eligible=false" in context
+    assert "aws_actions_authorized=false" in context
+    assert "No runtime acceptance transfers to a new combined candidate SHA" in context
+    assert "local-RC acceptance grants no deployment, activation, or AWS authority" in context
     flow = (ROOT / "services/flow-monitoring/CLAUDE.md").read_text()
     assert "the wired gate flow law is inverted" not in flow
     assert "`_get_canal_capacity` returns a hardcoded `15.0`" not in flow
