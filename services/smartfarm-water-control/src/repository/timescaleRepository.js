@@ -1,5 +1,17 @@
 const crypto = require('crypto');
+const { Client } = require('pg');
 const logger = require('../utils/logger');
+
+// Returns true only for pg.Pool-like objects; pg.PoolClient/pg.Client inherit connect()
+// and require caller-owned transaction demarcation and lifecycle.
+function isPoolLike(db) {
+  return (
+    Boolean(db) &&
+    typeof db.connect === 'function' &&
+    typeof db.release !== 'function' &&
+    !(db instanceof Client)
+  );
+}
 
 // Helper: map layer -> column name for moisture
 function moistureColumnForLayer(layer = 'surface') {
@@ -1174,7 +1186,7 @@ class TimescaleRepository {
     const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 1000));
     const safeMaxAttempts = Math.max(1, Math.min(Number(maxAttempts) || 5, 100));
     const safeBackoffSec = Math.max(0, Math.min(Number(retryBackoffSeconds) || 30, 3600));
-    const useClient = typeof db.connect === 'function';
+    const useClient = isPoolLike(db);
     const client = useClient ? await db.connect() : db;
 
     try {
@@ -1377,7 +1389,7 @@ class TimescaleRepository {
   }
 
   async deleteProcessedOutboxEntries(db, olderThanDate) {
-    const useClient = typeof db.connect === 'function';
+    const useClient = isPoolLike(db);
     const client = useClient ? await db.connect() : db;
 
     try {
