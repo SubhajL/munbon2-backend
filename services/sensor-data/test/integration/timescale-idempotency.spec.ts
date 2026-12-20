@@ -14,6 +14,7 @@ const TEST_SENSOR_IDS = ['IDEMP-WL-0001', 'IDEMP-MS-0001'];
 describe('TimescaleDB Idempotency & Migration Integration (P06-S)', () => {
   let client: Client;
   let repo: TimescaleRepository;
+  let dbReady = false;
   const upSqlPath = path.join(
     __dirname,
     '../../sql/migrations/0001_idempotent_reading_unique_indexes.up.sql'
@@ -38,6 +39,7 @@ describe('TimescaleDB Idempotency & Migration Integration (P06-S)', () => {
     await verifyDisposableDbIdentity(client, resolved.database);
     repo = new TimescaleRepository(resolved.poolConfig);
     await repo.initialize();
+    dbReady = true;
   });
 
   beforeEach(async () => {
@@ -45,14 +47,35 @@ describe('TimescaleDB Idempotency & Migration Integration (P06-S)', () => {
   });
 
   afterAll(async () => {
-    if (client) {
-      await cleanupTestRows();
+    const errors: unknown[] = [];
+    if (client && dbReady) {
+      try {
+        await client.query('ROLLBACK').catch(() => undefined);
+        await cleanupTestRows();
+      } catch (err) {
+        errors.push(err);
+      }
     }
     if (repo) {
-      await repo.close();
+      try {
+        await repo.close();
+      } catch (err) {
+        errors.push(err);
+      }
     }
     if (client) {
-      await client.end();
+      try {
+        await client.end();
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+    if (errors.length === 1) {
+      throw errors[0];
+    }
+    if (errors.length > 1) {
+      const details = errors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ');
+      throw new Error(`Teardown failed with multiple errors: ${details}`);
     }
   });
 
@@ -78,23 +101,27 @@ describe('TimescaleDB Idempotency & Migration Integration (P06-S)', () => {
 
     // Duplicate precheck must fail closed when duplicates exist
     await client.query(downSql);
-    const ts = '2026-12-19T00:00:00.000';
-    await repo.updateSensorRegistry({
-      sensorId: 'IDEMP-WL-0001',
-      sensorType: SensorType.WATER_LEVEL,
-      lastSeen: new Date(`${ts}Z`),
-    });
-    await client.query(
-      'INSERT INTO sensor_readings (time, sensor_id, sensor_type, value, quality_score) VALUES ($1, $2, $3, $4, $5)',
-      [ts, 'IDEMP-WL-0001', 'water-level', { level: 12 }, 1]
-    );
-    await client.query(
-      'INSERT INTO sensor_readings (time, sensor_id, sensor_type, value, quality_score) VALUES ($1, $2, $3, $4, $5)',
-      [ts, 'IDEMP-WL-0001', 'water-level', { level: 12 }, 1]
-    );
-    await expect(client.query(upSql)).rejects.toThrow(/uq_sensor_readings_sensor_time/);
-    await cleanupTestRows();
-    await client.query(upSql);
+    try {
+      const ts = '2026-12-19T00:00:00.000';
+      await repo.updateSensorRegistry({
+        sensorId: 'IDEMP-WL-0001',
+        sensorType: SensorType.WATER_LEVEL,
+        lastSeen: new Date(`${ts}Z`),
+      });
+      await client.query(
+        'INSERT INTO sensor_readings (time, sensor_id, sensor_type, value, quality_score) VALUES ($1, $2, $3, $4, $5)',
+        [ts, 'IDEMP-WL-0001', 'water-level', { level: 12 }, 1]
+      );
+      await client.query(
+        'INSERT INTO sensor_readings (time, sensor_id, sensor_type, value, quality_score) VALUES ($1, $2, $3, $4, $5)',
+        [ts, 'IDEMP-WL-0001', 'water-level', { level: 12 }, 1]
+      );
+      await expect(client.query(upSql)).rejects.toThrow(/uq_sensor_readings_sensor_time/);
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      await cleanupTestRows();
+      await client.query(upSql);
+    }
   });
 
   test('duplicate redelivery after partial write keeps exactly one row per (sensor_id, time) across all 4 tables', async () => {

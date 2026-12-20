@@ -1,3 +1,4 @@
+const { Client } = require('pg');
 const { TimescaleRepository } = require('../timescaleRepository');
 
 describe('getFreshSensorReadingsForPlot', () => {
@@ -266,5 +267,141 @@ describe('upsertSensorPlotReading', () => {
         null
       ])
     );
+  });
+});
+
+describe('outbox Pool vs PoolClient handling', () => {
+  let repository;
+
+  beforeEach(() => {
+    repository = new TimescaleRepository(
+      { query: jest.fn() },
+      {
+        planning: 'ros_gis_smartfarm',
+        control: 'water_control_smartfarm'
+      }
+    );
+  });
+
+  test('claimOutboxBatch reuses PoolClient without calling connect, BEGIN, COMMIT, or release', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [] });
+    const connect = jest.fn(() => {
+      throw new Error('must not reconnect');
+    });
+    const release = jest.fn();
+    const poolClient = { query, connect, release };
+
+    const claimed = await repository.claimOutboxBatch(poolClient, 5);
+    expect(claimed).toEqual([]);
+    expect(connect).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    const sqls = query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls).not.toContain('BEGIN');
+    expect(sqls).not.toContain('COMMIT');
+  });
+
+  test('claimOutboxBatch reuses pg.Client instance without calling connect', async () => {
+    const pgClient = Object.create(Client.prototype);
+    pgClient.query = jest.fn().mockResolvedValue({ rows: [] });
+    pgClient.connect = jest.fn(() => {
+      throw new Error('must not reconnect');
+    });
+
+    const claimed = await repository.claimOutboxBatch(pgClient, 5);
+    expect(claimed).toEqual([]);
+    expect(pgClient.connect).not.toHaveBeenCalled();
+    const sqls = pgClient.query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls).not.toContain('BEGIN');
+    expect(sqls).not.toContain('COMMIT');
+  });
+
+  test('claimOutboxBatch on PoolClient failure does not ROLLBACK or release caller client', async () => {
+    const query = jest.fn().mockRejectedValue(new Error('db failure'));
+    const release = jest.fn();
+    const poolClient = { query, connect: jest.fn(), release };
+
+    await expect(repository.claimOutboxBatch(poolClient, 5)).rejects.toThrow('db failure');
+    expect(poolClient.connect).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    const sqls = query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls).not.toContain('ROLLBACK');
+  });
+
+  test('claimOutboxBatch acquires and releases client when passed a Pool', async () => {
+    const mockClient = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+      release: jest.fn()
+    };
+    const pool = { connect: jest.fn().mockResolvedValue(mockClient) };
+
+    const claimed = await repository.claimOutboxBatch(pool, 5);
+    expect(claimed).toEqual([]);
+    expect(pool.connect).toHaveBeenCalledTimes(1);
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+    const sqls = mockClient.query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls[0]).toBe('BEGIN');
+    expect(sqls[sqls.length - 1]).toBe('COMMIT');
+  });
+
+  test('deleteProcessedOutboxEntries reuses PoolClient without calling connect, BEGIN, COMMIT, or release', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [] });
+    const connect = jest.fn(() => {
+      throw new Error('must not reconnect');
+    });
+    const release = jest.fn();
+    const poolClient = { query, connect, release };
+
+    const deleted = await repository.deleteProcessedOutboxEntries(poolClient, new Date('2025-02-01T00:00:00Z'));
+    expect(deleted).toBe(0);
+    expect(connect).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    const sqls = query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls).not.toContain('BEGIN');
+    expect(sqls).not.toContain('COMMIT');
+  });
+
+  test('deleteProcessedOutboxEntries reuses pg.Client instance without calling connect', async () => {
+    const pgClient = Object.create(Client.prototype);
+    pgClient.query = jest.fn().mockResolvedValue({ rows: [] });
+    pgClient.connect = jest.fn(() => {
+      throw new Error('must not reconnect');
+    });
+
+    const deleted = await repository.deleteProcessedOutboxEntries(pgClient, new Date('2025-02-01T00:00:00Z'));
+    expect(deleted).toBe(0);
+    expect(pgClient.connect).not.toHaveBeenCalled();
+    const sqls = pgClient.query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls).not.toContain('BEGIN');
+    expect(sqls).not.toContain('COMMIT');
+  });
+
+  test('deleteProcessedOutboxEntries on PoolClient failure does not ROLLBACK or release caller client', async () => {
+    const query = jest.fn().mockRejectedValue(new Error('db failure'));
+    const release = jest.fn();
+    const poolClient = { query, connect: jest.fn(), release };
+
+    await expect(
+      repository.deleteProcessedOutboxEntries(poolClient, new Date('2025-02-01T00:00:00Z'))
+    ).rejects.toThrow('db failure');
+    expect(poolClient.connect).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    const sqls = query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls).not.toContain('ROLLBACK');
+  });
+
+  test('deleteProcessedOutboxEntries acquires and releases client when passed a Pool', async () => {
+    const mockClient = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+      release: jest.fn()
+    };
+    const pool = { connect: jest.fn().mockResolvedValue(mockClient) };
+
+    const deleted = await repository.deleteProcessedOutboxEntries(pool, new Date('2025-02-01T00:00:00Z'));
+    expect(deleted).toBe(0);
+    expect(pool.connect).toHaveBeenCalledTimes(1);
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+    const sqls = mockClient.query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(sqls[0]).toBe('BEGIN');
+    expect(sqls[sqls.length - 1]).toBe('COMMIT');
   });
 });
