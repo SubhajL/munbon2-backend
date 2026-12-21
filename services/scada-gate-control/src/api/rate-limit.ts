@@ -22,9 +22,9 @@ export class SlidingWindowRateLimiter {
     return this.hits.size;
   }
 
-  private pruneExpired(current: number, cutoff: number): void {
+  private pruneExpired(current: number, cutoff: number): boolean {
     if (this.lastPrunedAt !== null && current - this.lastPrunedAt < this.config.windowMs) {
-      return;
+      return false;
     }
     this.lastPrunedAt = current;
     for (const [key, timestamps] of this.hits.entries()) {
@@ -35,15 +35,16 @@ export class SlidingWindowRateLimiter {
         this.hits.set(key, recent);
       }
     }
+    return true;
   }
 
   /** Records a hit and returns true if it is within the limit, false if over. */
   check(key: string): boolean {
     const current = this.now();
     const cutoff = current - this.config.windowMs;
-    this.pruneExpired(current, cutoff);
+    const didPrune = this.pruneExpired(current, cutoff);
     const existing = this.hits.get(key);
-    const recent = existing ? existing.filter((time) => time > cutoff) : [];
+    const recent = existing ? (didPrune ? existing : existing.filter((time) => time > cutoff)) : [];
     if (recent.length >= this.config.max) {
       this.hits.set(key, recent);
       return false;
