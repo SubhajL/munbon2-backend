@@ -779,20 +779,31 @@ async def test_database_adapter_fail_closed_and_no_standalone_database_calls_in_
     adapter = Database(fake_db)
     assert adapter._db_manager is fake_db
 
-    # AST guard: no Database() or mod.Database() with 0 args anywhere under src/
+    # AST guard: no Database() with 0 args and no runtime CREATE INDEX DDL in query_optimizer.py
+    import re
+
+    wpc_src = SERVICE_ROOT.parents[1] / "packages" / "water-planning-core" / "src"
     offenders = []
-    for py_file in SRC_ROOT.rglob("*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or node.args or node.keywords:
-                continue
-            is_bare_db = isinstance(node.func, ast.Name) and node.func.id == "Database"
-            is_attr_db = (
-                isinstance(node.func, ast.Attribute) and node.func.attr == "Database"
-            )
-            if is_bare_db or is_attr_db:
-                offenders.append(f"{py_file.relative_to(SERVICE_ROOT)}:{node.lineno}")
+    ddl_offenders = []
+    for scan_root in (SRC_ROOT, wpc_src):
+        for py_file in sorted(scan_root.rglob("*.py")):
+            rel = py_file.relative_to(SERVICE_ROOT.parents[1]).as_posix()
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and not node.args and not node.keywords:
+                    is_bare_db = isinstance(node.func, ast.Name) and node.func.id == "Database"
+                    is_attr_db = (
+                        isinstance(node.func, ast.Attribute) and node.func.attr == "Database"
+                    )
+                    if is_bare_db or is_attr_db:
+                        offenders.append(f"{rel}:{node.lineno}")
+            if py_file.name == "query_optimizer.py":
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                        if re.search(r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\b", node.value, re.I):
+                            ddl_offenders.append(f"{rel}:{node.lineno}")
     assert offenders == []
+    assert ddl_offenders == []
 
 
 def test_background_jobs_default_off_and_lifespan_respects_flags(monkeypatch):
@@ -922,10 +933,12 @@ async def test_s2s_flow_internal_headers_and_no_mock_tokens(monkeypatch):
     for _, _, hdrs in captured_headers:
         assert "X-Munbon-Internal-Token" not in (hdrs or {})
 
-    # Zero mock-token literals anywhere in src/
+    # Zero mock-token literals anywhere in src/ or water_planning_core/src/
+    wpc_src = SERVICE_ROOT.parents[1] / "packages" / "water-planning-core" / "src"
     mock_hits = [
-        str(p.relative_to(SERVICE_ROOT))
-        for p in SRC_ROOT.rglob("*.py")
+        str(p.relative_to(SERVICE_ROOT.parents[1]))
+        for scan_root in (SRC_ROOT, wpc_src)
+        for p in sorted(scan_root.rglob("*.py"))
         if "mock-token" in p.read_text(encoding="utf-8")
     ]
     assert mock_hits == []

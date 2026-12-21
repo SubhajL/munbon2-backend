@@ -672,10 +672,13 @@ def test_global_exception_handler_no_secret_leak_and_no_store(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_integration_client_publisher_and_sync_hygiene(monkeypatch):
-    # No Bearer mock-token anywhere in src/
-    for path in (SERVICE_ROOT / "src").rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        assert "Bearer mock-token" not in text, f"mock-token found in {path}"
+    # No Bearer mock-token or mock-token anywhere in src/ or water_planning_core/src/
+    wpc_src = REPO_ROOT / "packages" / "water-planning-core" / "src"
+    for scan_root in (SERVICE_ROOT / "src", wpc_src):
+        for path in sorted(scan_root.rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            assert "Bearer mock-token" not in text, f"mock-token found in {path}"
+            assert "mock-token" not in text, f"mock-token found in {path}"
 
     from pydantic import SecretStr
     from services import integration_client as ic_mod
@@ -884,3 +887,45 @@ async def test_scheduler_principal_client_and_schema_validation():
     unexpected_client = _make_client(lambda req: httpx.Response(500))
     with pytest.raises(SchedulerPrincipalContractError):
         await unexpected_client.load_effective_principal("cred-ok")
+
+
+def test_fakes_mirror_the_real_database_interface():
+    # Migrated from retired tests/unit/test_daily_demand_fail_closed.py (W1-S2c B-14)
+    assert callable(getattr(DatabaseManager, "get_connection", None)), (
+        "DatabaseManager.get_connection is missing"
+    )
+    retired = SERVICE_ROOT / "src" / "services" / "daily_demand_calculator.py"
+    assert not retired.exists(), f"{retired} must be retired in W1-S2c"
+
+
+def test_no_bare_database_calls_or_runtime_create_index_across_src_and_core():
+    import ast
+
+    wpc_src = REPO_ROOT / "packages" / "water-planning-core" / "src"
+    db_offenders: list[str] = []
+    ddl_offenders: list[str] = []
+
+    for scan_root in (SERVICE_ROOT / "src", wpc_src):
+        for py_file in sorted(scan_root.rglob("*.py")):
+            source = py_file.read_text(encoding="utf-8")
+            rel = py_file.relative_to(REPO_ROOT).as_posix()
+            tree = ast.parse(source, filename=rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and not node.args and not node.keywords:
+                    is_bare_db = (
+                        isinstance(node.func, ast.Name) and node.func.id == "Database"
+                    )
+                    is_attr_db = (
+                        isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "Database"
+                    )
+                    if is_bare_db or is_attr_db:
+                        db_offenders.append(f"{rel}:{node.lineno}")
+            if py_file.name == "query_optimizer.py":
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                        if re.search(r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\b", node.value, re.I):
+                            ddl_offenders.append(f"{rel}:{node.lineno}")
+
+    assert db_offenders == [], f"bare Database() calls found: {db_offenders}"
+    assert ddl_offenders == [], f"runtime CREATE INDEX DDL found: {ddl_offenders}"
