@@ -54,7 +54,7 @@ const COORDS_KEYS = new Set(['lng', 'lat']);
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
   }
   return false;
 }
@@ -123,12 +123,16 @@ function parseModbus(raw: unknown, gateId: string): ConfiguredGateModbus {
   if (typeof raw.host !== 'string') {
     throw new ConfigError('gate.modbus.host must be a non-empty string');
   }
-  const host = raw.host.trim().toLowerCase();
+  if (hasControlChar(raw.host)) {
+    throw new ConfigError(
+      'gate.modbus.host must be a clean host literal without whitespace, delimiters, control chars, or credentials',
+    );
+  }
+  const host = raw.host.replace(/^ +| +$/g, '').toLowerCase();
   if (
     host === '' ||
     /\s/.test(host) ||
     FORBIDDEN_GATE_ID_CHAR.test(host) ||
-    hasControlChar(host) ||
     ENDPOINT_OR_CREDENTIAL.test(host)
   ) {
     throw new ConfigError(

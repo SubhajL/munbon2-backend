@@ -419,8 +419,45 @@ describe('ModbusSerialTransport multi-gate coils and SharedModbusEndpoint', () =
 
     const firstU1 = ops.findIndex((entry) => entry.startsWith('u1:'));
     const lastU1 = ops.reduce((idx, entry, i) => (entry.startsWith('u1:') ? i : idx), -1);
+    expect(firstU1).toBeGreaterThanOrEqual(0);
+    expect(lastU1).toBeGreaterThan(firstU1);
+    expect(ops.some((entry) => entry.startsWith('u2:'))).toBe(true);
     const betweenU1 = ops.slice(firstU1, lastU1 + 1);
     expect(betweenU1.every((entry) => entry.startsWith('u1:'))).toBe(true);
     await shared.close();
+  });
+
+  test('falls back to 3 single-coil reads when distinctCoils is false even if maxCoil - minCoil === 2', async () => {
+    const coilCalls: Array<[number, number]> = [];
+    const client: ModbusClientLike = {
+      connectTCP: async () => undefined,
+      setID: () => undefined,
+      setTimeout: () => undefined,
+      readHoldingRegisters: async () => ({ data: [3] }),
+      readCoils: async (address, length) => {
+        coilCalls.push([address, length]);
+        return { data: [address === 15] };
+      },
+      writeRegister: async () => undefined,
+      writeCoil: async () => undefined,
+      close: (cb) => cb(),
+      destroy: (cb) => cb(),
+    };
+    const transport = new ModbusSerialTransport(
+      { host: '127.0.0.1', port: 502, unitId: 1, timeoutMs: 1_000 },
+      () => client,
+      { gateLevel: 104, horn: 15, doorSw: 15, opGate: 108, gateCf: 17 },
+    );
+    try {
+      const reading = await transport.readAll();
+      expect(coilCalls).toEqual([
+        [15, 1],
+        [15, 1],
+        [17, 1],
+      ]);
+      expect(reading).toEqual({ gateLevel: 3, horn: 1, doorSw: 1, gateCf: 0 });
+    } finally {
+      await transport.close();
+    }
   });
 });

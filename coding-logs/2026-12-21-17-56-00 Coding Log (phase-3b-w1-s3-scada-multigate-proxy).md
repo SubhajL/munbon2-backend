@@ -58,3 +58,40 @@
 ### Worktree Custody & Delivery Status
 - Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` at `dab16304` left 100% untouched.
 - Local commit created inside `/private/tmp/munbon2-backend-w1-s3a` on `feat/w1-s3a-scada-multigate-backend`. **NOT pushed / NO PR / NO merge** pending explicit owner approval.
+
+---
+
+## Slice `W1-S3a` Polish (`fix/w1-s3a-shutdown-drain-polish`)
+
+**Date:** 2026-12-21
+**Branch:** `fix/w1-s3a-shutdown-drain-polish`
+**Baseline (`origin/main`):** `369cee830bf2a273db987d3b9a93bec24c056e54` (PR `#247` merged)
+**Worktree:** `/private/tmp/munbon2-backend-w1-s3a-polish` (primary checkout `/Users/subhajlimanond/dev/munbon2-backend` at `dab16304` left 100% untouched; `.codex/coding-log.current` unchanged)
+
+### Scope — 6 Closed Deferred Items (`+271 / -29` across 7 code/test files)
+1. **`R2-T2-M1` [MEDIUM] (`src/shutdown.ts`, `src/shutdown.spec.ts`):** Sequenced Phase 1 so `deps.closeServer()` drains before `deps.closeTransports()` is invoked within a single shared `drainTimeoutMs` deadline (clamped `0..2_147_483_647` with `Number.isFinite` fallback to `10_000 ms`, `this`-preserving `settleInvoke` across Phase 1 & Phase 2 preventing unhandled rejections and sync-throw skips, and all timers `.unref?.()`-ed and cleared in `finally`). Even when `closeServer()` exhausts the budget (`remainingMs === 0`), `closeTransports()` is still invoked synchronously before Phase 2 starts (explicit single-deadline trade-off documented in header JSDoc).
+2. **`R2-T1-LOW-1` (`src/api/rate-limit.ts`, `src/api/rate-limit.spec.ts`):** `pruneExpired(current, cutoff)` returns `boolean`; `check(key)` reuses `existing` directly when `didPrune === true`. Added regression test covering both prune-tick reuse (`now = 1_001`) and throttled-tick expiry (`now = 1_600`, `didPrune === false`).
+3. **`R2-T1-LOW-2` (`src/domain/gates-config.ts`, `src/domain/gates-config.spec.ts`):** Moved `hasControlChar(raw.host)` before trimming, expanded `hasControlChar` to cover C1 controls (`0x7f..0x9f`), and trimmed ASCII spaces only (`replace(/^ +| +$/g, '')`) so leading/trailing `\n`, `\r`, `\t`, `\u0085`, `\u2028`, and `\u00a0` are rejected while `' PLC-A.LOCAL '` still normalizes.
+4. **`R2-T1-LOW-3` (`src/transport/modbus-serial-transport.spec.ts`):** Added non-vacuous assertions `firstU1 >= 0`, `lastU1 > firstU1`, and `ops.some((entry) => entry.startsWith('u2:'))` to the shared-endpoint 2-controller serialization test.
+5. **`R2-T1-LOW-4` (`src/transport/modbus-serial-transport.spec.ts`):** Added direct `distinctCoils === false` test (`{ gateLevel: 104, horn: 15, doorSw: 15, opGate: 108, gateCf: 17 }`) asserting 3 single-coil reads (`[15, 1]`, `[15, 1]`, `[17, 1]`) and decoded values.
+6. **`R2-T1-LOW-5` (`src/domain/gates-config.spec.ts`):** Added direct `loadConfig` trim test passing `` `  ${cfgPath}  ` `` into `SCADA_GATES_CONFIG_PATH`.
+
+### TDD RED Proof (Pre-Implementation)
+- `src/shutdown.spec.ts`, `src/domain/gates-config.spec.ts`, `src/transport/modbus-serial-transport.spec.ts`, `src/api/rate-limit.spec.ts`: `Test Files 2 failed | 2 passed (4)`, `Tests 2 failed | 54 passed (56)` (concurrent `closeTransports:start` before `closeServer:end`, and control-whitespace `modbus.host` not throwing `ConfigError`).
+
+### Verification Gates (Post-R1 Candidate Tree)
+- **3/3 consecutive stability runs (`services/scada-gate-control`):** `npm run typecheck && npm run lint && npm run format:check && npm test && npm run build` — `47 passed | 2 skipped (49)` files, `558 passed | 8 skipped (566)` tests (`785ms`, `740ms`, `757ms`; 2 skipped files / 8 tests are live-Postgres `pg-repository.spec.ts`).
+- **Protected-boundary diff vs `origin/main`** (`services/scada-gate-control/package-lock.json`, `services/scada-gate-control-web/`, `infra/pm2/`, `ops/`, `shared/nodejs/`): **empty**.
+
+### QCHECK Provenance (`g2-agy-qcheck`)
+- **R1 Discovery:**
+  - Tier 1 (`research`, `inherit`, `afa02020-0401-40e8-a697-15a20bbeb39a`): `FIX BEFORE COMMIT` — `0 CRITICAL / 0 HIGH / 2 MEDIUM / 3 LOW` (`MEDIUM-1` single-deadline starvation trade-off documented; `MEDIUM-2` missing `remainingMs`/error-isolation/`budgetMs <= 0` tests; `LOW-1` `NaN`/`Infinity` timeout guard; `LOW-2` C1 control chars & Unicode whitespace trim; `LOW-3` informational).
+  - Tier 2 (`research`, `Gemini Carbon (High)`, `fe8bcbfb-b9b1-4893-abc2-e9e472663d02`; shared Gemini family vs Neon primary): **`LAND`** — `0 CRITICAL / 0 HIGH / 0 MEDIUM / 3 LOW` (`LOW-1` `didPrune === false` expiry test; `LOW-2` non-finite timeout, `this`-binding, Phase 2 sync-throw isolation; `LOW-3` C1 control chars & ASCII-only trim).
+  - Batch-fixed all accepted items in one pass and re-ran 3/3 stability gates.
+- **R2 Confirm (scoped strictly to R1 fix diff):**
+  - Tier 1 (`research`, `inherit`, `21b57076-236c-46c1-b0c6-eaabcd3abf6a`): **`LAND`** — `0 CRITICAL / 0 HIGH / 0 MEDIUM` (3 files / 43 targeted tests re-verified green; all 5 R1 items PASS).
+  - Tier 2 (`research`, `Gemini Carbon (High)`, `c438ac76-c4c6-4217-9d33-1a20b9e826be`; shared Gemini family): **`LAND`** — No findings (`0 CRITICAL / 0 HIGH / 0 MEDIUM / 0 LOW`).
+
+### Worktree Custody & Delivery Status
+- Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` at `dab16304` left 100% untouched.
+- Local commit created inside `/private/tmp/munbon2-backend-w1-s3a-polish` on `fix/w1-s3a-shutdown-drain-polish`. **NOT pushed / NO PR / NO merge** pending explicit owner approval.

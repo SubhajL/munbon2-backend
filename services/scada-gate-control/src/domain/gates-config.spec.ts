@@ -151,6 +151,12 @@ describe('loadGatesConfigFile', () => {
       { ...VALID_DOC.gates[0], modbus: { host: 'user:pass@172.16.1.103' } },
       { ...VALID_DOC.gates[0], modbus: { host: 'plc/path' } },
       { ...VALID_DOC.gates[0], modbus: { host: 'plc\u0000' } },
+      { ...VALID_DOC.gates[0], modbus: { host: 'plc.local\n' } },
+      { ...VALID_DOC.gates[0], modbus: { host: '\rplc.local' } },
+      { ...VALID_DOC.gates[0], modbus: { host: '\tplc.local' } },
+      { ...VALID_DOC.gates[0], modbus: { host: 'plc\u0085.local' } },
+      { ...VALID_DOC.gates[0], modbus: { host: 'plc.local\u2028' } },
+      { ...VALID_DOC.gates[0], modbus: { host: '\u00a0plc.local' } },
       { ...VALID_DOC.gates[0], canonicalGateId: 'bad canonical' },
       { ...VALID_DOC.gates[0], canonicalGateId: 'bad\u0000id' },
       { ...VALID_DOC.gates[0], canonicalGateId: 'c'.repeat(129) },
@@ -230,6 +236,14 @@ describe('loadConfig with SCADA_GATES_CONFIG_PATH', () => {
         }),
       ).toThrow(ConfigError);
     }
+  });
+
+  test('trims leading and trailing whitespace from SCADA_GATES_CONFIG_PATH', () => {
+    const cfgPath = writeTempJson(VALID_DOC);
+    const cfg = loadConfig({ [jwtEnvKey]: dummyJwtVal, SCADA_GATES_CONFIG_PATH: `  ${cfgPath}  ` });
+    expect(cfg.gatesConfigPath).toBe(cfgPath);
+    expect(cfg.gates).toHaveLength(2);
+    expect(cfg.site).toEqual({ gateId: 'waste-way', name: 'Waste Way' });
   });
 
   test('ALLOW_MACHINE_COMMANDS=true in multi-gate mode requires at least one canonicalGateId', () => {

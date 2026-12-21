@@ -47,4 +47,20 @@ describe('SlidingWindowRateLimiter', () => {
     limiter.check('newest');
     expect(limiter.size).toBe(1);
   });
+
+  test('reuses pruned bucket cleanly on prune ticks without losing remaining active hits', () => {
+    let now = 0;
+    const limiter = new SlidingWindowRateLimiter({ windowMs: 1_000, max: 2 }, () => now);
+    expect(limiter.check('k')).toBe(true);
+    now = 500;
+    expect(limiter.check('k')).toBe(true);
+    expect(limiter.check('k')).toBe(false);
+    now = 1_001;
+    expect(limiter.check('k')).toBe(true);
+    expect(limiter.check('k')).toBe(false);
+    // Throttled tick (didPrune === false) where only t=500 expired (cutoff = 600)
+    now = 1_600;
+    expect(limiter.check('k')).toBe(true);
+    expect(limiter.check('k')).toBe(false);
+  });
 });
