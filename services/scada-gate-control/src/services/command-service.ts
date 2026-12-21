@@ -9,6 +9,7 @@
  */
 import type { ModbusWrite } from '../domain/command';
 import { planGateLevelCommand, planHornCommand } from '../domain/plan';
+import { DEFAULT_GATE_REGISTERS, type GateRegisterMap } from '../domain/registers';
 import {
   evaluateGateLevelWriteSafety,
   evaluateHornWriteSafety,
@@ -26,6 +27,7 @@ export type CommandServiceDeps = {
   readonly now: () => number;
   readonly endpoint: { readonly host: string; readonly port: number; readonly unitId: number };
   readonly site: { readonly gateId: string; readonly name: string };
+  readonly registers?: GateRegisterMap;
 };
 
 export type CommandOutcome =
@@ -50,13 +52,16 @@ export class CommandService {
     confirmed: boolean,
   ): Promise<CommandOutcome> {
     const snapshot = this.deps.actuator.snapshot();
-    const plan = planGateLevelCommand({
-      authenticated: true,
-      role: user.role,
-      quality: snapshot.connection,
-      confirmed,
-      targetValue,
-    });
+    const plan = planGateLevelCommand(
+      {
+        authenticated: true,
+        role: user.role,
+        quality: snapshot.connection,
+        confirmed,
+        targetValue,
+      },
+      this.deps.registers ?? DEFAULT_GATE_REGISTERS,
+    );
     if (!plan.allowed) {
       await this.recordAudit(user, 'command-level', targetValue, [], 'rejected', null);
       return { status: 'rejected', reason: plan.reason, snapshot };
@@ -84,13 +89,16 @@ export class CommandService {
     confirmed: boolean,
   ): Promise<CommandOutcome> {
     const snapshot = this.deps.actuator.snapshot();
-    const plan = planHornCommand({
-      authenticated: true,
-      role: user.role,
-      quality: snapshot.connection,
-      confirmed,
-      enabled,
-    });
+    const plan = planHornCommand(
+      {
+        authenticated: true,
+        role: user.role,
+        quality: snapshot.connection,
+        confirmed,
+        enabled,
+      },
+      this.deps.registers ?? DEFAULT_GATE_REGISTERS,
+    );
     if (!plan.allowed) {
       await this.recordAudit(user, 'horn', enabled, [], 'rejected', null);
       return { status: 'rejected', reason: plan.reason, snapshot };

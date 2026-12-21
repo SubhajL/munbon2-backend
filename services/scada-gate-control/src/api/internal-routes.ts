@@ -20,7 +20,7 @@ import {
   validateCommandIntent,
 } from '../domain/command-intent-validation';
 import { intentContentHash } from '../domain/intent-content-hash';
-import { projectGateReadback } from '../domain/gate-readback';
+import { projectGateReadback, projectMultiGateReadback } from '../domain/gate-readback';
 import type { CommandIntent } from '../domain/machine-boundary';
 import type { ExecuteCommandIntentRequest } from '../command-executions/types';
 import type { ValidationReceiptRecord } from '../command-intents/types';
@@ -42,6 +42,7 @@ type InternalDeps = Pick<
   | 'clock'
   | 'approvedLineageAnchor'
   | 'snapshot'
+  | 'snapshotsByCanonicalGateId'
   | 'siteCanonicalGateId'
   | 'machineExecutionService'
 > & { readonly metrics: RejectionRecorder & ExecutionOutcomeRecorder };
@@ -93,12 +94,18 @@ export function buildInternalRouter(deps: InternalDeps): Router {
     (_req, res) => {
       res.set('Cache-Control', 'no-store');
       res.json(
-        projectGateReadback(
-          deps.deviceCapabilities,
-          deps.snapshot(),
-          deps.siteCanonicalGateId,
-          new Date(deps.clock()).toISOString(),
-        ),
+        deps.snapshotsByCanonicalGateId
+          ? projectMultiGateReadback(
+              deps.deviceCapabilities,
+              deps.snapshotsByCanonicalGateId(),
+              new Date(deps.clock()).toISOString(),
+            )
+          : projectGateReadback(
+              deps.deviceCapabilities,
+              deps.snapshot(),
+              deps.siteCanonicalGateId,
+              new Date(deps.clock()).toISOString(),
+            ),
       );
     },
   );

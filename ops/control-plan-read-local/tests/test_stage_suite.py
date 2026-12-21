@@ -869,6 +869,7 @@ def test_validate_go_read_runtime_environment_requires_loopback_and_dark_command
     for forbidden_name in (
         "SCHEDULER_SERVICE_JWT_SECRET",
         "SCADA_SITE_CANONICAL_GATE_ID",
+        "SCADA_GATES_CONFIG_PATH",
         "SCADA_APPROVED_FIELD_BUNDLE_PATH",
         "SCADA_DEVICE_REGISTRY_PATH",
         "SCADA_APPROVED_LINEAGE_ANCHOR_PATH",
@@ -890,6 +891,7 @@ def test_go_read_runtime_environment_removes_inherited_authority_configuration(
     forbidden_names = (
         "SCHEDULER_SERVICE_JWT_SECRET",
         "SCADA_SITE_CANONICAL_GATE_ID",
+        "SCADA_GATES_CONFIG_PATH",
         "SCADA_APPROVED_FIELD_BUNDLE_PATH",
         "SCADA_DEVICE_REGISTRY_PATH",
         "SCADA_APPROVED_LINEAGE_ANCHOR_PATH",

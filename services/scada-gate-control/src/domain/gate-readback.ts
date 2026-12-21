@@ -1,12 +1,6 @@
 /**
- * PR 6.3b — pure projection of the live gate poll into a machine-boundary readback snapshot.
- *
- * The scheduler's shadow reconciler reads this (service-authed) and compares each gate's
- * observed level against the plan's baseline. SCADA polls ONE site gate, so a machine-capable
- * gate carries a live reading ONLY when its canonical_gate_id equals the configured
- * `SCADA_SITE_CANONICAL_GATE_ID`; every other machine gate is `observed_level: null,
- * quality: 'unavailable'` (no live source — the real per-gate mapping needs D6). Empty
- * capabilities (the dark default) → an empty gates map. NOTHING here actuates or writes.
+ * PR 6.3b — pure projection from live GateSnapshot(s) onto the machine-boundary
+ * capabilities map. NOTHING here actuates or writes.
  */
 import type { GateSnapshot } from '../state/store';
 import type { DeviceCapability, DeviceCapabilitySnapshot } from './machine-boundary';
@@ -26,21 +20,22 @@ export type GateReadbackSnapshot = {
   readonly gates: Readonly<Record<string, MachineGateReadback>>;
 };
 
-export function projectGateReadback(
+export function projectMultiGateReadback(
   snapshot: DeviceCapabilitySnapshot,
-  gate: GateSnapshot,
-  siteCanonicalGateId: string | null,
+  liveByCanonicalGateId: Readonly<Record<string, GateSnapshot>>,
   observedAtIso: string,
 ): GateReadbackSnapshot {
   const capabilities = snapshot.capabilities as Readonly<Record<string, DeviceCapability>>;
   const entries = Object.entries(capabilities).map(([gateId, capability]) => {
-    const isSiteGate = siteCanonicalGateId !== null && gateId === siteCanonicalGateId;
-    const readback: MachineGateReadback = isSiteGate
+    const live = Object.prototype.hasOwnProperty.call(liveByCanonicalGateId, gateId)
+      ? liveByCanonicalGateId[gateId]
+      : undefined;
+    const readback: MachineGateReadback = live
       ? {
           device_id: capability.device_id,
           adapter_gate_id: capability.adapter_gate_id,
-          observed_level: gate.gateLevel.raw,
-          quality: gate.gateLevel.quality,
+          observed_level: live.gateLevel.raw,
+          quality: live.gateLevel.quality,
         }
       : {
           device_id: capability.device_id,
@@ -58,4 +53,14 @@ export function projectGateReadback(
     // 6.1a loader) cannot pollute the prototype.
     gates: Object.fromEntries(entries),
   };
+}
+
+export function projectGateReadback(
+  snapshot: DeviceCapabilitySnapshot,
+  gate: GateSnapshot,
+  siteCanonicalGateId: string | null,
+  observedAtIso: string,
+): GateReadbackSnapshot {
+  const liveByCanonicalGateId = siteCanonicalGateId !== null ? { [siteCanonicalGateId]: gate } : {};
+  return projectMultiGateReadback(snapshot, liveByCanonicalGateId, observedAtIso);
 }

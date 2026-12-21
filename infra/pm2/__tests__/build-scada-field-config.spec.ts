@@ -89,4 +89,32 @@ describe('getScadaFieldProcesses', () => {
       else process.env.CORS_ORIGINS = prevCors;
     }
   });
+
+  test('supports SCADA_GATES_CONFIG_PATH without MODBUS_HOST and rejects conflicting env', () => {
+    const prevHost = process.env.MODBUS_HOST;
+    const prevGates = process.env.SCADA_GATES_CONFIG_PATH;
+    const prevSite = process.env.SITE_GATE_ID;
+    try {
+      delete process.env.MODBUS_HOST;
+      process.env.SCADA_GATES_CONFIG_PATH = '  /etc/munbon/gates.json  ';
+      const proc = getScadaFieldProcesses()[0]!;
+      expect(proc.env?.SCADA_GATES_CONFIG_PATH).toBe('/etc/munbon/gates.json');
+      expect(proc.env).not.toHaveProperty('MODBUS_HOST');
+      expect(proc.env?.ALLOW_MACHINE_COMMANDS).toBe('false');
+
+      process.env.MODBUS_HOST = 'field-plc.test';
+      expect(() => getScadaFieldProcesses()).toThrow(/SCADA_GATES_CONFIG_PATH/);
+
+      delete process.env.MODBUS_HOST;
+      process.env.SITE_GATE_ID = 'waste-way';
+      expect(() => getScadaFieldProcesses()).toThrow(/SCADA_GATES_CONFIG_PATH/);
+    } finally {
+      if (prevHost === undefined) delete process.env.MODBUS_HOST;
+      else process.env.MODBUS_HOST = prevHost;
+      if (prevGates === undefined) delete process.env.SCADA_GATES_CONFIG_PATH;
+      else process.env.SCADA_GATES_CONFIG_PATH = prevGates;
+      if (prevSite === undefined) delete process.env.SITE_GATE_ID;
+      else process.env.SITE_GATE_ID = prevSite;
+    }
+  });
 });

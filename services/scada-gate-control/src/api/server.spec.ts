@@ -9,7 +9,10 @@ import { emptyDeviceCapabilitySnapshot } from '../domain/device-registry';
 import { InMemoryAuditRepository } from '../audit/memory-repository';
 import { InMemoryCommandIntentReceiptRepository } from '../command-intents/memory-repository';
 import { createScadaMetrics } from '../metrics/registry';
+import { GateRegistry } from '../state/gate-registry';
 import type { GateActuator } from '../state/gate-controller';
+import { GateController, noopWriteMeter } from '../state/gate-controller';
+import { DEFAULT_GATE_REGISTERS } from '../domain/registers';
 import { buildSnapshot, emptyState, recordPoll, type GateSnapshot } from '../state/store';
 import type { ModbusWrite } from '../domain/command';
 import type { PointReads } from '../transport/types';
@@ -107,8 +110,9 @@ function setup(
 }
 
 describe('GET /api/sites', () => {
-  test('401 without a token', async () => {
-    await request(setup().app).get('/api/sites').expect(401);
+  test('401 without a token (with Cache-Control: no-store)', async () => {
+    const res = await request(setup().app).get('/api/sites').expect(401);
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 
   test('returns the site summary for an authenticated user', async () => {
@@ -434,5 +438,163 @@ describe('strict allowlisted CORS on /api', () => {
       .expect(409);
     expect(res.body.reason).toBe('data_stale');
     expect(ctx.writes).toEqual([]);
+  });
+});
+
+describe('multi-gate GateRegistry routing and security', () => {
+  test('serves multiple gates, sets no-store on /api/sites, routes commands to target registers, and rejects unknown gates before rate limit', async () => {
+    const audit = new InMemoryAuditRepository();
+    const writesA: ModbusWrite[] = [];
+    const writesB: ModbusWrite[] = [];
+    const customRegs = { gateLevel: 204, doorSw: 20, horn: 22, opGate: 208, gateCf: 21 };
+    const mkEntry = (
+      gateId: string,
+      name: string,
+      canonicalGateId: string,
+      unitId: number,
+      registers: typeof DEFAULT_GATE_REGISTERS,
+      writes: ModbusWrite[],
+      coords?: { lng: number; lat: number },
+    ) => {
+      const transport = {
+        connect: async () => undefined,
+        readAll: async () => ({ gateLevel: 2, doorSw: 1, horn: 0, gateCf: 0 }),
+        writeHoldingRegister: async (address: number, value: number) => {
+          writes.push({ kind: 'writeHoldingRegister', point: 'Op_gate', address, value });
+        },
+        writeCoil: async (address: number, value: boolean) => {
+          writes.push({
+            kind: 'writeCoil',
+            point: address === registers.horn ? 'Horn' : 'GateCF',
+            address,
+            value: value ? 1 : 0,
+          });
+        },
+        close: async () => undefined,
+      };
+      const controller = new GateController({
+        transport,
+        thresholds,
+        intervalMs: 3_000,
+        now: () => 1_000,
+        writeMeter: noopWriteMeter,
+      });
+      return {
+        gateId,
+        name,
+        canonicalGateId,
+        endpoint: { host: '127.0.0.1', port: 502, unitId },
+        registers,
+        ...(coords ? { coords } : {}),
+        transport,
+        controller,
+        commandService: new CommandService({
+          actuator: controller,
+          audit,
+          now: () => 1_700_000_000_000,
+          endpoint: { host: '127.0.0.1', port: 502, unitId },
+          site: { gateId, name },
+          registers,
+        }),
+      };
+    };
+
+    const entryA = mkEntry(
+      'waste-way',
+      'Waste Way',
+      'M(0,0;1,0)',
+      1,
+      DEFAULT_GATE_REGISTERS,
+      writesA,
+      { lng: 101.9, lat: 14.9 },
+    );
+    const entryB = mkEntry('canal-b', 'Canal B', 'M(1,0;2,0)', 2, customRegs, writesB);
+    await entryA.controller.poll();
+    await entryB.controller.poll();
+    const gateRegistry = new GateRegistry([entryA, entryB]);
+
+    const metrics = createScadaMetrics();
+    const verifierCfg = {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      [SECRET_FIELD]: SECRET,
+    };
+    const app = buildServer({
+      verifier: new JwtTokenVerifier(
+        verifierCfg as ConstructorParameters<typeof JwtTokenVerifier>[0],
+      ),
+      commandService: entryA.commandService,
+      snapshot: () => okSnapshot,
+      site,
+      endpoint,
+      rateLimit: { windowMs: 60_000, max: 1 },
+      deviceCapabilities: emptyDeviceCapabilitySnapshot(),
+      serviceVerifier: null,
+      receipts: new InMemoryCommandIntentReceiptRepository(),
+      clock: () => 1_700_000_000_000,
+      approvedLineageAnchor: null,
+      siteCanonicalGateId: null,
+      metrics,
+      gateRegistry,
+    });
+
+    const sitesRes = await request(app)
+      .get('/api/sites')
+      .set('authorization', viewerAuth)
+      .expect(200);
+    expect(sitesRes.headers['cache-control']).toBe('no-store');
+    expect(sitesRes.body).toHaveLength(2);
+    expect(sitesRes.body[0]).toMatchObject({ id: 'waste-way', coords: { lng: 101.9, lat: 14.9 } });
+    expect(sitesRes.body[1]).not.toHaveProperty('coords');
+
+    const statusB = await request(app)
+      .get('/api/gates/canal-b/status')
+      .set('authorization', viewerAuth)
+      .expect(200);
+    expect(statusB.headers['cache-control']).toBe('no-store');
+    expect(statusB.body.registers).toEqual(customRegs);
+    expect(statusB.body.endpoint.unitId).toBe(2);
+
+    // Unknown gate returns 404 BEFORE rate limiter (even repeated requests stay 404, not 429)
+    await request(app)
+      .post('/api/gates/unknown-1/command-level')
+      .set('authorization', operatorAuth)
+      .send({ targetValue: 2, confirmed: true })
+      .expect(404);
+    await request(app)
+      .post('/api/gates/unknown-1/command-level')
+      .set('authorization', operatorAuth)
+      .send({ targetValue: 2, confirmed: true })
+      .expect(404);
+
+    // Command to canal-b writes ONLY to canal-b's custom registers and audits canal-b
+    await request(app)
+      .post('/api/gates/canal-b/command-level')
+      .set('authorization', operatorAuth)
+      .send({ targetValue: 3, confirmed: true })
+      .expect(202);
+    expect(writesA).toEqual([]);
+    expect(writesB).toEqual([
+      { kind: 'writeHoldingRegister', point: 'Op_gate', address: 208, value: 3 },
+      { kind: 'writeCoil', point: 'GateCF', address: 21, value: 1 },
+    ]);
+    expect(audit.entries).toMatchObject([{ gateId: 'canal-b', unitId: 2, result: 'ok' }]);
+
+    // Horn command on canal-b routes to custom coil 22 (fresh operator token since rateLimit.max=1)
+    const signOp2 = (roles: string[]): string =>
+      jwt.sign({ sub: 'u2', email: 'op2@rid.go.th', roles, type: 'access' }, SECRET, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        expiresIn: '5m',
+      });
+    const hornAuth = `Bearer ${signOp2(['zone_manager'])}`;
+    const hornRes = await request(app)
+      .post('/api/gates/canal-b/horn')
+      .set('authorization', hornAuth)
+      .send({ enabled: true, confirmed: true })
+      .expect(202);
+    expect(hornRes.body.status).toBe('accepted');
+    expect(writesB).toContainEqual({ kind: 'writeCoil', point: 'Horn', address: 22, value: 1 });
+    expect(writesA).toEqual([]);
   });
 });

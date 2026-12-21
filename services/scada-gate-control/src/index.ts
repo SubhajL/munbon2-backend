@@ -2,15 +2,19 @@ import 'dotenv/config';
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { loadConfig, type AppConfig } from './config';
-import { ModbusSerialTransport } from './transport/modbus-serial-transport';
+import { ModbusSerialTransport, SharedModbusEndpoint } from './transport/modbus-serial-transport';
 import { GateController } from './state/gate-controller';
+import { GateRegistry, type GateRuntimeEntry } from './state/gate-registry';
 import { JwtTokenVerifier } from './api/auth';
 import { RedisRevocationStore } from './api/revocation-store';
 import { createCoalescedReadinessProbe, createDatabaseReadinessProbe } from './api/readiness';
 import { buildServer } from './api/server';
 import { loadDeviceCapabilitySnapshot } from './domain/device-registry';
 import { loadApprovedLineageAnchor } from './domain/approved-field-artifact';
-import { loadApprovedFieldBundle } from './domain/approved-field-bundle';
+import {
+  loadApprovedFieldBundle,
+  type ApprovedFieldRuntimeRegisters,
+} from './domain/approved-field-bundle';
 import { CommandService } from './services/command-service';
 import { InMemoryAuditRepository } from './audit/memory-repository';
 import { PostgresAuditRepository } from './audit/pg-repository';
@@ -25,8 +29,7 @@ import { MachineExecutionService } from './services/machine-execution-service';
 import { SchedulerServiceTokenVerifier, type ServiceTokenVerifier } from './api/service-auth';
 import { createScadaMetrics } from './metrics/registry';
 import { logger } from './utils/logger';
-import { isWritableQuality } from './domain/quality';
-import { REGISTERS } from './domain/registers';
+import { runGracefulShutdown } from './shutdown';
 
 const PG_CONNECTION_TIMEOUT_MS = 5_000;
 const PG_READINESS_TIMEOUT_MS = 2_000;
@@ -92,35 +95,82 @@ async function main(): Promise<void> {
   // One per-process metrics registry, shared by the write chokepoint and the /metrics route.
   const metrics = createScadaMetrics();
 
-  const transport = new ModbusSerialTransport(config.modbus);
-  const controller = new GateController({
-    transport,
-    thresholds: config.freshness,
-    intervalMs: config.modbus.pollIntervalMs,
-    writeMeter: metrics,
-    onError: (error) =>
-      logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'poll error'),
-  });
-
   const storage = await resolveStorage(config);
   const { audit, receipts, executions } = storage;
 
-  const commandService = new CommandService({
-    actuator: controller,
-    audit,
-    now: () => Date.now(),
-    endpoint,
-    site: config.site,
+  // Gates sharing the same normalized (host, port) share ONE lazy TCP socket + reentrant Mutex.
+  const sharedEndpoints = new Map<string, SharedModbusEndpoint>();
+  const runtimeEntries: GateRuntimeEntry[] = config.gates.map((gate) => {
+    const endpointKey = JSON.stringify([gate.modbus.host, gate.modbus.port]);
+    let sharedEndpoint = sharedEndpoints.get(endpointKey);
+    if (!sharedEndpoint) {
+      sharedEndpoint = new SharedModbusEndpoint({ host: gate.modbus.host, port: gate.modbus.port });
+      sharedEndpoints.set(endpointKey, sharedEndpoint);
+    }
+    const transport = new ModbusSerialTransport(
+      gate.modbus,
+      undefined,
+      gate.registers,
+      sharedEndpoint,
+    );
+    const controller = new GateController({
+      transport,
+      thresholds: config.freshness,
+      intervalMs: gate.modbus.pollIntervalMs,
+      queue: sharedEndpoint.mutex,
+      writeMeter: metrics,
+      onError: (error) =>
+        logger.warn(
+          { gateId: gate.gateId, err: error instanceof Error ? error.message : String(error) },
+          'poll error',
+        ),
+    });
+    const gateEndpoint = {
+      host: gate.modbus.host,
+      port: gate.modbus.port,
+      unitId: gate.modbus.unitId,
+    };
+    const commandService = new CommandService({
+      actuator: controller,
+      audit,
+      now: () => Date.now(),
+      endpoint: gateEndpoint,
+      site: { gateId: gate.gateId, name: gate.name },
+      registers: gate.registers,
+    });
+    return {
+      gateId: gate.gateId,
+      name: gate.name,
+      canonicalGateId: gate.canonicalGateId,
+      endpoint: gateEndpoint,
+      registers: gate.registers,
+      ...(gate.coords ? { coords: gate.coords } : {}),
+      transport,
+      controller,
+      commandService,
+    };
   });
 
-  const expectedApprovedGateIds = new Set(
-    config.siteCanonicalGateId ? [config.siteCanonicalGateId] : [],
+  const gateRegistry = new GateRegistry(runtimeEntries);
+  const primaryEntry = runtimeEntries[0]!;
+
+  const expectedApprovedGateIds = new Set<string>();
+  const runtimeRegistersByGate = new Map<string, ApprovedFieldRuntimeRegisters>();
+  for (const gate of config.gates) {
+    if (gate.canonicalGateId !== null) {
+      expectedApprovedGateIds.add(gate.canonicalGateId);
+      runtimeRegistersByGate.set(gate.canonicalGateId, {
+        unitId: gate.modbus.unitId,
+        commandRegister: gate.registers.opGate,
+        readbackRegister: gate.registers.gateLevel,
+      });
+    }
+  }
+  const approvedFieldBundle = loadApprovedFieldBundle(
+    process.env,
+    expectedApprovedGateIds,
+    runtimeRegistersByGate,
   );
-  const approvedFieldBundle = loadApprovedFieldBundle(process.env, expectedApprovedGateIds, {
-    unitId: config.modbus.unitId,
-    commandRegister: REGISTERS.Op_gate.address,
-    readbackRegister: REGISTERS.Gate_Level.address,
-  });
   const deviceCapabilities = approvedFieldBundle
     ? approvedFieldBundle.deviceCapabilities
     : loadDeviceCapabilitySnapshot();
@@ -155,7 +205,7 @@ async function main(): Promise<void> {
   }
 
   const machineExecutionService = new MachineExecutionService({
-    actuator: controller,
+    gateActuators: gateRegistry.machineActuatorsMap(),
     repository: executions,
     capabilities: deviceCapabilities,
     approvedLineageAnchor,
@@ -190,8 +240,8 @@ async function main(): Promise<void> {
       audience: config.auth.jwtAudience,
       revocationStore,
     }),
-    commandService,
-    snapshot: () => controller.snapshot(),
+    commandService: primaryEntry.commandService,
+    snapshot: () => primaryEntry.controller.snapshot(),
     site: config.site,
     endpoint,
     rateLimit: config.rateLimit,
@@ -204,6 +254,8 @@ async function main(): Promise<void> {
     metrics,
     machineExecutionService,
     corsOrigins: config.corsOrigins,
+    gateRegistry,
+    snapshotsByCanonicalGateId: () => gateRegistry.snapshotsByCanonicalGateId(),
     readinessChecks: {
       database: storage.checkReady,
       revocationStore: revocationStore
@@ -215,40 +267,52 @@ async function main(): Promise<void> {
           )
         : undefined,
       actuator: config.allowMachineCommands
-        ? () => isWritableQuality(controller.snapshot().gateLevel.quality)
+        ? () => gateRegistry.areMachineGatesReady()
         : () => {
-            controller.snapshot();
+            gateRegistry.touchAllSnapshots();
             return true;
           },
       isShuttingDown: () => shuttingDown,
     },
   });
 
-  controller.start();
+  gateRegistry.startAll();
   const server = app.listen(config.httpPort, config.httpHost, () => {
+    const baseLog = {
+      gateCount: runtimeEntries.length,
+      host: config.httpHost,
+      port: config.httpPort,
+    };
+    if (runtimeEntries.length > 1) {
+      logger.info(
+        { ...baseLog, gateIds: runtimeEntries.map((entry) => entry.gateId) },
+        'scada-gate-control started',
+      );
+      return;
+    }
     logger.info(
-      {
-        site: config.site,
-        endpoint,
-        host: config.httpHost,
-        port: config.httpPort,
-        intervalMs: config.modbus.pollIntervalMs,
-      },
+      { ...baseLog, site: config.site, endpoint, intervalMs: config.modbus.pollIntervalMs },
       'scada-gate-control started',
     );
   });
 
   const shutdown = (signal: string): void => {
     if (shuttingDown) return;
-    shuttingDown = true;
     logger.info({ signal }, 'shutting down');
-    controller.stop();
-    server.close();
-    void Promise.allSettled([
-      transport.close(),
-      revocationStore ? revocationStore.close() : Promise.resolve(),
-      storage.close(),
-    ]).finally(() => process.exit(0));
+    void runGracefulShutdown({
+      markShuttingDown: () => {
+        shuttingDown = true;
+      },
+      stopPolling: () => gateRegistry.stopAll(),
+      closeServer: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeIdleConnections?.();
+        }),
+      closeTransports: () => gateRegistry.closeTransports(),
+      closeRevocationStore: () => (revocationStore ? revocationStore.close() : Promise.resolve()),
+      closeStorage: () => storage.close(),
+    }).finally(() => process.exit(0));
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));

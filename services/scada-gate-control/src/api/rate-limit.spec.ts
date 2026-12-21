@@ -27,4 +27,24 @@ describe('SlidingWindowRateLimiter', () => {
     now = 1_001; // first hit now outside the window
     expect(limiter.check('u')).toBe(true);
   });
+
+  test('throttles full-map pruning to once per window and removes expired keys after windowMs', () => {
+    let now = 0;
+    const limiter = new SlidingWindowRateLimiter({ windowMs: 1_000, max: 2 }, () => now);
+    limiter.check('stale-1');
+    limiter.check('stale-2');
+    expect(limiter.size).toBe(2);
+    // Within the same window, no premature prune sweep happens
+    now = 500;
+    limiter.check('mid');
+    expect(limiter.size).toBe(3);
+    // Once windowMs passes from last prune, stale-1 and stale-2 are pruned while mid stays
+    now = 1_001;
+    limiter.check('fresh');
+    expect(limiter.size).toBe(2);
+    // After mid also expires and next prune fires, only newest remains
+    now = 2_002;
+    limiter.check('newest');
+    expect(limiter.size).toBe(1);
+  });
 });

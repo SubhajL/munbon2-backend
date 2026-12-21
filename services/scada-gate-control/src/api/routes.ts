@@ -10,6 +10,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { CommandOutcome, CommandService } from '../services/command-service';
+import type { GateRegistry, GateRuntimeEntry } from '../state/gate-registry';
 import type { GateSnapshot } from '../state/store';
 import type { WriteDenyReason } from '../domain/write-safety';
 import type { DeviceCapabilitySnapshot } from '../domain/machine-boundary';
@@ -62,6 +63,10 @@ export type ApiDeps = {
   readonly corsOrigins?: readonly string[];
   /** Optional dependency probes evaluated by `GET /ready`. */
   readonly readinessChecks?: ReadinessChecks;
+  /** Optional multi-gate runtime registry (scoped strictly to `/api/*`, never `/internal/*`). */
+  readonly gateRegistry?: GateRegistry;
+  /** Optional read-only canonical snapshot projection callback (safe for `/internal/*`). */
+  readonly snapshotsByCanonicalGateId?: () => Readonly<Record<string, GateSnapshot>>;
 };
 
 const commandLevelSchema = z.object({ targetValue: z.number(), confirmed: z.boolean() });
@@ -93,26 +98,69 @@ export function buildRouter(deps: ApiDeps): Router {
     (req) => `${req.auth?.userId ?? 'anon'}:${req.params.id}`,
   );
 
-  const ensureGate = (req: Request, res: Response): boolean => {
+  const resolveGate = (
+    req: Request,
+    res: Response,
+  ): {
+    readonly gateId: string;
+    readonly name: string;
+    readonly endpoint: ApiDeps['endpoint'];
+    readonly registers?: GateRuntimeEntry['registers'];
+    readonly snapshot: () => GateSnapshot;
+    readonly commandService: CommandService;
+  } | null => {
+    if (deps.gateRegistry) {
+      const entry = deps.gateRegistry.getByGateId(req.params.id ?? '');
+      if (!entry) {
+        res.status(404).json({ error: 'unknown gate' });
+        return null;
+      }
+      return {
+        gateId: entry.gateId,
+        name: entry.name,
+        endpoint: entry.endpoint,
+        registers: entry.registers,
+        snapshot: () => entry.controller.snapshot(),
+        commandService: entry.commandService,
+      };
+    }
     if (req.params.id !== deps.site.gateId) {
       res.status(404).json({ error: 'unknown gate' });
-      return false;
+      return null;
     }
-    return true;
+    return {
+      gateId: deps.site.gateId,
+      name: deps.site.name,
+      endpoint: deps.endpoint,
+      snapshot: deps.snapshot,
+      commandService: deps.commandService,
+    };
   };
 
-  router.get('/sites', auth, (_req, res) => {
-    const snapshot = deps.snapshot();
-    res.json([
-      {
-        id: deps.site.gateId,
-        name: deps.site.name,
-        connection: snapshot.connection,
-        markerColor: snapshot.markerColor,
-        lastUpdated: snapshot.lastUpdated,
-      },
-    ]);
-  });
+  router.get(
+    '/sites',
+    (_req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      next();
+    },
+    auth,
+    (_req, res) => {
+      if (deps.gateRegistry) {
+        res.json(deps.gateRegistry.listSiteSummaries());
+        return;
+      }
+      const snapshot = deps.snapshot();
+      res.json([
+        {
+          id: deps.site.gateId,
+          name: deps.site.name,
+          connection: snapshot.connection,
+          markerColor: snapshot.markerColor,
+          lastUpdated: snapshot.lastUpdated,
+        },
+      ]);
+    },
+  );
 
   router.get(
     '/gates/:id/status',
@@ -122,63 +170,87 @@ export function buildRouter(deps: ApiDeps): Router {
     },
     auth,
     (req, res) => {
-      if (!ensureGate(req, res)) return;
+      const gate = resolveGate(req, res);
+      if (!gate) return;
       res.json({
-        id: deps.site.gateId,
-        name: deps.site.name,
-        endpoint: deps.endpoint,
-        ...deps.snapshot(),
+        id: gate.gateId,
+        name: gate.name,
+        endpoint: gate.endpoint,
+        ...(gate.registers ? { registers: gate.registers } : {}),
+        ...gate.snapshot(),
       });
     },
   );
 
-  router.post('/gates/:id/command-level', auth, rateLimit, async (req, res, next) => {
-    if (!ensureGate(req, res)) return;
-    const user = req.auth;
-    if (!user) {
-      res.status(401).json({ error: 'unauthenticated' });
-      return;
-    }
-    const parsed = commandLevelSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'invalid body', details: parsed.error.issues });
-      return;
-    }
-    try {
-      const outcome = await deps.commandService.commandGateLevel(
-        user,
-        parsed.data.targetValue,
-        parsed.data.confirmed,
-      );
-      res.status(outcomeStatus(outcome)).json(outcome);
-    } catch (error) {
-      next(error);
-    }
-  });
+  router.post(
+    '/gates/:id/command-level',
+    auth,
+    (req, res, next) => {
+      const gate = resolveGate(req, res);
+      if (!gate) return;
+      res.locals.resolvedGate = gate;
+      next();
+    },
+    rateLimit,
+    async (req, res, next) => {
+      const gate = res.locals.resolvedGate as NonNullable<ReturnType<typeof resolveGate>>;
+      const user = req.auth;
+      if (!user) {
+        res.status(401).json({ error: 'unauthenticated' });
+        return;
+      }
+      const parsed = commandLevelSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid body', details: parsed.error.issues });
+        return;
+      }
+      try {
+        const outcome = await gate.commandService.commandGateLevel(
+          user,
+          parsed.data.targetValue,
+          parsed.data.confirmed,
+        );
+        res.status(outcomeStatus(outcome)).json(outcome);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
-  router.post('/gates/:id/horn', auth, rateLimit, async (req, res, next) => {
-    if (!ensureGate(req, res)) return;
-    const user = req.auth;
-    if (!user) {
-      res.status(401).json({ error: 'unauthenticated' });
-      return;
-    }
-    const parsed = hornSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'invalid body', details: parsed.error.issues });
-      return;
-    }
-    try {
-      const outcome = await deps.commandService.commandHorn(
-        user,
-        parsed.data.enabled,
-        parsed.data.confirmed,
-      );
-      res.status(outcomeStatus(outcome)).json(outcome);
-    } catch (error) {
-      next(error);
-    }
-  });
+  router.post(
+    '/gates/:id/horn',
+    auth,
+    (req, res, next) => {
+      const gate = resolveGate(req, res);
+      if (!gate) return;
+      res.locals.resolvedGate = gate;
+      next();
+    },
+    rateLimit,
+    async (req, res, next) => {
+      const gate = res.locals.resolvedGate as NonNullable<ReturnType<typeof resolveGate>>;
+      const user = req.auth;
+      if (!user) {
+        res.status(401).json({ error: 'unauthenticated' });
+        return;
+      }
+      const parsed = hornSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid body', details: parsed.error.issues });
+        return;
+      }
+      try {
+        const outcome = await gate.commandService.commandHorn(
+          user,
+          parsed.data.enabled,
+          parsed.data.confirmed,
+        );
+        res.status(outcomeStatus(outcome)).json(outcome);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   return router;
 }

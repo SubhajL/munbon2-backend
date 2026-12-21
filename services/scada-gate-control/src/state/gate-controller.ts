@@ -72,17 +72,20 @@ export type GateControllerOptions = {
   // be disarmed by omission (a dropped injection is a compile error, not a silent zero);
   // tests that don't assert on metrics pass `noopWriteMeter`.
   readonly writeMeter: WriteMeter;
+  /** Optional shared mutex (e.g., from SharedModbusEndpoint) for multi-gate TCP sharing. */
+  readonly queue?: Mutex;
 };
 
 export class GateController implements GateActuator {
   private state: StoreState = emptyState();
-  private readonly queue = new Mutex();
+  private readonly queue: Mutex;
   private timer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
   private readonly now: () => number;
 
   constructor(private readonly opts: GateControllerOptions) {
     this.now = opts.now ?? (() => Date.now());
+    this.queue = opts.queue ?? new Mutex();
   }
 
   snapshot(): GateSnapshot {

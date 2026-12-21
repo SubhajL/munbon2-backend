@@ -4,13 +4,13 @@ This runbook deploys software only. It does not authorize commandability, issue 
 
 ## Release inputs
 
-Record the approved full 40-character commit as `CONTROL_RELEASE_SHA`. Build from an immutable checkout of that commit. The central host requires its existing PM2 credentials plus `POSTGRES_URL` and `FLOW_MONITORING_INTERNAL_TOKEN` (`flow-monitoring` connects to TimescaleDB, PostgreSQL, and Redis only — legacy InfluxDB and Kafka support has been retired; `awd-control`'s database hosts are derived from `TIMESCALE_URL`/`POSTGRES_URL`). Whitespace-only values count as unset. `TIMESCALE_URL` and `POSTGRES_URL` must name a network host (unix-socket and multi-host URL forms are rejected). The field host requires `DATABASE_URL`, `JWT_SECRET`, and `MODBUS_HOST`. Do not place values in shell history, manifests, or evidence output.
+Record the approved full 40-character commit as `CONTROL_RELEASE_SHA`. Build from an immutable checkout of that commit. The central host requires its existing PM2 credentials plus `POSTGRES_URL` and `FLOW_MONITORING_INTERNAL_TOKEN` (`flow-monitoring` connects to TimescaleDB, PostgreSQL, and Redis only — legacy InfluxDB and Kafka support has been retired; `awd-control`'s database hosts are derived from `TIMESCALE_URL`/`POSTGRES_URL`). Whitespace-only values count as unset. `TIMESCALE_URL` and `POSTGRES_URL` must name a network host (unix-socket and multi-host URL forms are rejected). The field host requires `DATABASE_URL`, `JWT_SECRET`, and either `MODBUS_HOST` (single-gate mode) or `SCADA_GATES_CONFIG_PATH` (multi-gate mode). Do not place values in shell history, manifests, or evidence output.
 
 Trust inputs remain optional while dark:
 
 - Flow: `HYDRAULIC_COMMANDABILITY_APPROVAL_PATH`
 - Scheduler: `SCHEDULER_SCADA_BASE_URL` and the `SCHEDULER_SERVICE_JWT_*` variables
-- SCADA: `SCADA_APPROVED_FIELD_BUNDLE_PATH`, `SCADA_SITE_CANONICAL_GATE_ID`, `REVOCATION_REDIS_URL`, `REVOCATION_REDIS_TIMEOUT_MS`, `CORS_ORIGINS`, and the `SCHEDULER_SERVICE_JWT_*` variables
+- SCADA: `SCADA_APPROVED_FIELD_BUNDLE_PATH`, `SCADA_SITE_CANONICAL_GATE_ID` (single-gate mode) or `SCADA_GATES_CONFIG_PATH` (multi-gate mode, mutually exclusive with `MODBUS_HOST`/`MODBUS_PORT`/`MODBUS_UNIT_ID`/`SITE_GATE_ID`/`SITE_NAME`/`SCADA_SITE_CANONICAL_GATE_ID`), `REVOCATION_REDIS_URL`, `REVOCATION_REDIS_TIMEOUT_MS`, `CORS_ORIGINS`, and the `SCHEDULER_SERVICE_JWT_*` variables
 
 Supplying trust inputs does not change either tracked command gate. A later trust cutover requires its own operational approval and receipt-store rotation.
 
