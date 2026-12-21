@@ -364,7 +364,7 @@ class DatabaseManager:
     async def get_connection(self) -> AsyncGenerator[asyncpg.Connection, None]:
         """Yield a raw asyncpg connection from the pool (fail-closed).
 
-        Several services (daily_demand_calculator, query_optimizer) call this;
+        Several services (for example, query_optimizer) call this;
         until Wave 2.6b it did not exist, so every one of those call sites
         raised AttributeError and had never executed.
         """

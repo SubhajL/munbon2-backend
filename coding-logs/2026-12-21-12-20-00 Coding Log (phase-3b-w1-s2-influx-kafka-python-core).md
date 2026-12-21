@@ -143,3 +143,59 @@
 - Disposable venvs `/private/tmp/munbon2-w1-s2b-venvs` removed after verification.
 - Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` at `dab16304` left 100% untouched.
 - Local commit created inside `/private/tmp/munbon2-backend-w1-s2b` on `refactor/w1-s2b-water-planning-core-foundation`. **NOT pushed / NO PR / NO merge** pending owner approval.
+
+---
+
+## Slice `W1-S2c` Execution Record
+
+**Worktree:** `/private/tmp/munbon2-backend-w1-s2c` on branch `refactor/w1-s2c-water-planning-core-services` off `origin/main` `8a9729cf9906958358a23f33372fea4b9ab1078c` (`3,692` tracked files). Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` (`dab16304`) left 100% untouched; `.codex/coding-log.current` untouched.
+
+### Scope
+- Updated `packages/water-planning-core/pyproject.toml` (version retained at `0.1.0`; added `fastapi`, `httpx`, `networkx`, `redis` alongside `GeoAlchemy2`, `SQLAlchemy`, `pydantic`, `structlog`; `strawberry-graphql` excluded).
+- Extracted 14 DI-decoupled modules + 3 subpackage `__init__.py` files under `packages/water-planning-core/src/water_planning_core/{api,clients,services}/` with zero upward imports and lazy `structlog.get_logger(__name__)` (zero import-time `setup_logging()`):
+  - `api.auth` (`build_service_auth_dependencies`, `require_non_empty_bearer`, `NoStoreAPIRoute`, `extract_bearer_credential`, `load_principal_for_role`, `load_operator_principal`, `require_graphql_role`)
+  - `clients.{gis_client,ros_client,scheduler_principal_client}` (`ROSClient.get_weekly_water_level` + `_use_mock` retained without `mock_server_url`; `GISClient` without `mock_server_url`; `SchedulerPrincipalClient` fail-closed on `base_url=""`)
+  - `services.{cache_manager,delivery_optimizer,demand_aggregator,feedback_manager,integration_client,priority_engine,priority_resolution,query_optimizer,ros_sync_service,spatial_mapping}` (`IntegrationClient` unified on ROS-GIS fail-closed `RuntimeError` & sanitized hydraulic warnings; `QueryOptimizer` releases DB pool connection before `get_cache_stats()`; `DemandAggregatorService` & `SpatialMappingService` fail closed with `RuntimeError` on missing cache/DB).
+- Replaced 14 modules in `services/bff-water-planning/src/` and 14 modules in `services/ros-gis-integration/src/` with thin DI shims (`23–60` LOC, all `<= 80` LOC), preserving dynamic `monkeypatch` and FastAPI `dependency_overrides` seams (single shared BFF `get_bearer_token is get_bearer_credential` override key, dynamic `principal_client_cls` lambda, dual-module `SpatialMappingService`/`CacheManager` lambdas, `nx` re-export in `delivery_optimizer.py` shims, per-service `_cache_manager_instance`).
+- Retired unreferenced `services/ros-gis-integration/src/services/daily_demand_calculator.py` and `services/ros-gis-integration/tests/unit/test_daily_demand_fail_closed.py` (`B-14`), migrating `test_fakes_mirror_the_real_database_interface` into `services/ros-gis-integration/tests/unit/test_ros_gis_security.py` and updating `services/ros-gis-integration/CLAUDE.md` and `services/ros-gis-integration/src/db/database_manager.py:367` comment.
+- Extended BFF & ROS-GIS AST/source security scans (`Database()`, `CREATE [UNIQUE] INDEX` in `query_optimizer.py`, `mock-token`) to cover `packages/water-planning-core/src`.
+- Wave 1 protected boundary left 100% untouched (`shared/nodejs/`, all 6 `package-lock.json`, 5 pinned legacy services, `control-plan-campaign-ledger.jsonl`, `provisioning_contract.py`, `python-closure-receipts/*.sha256`, `python-closures.lock`, BFF/ROS `requirements.txt`, BFF `database_manager.py`, BFF active `daily_demand_calculator.py`).
+
+### TDD RED Proof (Pre-Implementation)
+- `packages/water-planning-core/tests/`: `11 failed, 12 passed`.
+- `services/bff-water-planning/tests/unit/test_w1_s2c_core_services_shims.py`: `2 failed`.
+- `services/ros-gis-integration/tests/unit/test_w1_s2c_core_services_shims.py` + `test_ros_gis_security.py`: `3 failed, 1 passed`.
+
+### Verification Gates
+- Regular offline wheel install + `python -m pip check` clean in both BFF (`strawberry-graphql==0.322.2`) and ROS-GIS (`0.211.1`) disposable Python 3.11 venvs.
+- Final deterministic wheel: `munbon_water_planning_core-0.1.0-py3-none-any.whl` (`size=58195`, `sha256=4ca776e544e6cdabc5a0c84cf9634463ebff95faf27f625e85744f3a0ed73f33`).
+- **3/3 post-R1-fix stability (`task-269`):**
+  - `packages/water-planning-core/tests/` (BFF venv): `23 passed` (`6.78s`, `6.82s`, `6.77s`).
+  - `packages/water-planning-core/tests/` (ROS venv): `23 passed` (`7.49s`, `7.02s`, `7.05s`).
+  - `services/bff-water-planning`: `356 passed, 31 skipped` (`2.92s`, `2.77s`, `2.72s`).
+  - `services/ros-gis-integration`: `279 passed, 16 skipped` (`1.07s`, `1.06s`, `1.09s`).
+  - `ops/control-plan-read-runtime/tests/` (BFF venv): `39 passed` (`0.13s`, `0.12s`, `0.12s`).
+  - `services/flow-monitoring/tests/unit/test_dead_code_manifest.py` (`--no-cov`): `6 passed` (`0.06s`, `0.06s`, `0.06s`).
+  - Root `tests/planning/ tests/dev/`: `125 passed` (`7.45s`, `7.40s`, `7.48s`).
+- **3/3 pre-R1 `ops/control-plan-read-local/tests/` (`task-189`, untouched by R1 fixes):** `869 passed` (`2.06s`, `2.04s`, `1.98s`).
+- **Root `tests/security/`** (inherited `SIGHUP=SIG_DFL` + `trap`-cleaned temp `infra/pm2/node_modules` symlink, `task-204`): **`1461 passed in 347.85s`**.
+- **Direct disk secret scan (`55` changed paths, post-fix including `bearer_dep` lint fix):** `blocked=[]`.
+- **Test-only follow-up check (after `bearer_dep = svc_auth.get_bearer_token`):** BFF `test_w1_s2c_core_services_shims.py` `3 passed`, `test_w1_s2c_core_modules_pass_tracked_secret_scanner` `1 passed`.
+
+### QCHECK Provenance (`g2-agy-qcheck`)
+- **R1 Discovery:**
+  - Tier 1 Empirical (`research`, `inherit`, `a59370f4-f835-4697-851f-f0d5a0f4ce11`): `0 CRITICAL / 0 HIGH / 2 MEDIUM / 4 LOW` (`MEDIUM-1` `ROSClient.get_weekly_water_level` mock guard; `MEDIUM-2` `SchedulerPrincipalClient` `base_url=""` fallback; `LOW-1` `CLAUDE.md:118`; `LOW-2` `get_bearer_token` override key; `LOW-3` `DemandAggregatorService` missing cache `RuntimeError`; `LOW-4` test rename).
+  - Tier 2 Semantic (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `b860015a-28fb-46f6-a963-41c4e2a78113`; shared Gemini family vs Neon primary): `FIX BEFORE COMMIT` — `0 CRITICAL / 2 HIGH / 3 MEDIUM / 3 LOW / 3 NOTE` (`HIGH-1` unified `get_bearer_token is get_bearer_credential` + dynamic `principal_client_cls`; `HIGH-2` `ROSClient.get_weekly_water_level` empty `base_url`; `MEDIUM-1` dynamic lambda factories for `main.ros_sync_service` & `QueryOptimizer` `@cached`; `MEDIUM-2` `QueryOptimizer.analyze_query_performance` pool lifetime; `MEDIUM-3` `DemandAggregatorService`/`SpatialMappingService` fail-closed `RuntimeError`; `LOW-1` BFF `CREATE INDEX` AST check; `LOW-2` `CLAUDE.md:114,118`; `LOW-3` secret-scanner test covering all 28 shims).
+  - All accepted R1 findings fixed in one batch.
+- **R2 Confirm (scoped strictly to R1 fix diff):**
+  - Tier 1 (`research`, `inherit`, `c609b46c-efb0-4171-9651-670649a4d289`): **`LAND`** (`0 CRITICAL / 0 HIGH / 0 MEDIUM`, all R1 items verified closed; 2 non-blocking LOW notes).
+  - Tier 2 (`research`, `Gemini Carbon (High)`, `ea416543-53a3-4b61-981c-d27a093899bb`; shared Gemini family): **`LAND`** (**`No findings`**, all R1 items verified closed).
+
+### Known Deferrals / Honesty Boundary
+- Live Debian 12 ARM64 wheel-bundle/bootstrap validation, live Docker build, and live disposable PostGIS/Redis integration tests were not executed locally. Exact-SHA `LOCAL-RC-1` acceptance remains bound to `deb416af`.
+- Pre-existing debt carried verbatim (out of scope for `W1-S2c`): `cache_manager.py` `pickle`/`md5`, `integration_client.py` synthetic weather/default boundary fallbacks, `demand_aggregator.py` empty-list indexing in `submit_to_scheduler`, and optional `strawberry` imports in `water_planning_core/schemas/*`.
+
+### Worktree Custody & Delivery Status
+- Disposable venvs `/private/tmp/munbon2-w1-s2c-venvs` removed after verification; temp `infra/pm2/node_modules` symlink confirmed absent.
+- Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` at `dab16304` left 100% untouched.
+- Local commit created inside `/private/tmp/munbon2-backend-w1-s2c` on `refactor/w1-s2c-water-planning-core-services`. **NOT pushed / NO PR / NO merge** pending owner approval.

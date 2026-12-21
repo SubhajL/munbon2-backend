@@ -41,6 +41,28 @@ FOUNDATION_MODULES = (
     "water_planning_core.db.repository",
 )
 
+W1_S2C_MODULES = (
+    "water_planning_core.api",
+    "water_planning_core.api.auth",
+    "water_planning_core.clients",
+    "water_planning_core.clients.gis_client",
+    "water_planning_core.clients.ros_client",
+    "water_planning_core.clients.scheduler_principal_client",
+    "water_planning_core.services",
+    "water_planning_core.services.cache_manager",
+    "water_planning_core.services.delivery_optimizer",
+    "water_planning_core.services.demand_aggregator",
+    "water_planning_core.services.feedback_manager",
+    "water_planning_core.services.integration_client",
+    "water_planning_core.services.priority_engine",
+    "water_planning_core.services.priority_resolution",
+    "water_planning_core.services.query_optimizer",
+    "water_planning_core.services.ros_sync_service",
+    "water_planning_core.services.spatial_mapping",
+)
+
+ALL_PACKAGE_MODULES = FOUNDATION_MODULES + W1_S2C_MODULES
+
 
 def test_no_upward_service_imports_in_package_source():
     py_files = sorted(PKG_DIR.rglob("*.py"))
@@ -64,8 +86,8 @@ def test_no_upward_service_imports_in_package_source():
     assert offenders == [], f"upward service imports found: {offenders}"
 
 
-def test_all_eleven_modules_import_in_isolated_python_mode(tmp_path: Path):
-    import_stmt = "; ".join(f"import {mod}" for mod in FOUNDATION_MODULES)
+def test_all_package_modules_import_in_isolated_python_mode(tmp_path: Path):
+    import_stmt = "; ".join(f"import {mod}" for mod in ALL_PACKAGE_MODULES)
     proc = subprocess.run(
         [sys.executable, "-I", "-c", import_stmt],
         cwd=tmp_path,
@@ -73,6 +95,22 @@ def test_all_eleven_modules_import_in_isolated_python_mode(tmp_path: Path):
         text=True,
     )
     assert proc.returncode == 0, f"isolated import failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+
+
+def test_importing_all_package_modules_keeps_logging_unconfigured(tmp_path: Path):
+    imports = "\n".join(f"import {mod}" for mod in ALL_PACKAGE_MODULES)
+    script = (
+        f"{imports}\n"
+        "from water_planning_core.core import logging as wpc_logging\n"
+        "assert wpc_logging._configured_state is None, wpc_logging._configured_state\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"lazy logging violated:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
 
 
 def test_package_contains_no_s1a_forbidden_names():

@@ -24,8 +24,9 @@ replace it with a host-level package overlay.
 
 ## Tests
 pytest + pytest-asyncio. `tests/conftest.py` puts `src` on the path (src-rooted imports);
-suite = `pytest` (settings + the 2.6b fail-closed/interface/query-shape locks
-for `daily_demand_calculator` + the 2.5 dataset-version and requirement-publication
+suite = `pytest` (settings + the `DatabaseManager.get_connection` interface check
+migrated to `test_ros_gis_security.py` after retiring dead `daily_demand_calculator.py`
+in `W1-S2c` + the 2.5 dataset-version and requirement-publication
 schema/repository locks). The PostgreSQL contract tests under `tests/integration/` skip
 unless their gate env vars name a disposable migrated database
 (`WATER_REQUIREMENT_TEST_POSTGRES_URL` for the repository contract suite,
@@ -110,9 +111,9 @@ never republished. Configuration and programming errors remain 500-class.
 ROS Service (REST) → demand calc → `_combine_demands()` (strategy-driven) → upsert `ros_gis.daily_demands` → aggregate by section/gate → submit to **Scheduler** (`POST /api/v1/scheduler/demands`). Syncs ROS→GIS (`POST /api/v1/ros-demands/bulk`). Consumes **flow-monitoring** for gate/level state.
 
 ## Gotchas / Watch-outs
-- 🐛 **Likely KeyError bug**: `IntegrationClient.base_urls` defines only `flow_monitoring`/`scheduler`/`weather`, but code reads `base_urls['gis']` and `base_urls['ros']` (in `integration_client.py` + `ros_sync_service.py`) → `KeyError` in the ROS-sync / crop-requirements paths.
+- `IntegrationClient.base_urls` includes `flow_monitoring`, `scheduler`, `gis`, `ros`, and `weather` (unified in `water_planning_core.services.integration_client` during `W1-S2c`).
 - **AquaCrop demand is effectively empty**: `ros_gis.aquacrop_results` is **READ but written by nothing in-repo** (only the mock-server embeds a randomized dict in an HTTP response). With default `aquacrop_priority`, the strategy **silently falls back to ROS** (remediation F-06). Log the source.
 - Mock/real split by `USE_MOCK_SERVER`: in mock mode the ROS clients return hardcoded data and the periodic sync loop does **not** start.
 - Many hardcoded "real-path" constants: `et_mm_day=5.5`, `water_need_mm=6.6`, `percolation_mm=14`, `moistureDeficitPercent=20`, area factor `×1.6`, hardcoded Kc/zone maps, `Authorization: Bearer mock-token`, synthetic delivery paths. Treat outputs as provisional.
-- **Fail-closed rule (Wave 2.6b)**: `_get_active_plots` serves mock plots ONLY under `USE_MOCK_SERVER`; a real-mode DB failure raises (aborts the run) — never re-add fabricate-on-failure fallbacks. Locked by `tests/unit/test_daily_demand_fail_closed.py`. Client `except` paths still degrade to empty (`[]`/`None`) — silent-empty debt for the 2.6 producer PR.
+- **Fail-closed rule (Wave 2.6b / `W1-S2c` `B-14`)**: Dead `services/ros-gis-integration/src/services/daily_demand_calculator.py` and `tests/unit/test_daily_demand_fail_closed.py` were retired in `W1-S2c`; the `DatabaseManager.get_connection` interface check now lives in `tests/unit/test_ros_gis_security.py`. (BFF retains its active `daily_demand_calculator.py` and `test_daily_demand_fail_closed.py`.) Client `except` paths still degrade to empty (`[]`/`None`) — silent-empty debt for the 2.6 producer PR.
 - Port collision: `ROS_SERVICE_URL` default `:3047` equals this service's own effective port.

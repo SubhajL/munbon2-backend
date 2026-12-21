@@ -75,7 +75,16 @@ def test_pyproject_declares_offline_zero_dep_pep517_backend():
     assert project["version"] == "0.1.0"
     assert project["requires-python"] == ">=3.11"
     deps_joined = "\n".join(project["dependencies"]).lower()
-    for dep in ("geoalchemy2", "sqlalchemy", "pydantic", "structlog"):
+    for dep in (
+        "geoalchemy2",
+        "sqlalchemy",
+        "fastapi",
+        "httpx",
+        "networkx",
+        "pydantic",
+        "redis",
+        "structlog",
+    ):
         assert dep in deps_joined
     assert "strawberry" not in deps_joined
 
@@ -105,7 +114,16 @@ def test_build_wheel_is_deterministic_and_excludes_strawberry(tmp_path: Path):
     assert "Name: munbon-water-planning-core" in metadata
     assert "Version: 0.1.0" in metadata
     assert "Requires-Python: >=3.11" in metadata
-    for dep in ("GeoAlchemy2", "SQLAlchemy", "pydantic", "structlog"):
+    for dep in (
+        "GeoAlchemy2",
+        "SQLAlchemy",
+        "fastapi",
+        "httpx",
+        "networkx",
+        "pydantic",
+        "redis",
+        "structlog",
+    ):
         assert f"Requires-Dist: {dep}" in metadata
     assert "strawberry" not in metadata.lower()
     assert "Root-Is-Purelib: true" in info["wheel"]
