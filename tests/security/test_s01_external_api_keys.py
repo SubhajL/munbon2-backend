@@ -1,4 +1,4 @@
-"""Acceptance tests for S01 slice D2: removed API-key literals and the smoke-test key input."""
+"""Acceptance tests for S01 slice D2: removed API-key literals and retired external-api paths."""
 
 from __future__ import annotations
 
@@ -13,11 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from test_s01_runtime_credentials import _fake_tools, _records
-
 ROOT = Path(__file__).resolve().parents[2]
 SCANNER_PATH = ROOT / "tools/security/scan_tracked_secrets.py"
-SMOKE_SCRIPT = ROOT / "services/sensor-data/test-deployed-api.sh"
 LEGACY_DIGEST_DOMAIN = b"munbon-legacy-literal/v1\x00"
 KEY_ALPHABET = rb"[a-z0-9-]"
 GITLINK_MODE = b"160000"
@@ -40,7 +37,42 @@ V2_KEY_DIGESTS = frozenset(
     }
 )
 V2_KEY_LENGTHS = (15, 16)
-V2_KEY_PATHSPECS = ("services/external-api", "deploy-external-api-v2-ec2.sh")
+# Surviving non-Track-C2 historical docs, Lambda deployment files, and tunnel helper.
+# No new carrier may be added anywhere in the repository.
+V2_KEY_FROZEN_HISTORICAL_CARRIERS: frozenset[str] = frozenset(
+    {
+        "docs/CLAUDE_INSTANCES_MASTER.md",
+        "docs/CLAUDE_INSTANCE_3_EXTERNAL_API.md",
+        "docs/START_MICROSERVICES.md",
+        "docs/services/sensor-data/AOS_API_SUCCESS.md",
+        "docs/services/sensor-data/AOS_MSSQL_SETUP.md",
+        "docs/services/sensor-data/API_ENDPOINTS_COMPLETE.md",
+        "docs/services/sensor-data/CLOUDFLARE_TUNNEL_TROUBLESHOOTING.md",
+        "docs/services/sensor-data/DATA_API_COMPLETE_SETUP.md",
+        "docs/services/sensor-data/DEPLOYED_API_ENDPOINTS.md",
+        "docs/services/sensor-data/DYNAMIC_API_KEY_OPTIONS.md",
+        "docs/services/sensor-data/EXTERNAL_API_SUMMARY.md",
+        "docs/services/sensor-data/TUNNEL_PERMANENT_SETUP.md",
+        "docs/services/sensor-data/deployments/aws-lambda/STEP_BY_STEP_PROXY_SETUP.md",
+        "docs/services/sensor-data/vercel-deployment/README.md",
+        "services/sensor-data/deployments/aws-lambda/deploy-data-api-proxy.sh",
+        "services/sensor-data/deployments/aws-lambda/fix-tunnel-url.sh",
+        "services/sensor-data/deployments/aws-lambda/lambda-proxy-env.txt",
+        "services/sensor-data/deployments/aws-lambda/serverless-data-api.yml",
+        "services/sensor-data/deployments/aws-lambda/setup-lambda-proxy-free.sh",
+        "services/sensor-data/deployments/aws-lambda/update-tunnel-url.sh",
+        "services/sensor-data/update-tunnel-url.js",
+    }
+)
+RETIRED_EXTERNAL_API_KEY_DIRS = ("services/external-api",)
+RETIRED_EXTERNAL_API_KEY_FILES = (
+    "services/external-api/package.json",
+    "services/external-api/src/external-api-keys.js",
+    "services/external-api/src/external-api-v2-ec2-multi-db.js",
+    "services/external-api/src/external-api-v2-ec2.js",
+    "deploy-external-api-v2-ec2.sh",
+    "services/sensor-data/test-deployed-api.sh",
+)
 
 SYNTHETIC_LITERAL = b"s01-synthetic-literal-00001"
 SYNTHETIC_LENGTHS = (len(SYNTHETIC_LITERAL), len(SYNTHETIC_LITERAL) + 1)
@@ -48,12 +80,6 @@ SYNTHETIC_DIGESTS = frozenset(
     {hashlib.sha256(LEGACY_DIGEST_DOMAIN + SYNTHETIC_LITERAL).hexdigest()}
 )
 
-SMOKE_KEY_INPUT = "EXTERNAL_API_KEY"
-SMOKE_KEY_HEADER = "X-API-Key"
-# Every character the smoke-test key alphabet allows.
-SMOKE_KEY_VALUE = (
-    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._~+/=-"
-)
 INHERITED_GIT_VARIABLES = (
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -62,10 +88,6 @@ INHERITED_GIT_VARIABLES = (
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 )
-# test-deployed-api.sh probes nine data endpoints and two error cases with the key,
-# plus one unauthenticated request.
-AUTHENTICATED_CALLS = 11
-UNAUTHENTICATED_CALLS = 1
 
 
 @functools.lru_cache(maxsize=1)
@@ -102,12 +124,34 @@ def _carries_literal(
     return _scanner_module()._legacy_match(data, _key_matcher(digests, lengths))
 
 
+def _clean_git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_SYSTEM=os.devnull,
+    )
+    return env
+
+
 def _tracked_contents(
     root: Path, pathspecs: tuple[str, ...] = ()
 ) -> list[tuple[str, bytes]]:
+    env = _clean_git_env()
     listing = subprocess.run(
-        ["git", "ls-files", "-s", "-z", "--error-unmatch", "--", *pathspecs],
-        cwd=root,
+        [
+            "git",
+            "--literal-pathspecs",
+            "-C",
+            str(root),
+            "ls-files",
+            "-s",
+            "-z",
+            "--error-unmatch",
+            "--",
+            *pathspecs,
+        ],
+        env=env,
         capture_output=True,
         check=True,
     ).stdout
@@ -118,8 +162,8 @@ def _tracked_contents(
         if mode != GITLINK_MODE:
             entries.append((os.fsdecode(path), object_id))
     batch = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=root,
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        env=env,
         input=b"".join(object_id + b"\n" for _, object_id in entries),
         capture_output=True,
         check=True,
@@ -176,7 +220,12 @@ class TestCarriesLiteral:
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), *args],
+        env=_clean_git_env(),
+        check=True,
+        capture_output=True,
+    )
 
 
 class TestTrackedContents:
@@ -222,95 +271,86 @@ class TestTrackedContents:
         with pytest.raises(subprocess.CalledProcessError):
             _tracked_contents(repo, ("renamed-away.sh",))
 
+    def test_ignores_inherited_git_index_and_glob_pathspecs(
+        self, tmp_path, monkeypatch
+    ):
+        repo = self._repo(tmp_path, self.CLEAN)
+        bracket_name = "[carrier].txt"
+        (repo / bracket_name).write_bytes(SYNTHETIC_LITERAL)
+        _git(repo, "add", "--", bracket_name)
+        monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "bogus-index"))
+        monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
+        contents = _tracked_contents(repo, (bracket_name,))
+        assert _carriers(contents, SYNTHETIC_DIGESTS, SYNTHETIC_LENGTHS) == [
+            bracket_name
+        ]
+
 
 def test_removed_lambda_api_keys_are_absent_from_every_tracked_file():
     contents = _tracked_contents(ROOT)
     assert _carriers(contents, LAMBDA_KEY_DIGESTS, LAMBDA_KEY_LENGTHS) == []
 
 
-def test_external_api_service_and_deployer_carry_no_v2_key_literal():
-    contents = _tracked_contents(ROOT, V2_KEY_PATHSPECS)
-    assert _carriers(contents, V2_KEY_DIGESTS, V2_KEY_LENGTHS) == []
-
-
-def _run_smoke_script(
-    tmp_path: Path, key_pairs: list[tuple[str, str]]
-) -> tuple[subprocess.CompletedProcess, list[dict]]:
-    fakes = _fake_tools(tmp_path, ("curl", "jq"))
-    log = tmp_path / "capture.jsonl"
-    env = dict(
-        [
-            ("PATH", f"{fakes}:/usr/bin:/bin"),
-            ("HOME", str(tmp_path)),
-            ("S01_CAPTURE_LOG", str(log)),
-            *key_pairs,
-        ]
+def _git_ls_files(
+    root: Path, *extra_args: str, pathspecs: tuple[str, ...]
+) -> list[str]:
+    command = [
+        "git",
+        "--literal-pathspecs",
+        "-c",
+        f"core.excludesFile={os.devnull}",
+        "-C",
+        str(root),
+        "ls-files",
+        "-z",
+        *extra_args,
+        "--",
+        *pathspecs,
+    ]
+    output = subprocess.check_output(command, env=_clean_git_env())
+    if not output:
+        return []
+    return sorted(
+        entry.decode("utf-8", errors="surrogateescape")
+        for entry in output.split(b"\x00")
+        if entry
     )
-    result = subprocess.run(
-        ["/bin/bash", str(SMOKE_SCRIPT)],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=60,
+
+
+def test_v2_external_api_keys_do_not_spread_beyond_frozen_historical_carriers():
+    contents = _tracked_contents(ROOT)
+    found = set(_carriers(contents, V2_KEY_DIGESTS, V2_KEY_LENGTHS))
+    unexpected = sorted(found - V2_KEY_FROZEN_HISTORICAL_CARRIERS)
+    assert unexpected == [], (
+        f"compromised V2 key literal appeared outside frozen historical carriers: {unexpected}"
     )
-    return result, [record for record in _records(log) if record["name"] == "curl"]
 
 
-def _header_arguments(argv: list[str]) -> list[str]:
-    return [argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-H"]
-
-
-class TestSmokeScriptKeyInput:
-    @pytest.mark.parametrize(
-        "key_pairs",
-        [
-            [],
-            [(SMOKE_KEY_INPUT, "")],
-            [(SMOKE_KEY_INPUT, "   ")],
-            [(SMOKE_KEY_INPUT, "s01-syn-a,s01-syn-b")],
-            [(SMOKE_KEY_INPUT, "s01-syn a")],
-            [(SMOKE_KEY_INPUT, "s01-syn-a\nX-Injected:1")],
-            [(SMOKE_KEY_INPUT, "s01-syn-a\rX-Injected:1")],
-            # In EUC locales bash reads a high byte plus newline as one character.
-            [
-                (SMOKE_KEY_INPUT, "s01-syn-a\udca4\nX-Injected:1"),
-                ("LC_ALL", "ko_KR.eucKR"),
-            ],
-        ],
-        ids=[
-            "unset",
-            "empty",
-            "blank",
-            "list",
-            "inner-space",
-            "newline-injection",
-            "carriage-return-injection",
-            "euc-newline-injection",
-        ],
+def test_retired_external_api_key_paths_are_absent():
+    linked_dirs = [
+        d for d in RETIRED_EXTERNAL_API_KEY_DIRS if os.path.islink(ROOT / d)
+    ]
+    assert linked_dirs == [], (
+        f"retired external-api dir must not be a symlink: {linked_dirs}"
     )
-    def test_refuses_before_any_request_without_a_single_key(self, tmp_path, key_pairs):
-        result, calls = _run_smoke_script(tmp_path, key_pairs)
-        assert result.returncode != 0
-        assert calls == []
-        assert SMOKE_KEY_INPUT in result.stderr
-
-    def test_sends_the_provided_key_as_a_header_read_from_curl_stdin(self, tmp_path):
-        result, calls = _run_smoke_script(
-            tmp_path, [(SMOKE_KEY_INPUT, SMOKE_KEY_VALUE)]
-        )
-        authenticated = [call for call in calls if call["stdin"]]
-        unauthenticated = [call for call in calls if not call["stdin"]]
-        assert result.returncode == 0
-        assert [call["stdin"] for call in authenticated] == [
-            f"{SMOKE_KEY_HEADER}: {SMOKE_KEY_VALUE}\n"
-        ] * AUTHENTICATED_CALLS
-        assert [_header_arguments(call["argv"]) for call in authenticated] == [
-            ["@-"]
-        ] * AUTHENTICATED_CALLS
-        assert [_header_arguments(call["argv"]) for call in unauthenticated] == [
-            []
-        ] * UNAUTHENTICATED_CALLS
-        assert not any(SMOKE_KEY_VALUE in arg for call in calls for arg in call["argv"])
-        assert SMOKE_KEY_VALUE not in result.stdout + result.stderr
+    tracked_dirs = _git_ls_files(ROOT, pathspecs=RETIRED_EXTERNAL_API_KEY_DIRS)
+    assert tracked_dirs == [], (
+        f"retired external-api dir remains tracked: {tracked_dirs[:10]}"
+    )
+    untracked_dirs = _git_ls_files(
+        ROOT,
+        "--others",
+        "--exclude-standard",
+        pathspecs=RETIRED_EXTERNAL_API_KEY_DIRS,
+    )
+    assert untracked_dirs == [], (
+        f"retired external-api dir has unignored leftovers: {untracked_dirs[:10]}"
+    )
+    tracked_files = _git_ls_files(ROOT, pathspecs=RETIRED_EXTERNAL_API_KEY_FILES)
+    assert tracked_files == [], (
+        f"retired external-api key-guarded files remain tracked: {tracked_files}"
+    )
+    present = [rel for rel in RETIRED_EXTERNAL_API_KEY_FILES if os.path.lexists(ROOT / rel)]
+    assert present == [], (
+        f"retired external-api key-guarded files remain on disk: {present}"
+    )

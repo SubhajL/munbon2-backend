@@ -36,5 +36,5 @@ Jest + ts-jest (`jest.config.js`); roots `src/`, `test/`, `lambda/`; `*.spec.ts`
 - ⚠️ **Committed secrets/hosts** (SEC): EC2 IP `<EC2_HOST>`, DB passwords, `INTERNAL_API_KEY` default `munbon-internal-…` in committed files → treat as compromised, rotate, do not extend the pattern.
 - **Three PM2 ecosystem files** with different roles: `ecosystem.config.js` (local dev API+unified-api+cloudflare-tunnel), `ecosystem.consumer.config.js` (consumer, Timescale :5433 `munbon_timescale`), `ecosystem.ec2.config.js` (built consumer, :5432 `sensor_data`). **Inconsistent DB port/name defaults** across code (5432 vs 5433; `munbon_timescale` vs `sensor_data`).
 - Consumer **deletes SQS messages even on processing failure** (prevents retries but can drop data).
-- `tsconfig` is loose (`strict:false`, `noImplicitAny:false`). Heavy dead-code clutter: many `*.ts.skip/.bak/.backup`, `main-original.ts`, `unified-api-*` variants, ~150 root scripts — **verify a file is live before editing**.
+- `tsconfig` is loose (`strict:false`, `noImplicitAny:false`). Heavy dead-code clutter: many `*.ts.skip/.bak/.backup`, `main-original.ts`, `unified-api-*` variants (legacy loose service-root scripts retired in W1-S1b/W1-S1c) — **verify a file is live before editing**.
 - No Dockerfile / no service README; deployment is serverless (ingestion) + PM2/tunnel (APIs).

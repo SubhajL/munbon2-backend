@@ -2,7 +2,7 @@
 
 ## Overview
 - **Type**: Polyglot microservices **monorepo** (each service is standalone; there is **no** root workspace, no Turborepo, no pnpm workspace).
-- **Stack**: Node.js/TypeScript (6 active services) + Python/FastAPI (4 active services), plus 8 pinned legacy/dormant `services/*` dirs pending Wave 1C/Wave 2 retirement. No Go services are currently implemented despite historical planning docs.
+- **Stack**: Node.js/TypeScript (6 active services) + Python/FastAPI (4 active services), plus 5 pinned legacy/dormant `services/*` dirs pending Wave 2 retirement. No Go services are currently implemented despite historical planning docs.
 - **Domain**: Automated water control for Thailand's Munbon Irrigation Project — demand planning → scheduling → gate hydraulics → SCADA/Modbus actuation, plus IoT sensor ingestion.
 - **Orchestration**: PM2 (`infra/pm2/ecosystem-irrigation.config.js` + per-service `ecosystem*.config.js`); per-service Dockerfiles; deploy to EC2. Databases run as separate containers.
 - **Shared code**: `shared/nodejs` (retained in Wave 1 for `services/auth` lockfile, `services/gis` dependency, and `LOCAL-RC-1` bundle parity; `shared/python` removed in `W1-S1a`).
@@ -69,7 +69,7 @@ pm2 start ecosystem.config.js            # run a service's PM2 config
 pm2 start infra/pm2/ecosystem-irrigation.config.js
 docker build -t <svc> services/<svc>     # per-service Dockerfile (not all services have one)
 ```
-CI: Active `.github/workflows/*.yml` files are test and security gates (`control-plane-hardening-tests.yml`, `flow-monitoring-tests.yml`, `secret-scan.yml`, `sensor-data-cloud-jobs.yml`). Legacy K3s/Docker/SSH deployment workflows have been removed (historical workflows remain `.disabled`).
+CI: Active `.github/workflows/*.yml` files are test and security gates (`control-plane-hardening-tests.yml`, `flow-monitoring-tests.yml`, `secret-scan.yml`, `sensor-data-cloud-jobs.yml`). Legacy K3s/Docker/SSH deployment workflows (and historical disabled workflow files) have been removed.
 
 ### Quality Gates (run before every PR, from the service dir)
 - **Node**: `npx tsc --noEmit && npm run lint && npm test`
@@ -81,7 +81,7 @@ CI: Active `.github/workflows/*.yml` files are test and security gates (`control
 
 ```
 munbon2-backend/
-├── services/                      # 18 tracked dirs (10 active + 8 pinned legacy/dormant; each standalone)
+├── services/                      # 15 tracked dirs (10 active + 5 pinned legacy/dormant; each standalone)
 │   ├── auth/                      # JS/Express — auth & JWT issuance / Redis revocation
 │   ├── flow-monitoring/           # Python/FastAPI — gate hydraulics, demand→gate control  → services/flow-monitoring/CLAUDE.md
 │   ├── scada-gate-control/        # TS/Express — Modbus TCP gate actuation + audit         → services/scada-gate-control/CLAUDE.md
@@ -92,15 +92,15 @@ munbon2-backend/
 │   ├── ros-gis-integration/       # Python — ROS/Excel demand → ros_gis pipeline            → services/ros-gis-integration/CLAUDE.md
 │   ├── scheduler/                 # Python/FastAPI — control plans & dispatch               → services/scheduler/CLAUDE.md
 │   ├── smartfarm-water-control/   # JS/Express — Smart Farm outbox & MSSQL valve adapter
-│   └── … (8 pinned legacy/dormant: awd-control, bff-water-control, external-api, gis, rid-ms, ros, sensor-location-mapping, water-accounting)
+│   └── … (5 pinned legacy/dormant: awd-control, gis, rid-ms, ros, water-accounting)
 ├── shared/nodejs/                 # retained in Wave 1 (services/auth lockfile, services/gis dep, LOCAL-RC-1 bundle)
 ├── infra/pm2/                     # PM2 ecosystem configs
-├── .github/workflows/             # CI (mostly manual/disabled)
+├── .github/workflows/             # CI (4 active test/security/cloud-job workflows)
 ├── docs/                          # documentation (tracked normally; narrow local hygiene/secret guards remain in .gitignore)
 └── CLAUDE.md                      # this file
 ```
 
-**Active services** (10): `auth`, `bff-water-planning`, `daily-chart-notifier`, `flow-monitoring`, `ros-gis-integration`, `scada-gate-control`, `scada-gate-control-web`, `scheduler`, `sensor-data`, `smartfarm-water-control`. The remaining 8 tracked `services/*` dirs (`awd-control`, `bff-water-control`, `external-api`, `gis`, `rid-ms`, `ros`, `sensor-location-mapping`, `water-accounting`) are pinned by `EV-*` register refs, `infra/pm2`, or `tests/security/` pending `W1-S1c`/Wave 2 retirement.
+**Active services** (10): `auth`, `bff-water-planning`, `daily-chart-notifier`, `flow-monitoring`, `ros-gis-integration`, `scada-gate-control`, `scada-gate-control-web`, `scheduler`, `sensor-data`, `smartfarm-water-control`. The remaining 5 tracked `services/*` dirs (`awd-control`, `gis`, `rid-ms`, `ros`, `water-accounting`) are pinned by `EV-*` register refs, `infra/pm2`, or `tests/security/` pending Wave 2 retirement.
 
 ---
 
