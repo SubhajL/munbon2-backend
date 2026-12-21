@@ -29,7 +29,9 @@ const MAX_BUNDLE_BYTES = 1_048_576;
 export function loadApprovedFieldBundle(
   env: NodeJS.ProcessEnv = process.env,
   expectedApprovedGateIds: ReadonlySet<string>,
-  runtimeRegisters: ApprovedFieldRuntimeRegisters,
+  runtimeRegisters:
+    | ApprovedFieldRuntimeRegisters
+    | ReadonlyMap<string, ApprovedFieldRuntimeRegisters>,
 ): ApprovedFieldBundle | null {
   const rawPath = env.SCADA_APPROVED_FIELD_BUNDLE_PATH;
   if (rawPath === undefined) return null;
@@ -76,15 +78,40 @@ export function loadApprovedFieldBundle(
     );
   }
   validateApprovedRegistryCoverage(artifact, expectedApprovedGateIds);
+  const seenDeviceUnitRegisters = new Map<string, Map<number, string>>();
   for (const gate of artifact.gates) {
+    const liveRegisters =
+      runtimeRegisters instanceof Map
+        ? runtimeRegisters.get(gate.canonical_gate_id)
+        : runtimeRegisters;
+    if (!liveRegisters) {
+      throw new ApprovedFieldArtifactError(
+        `missing live runtime register mapping for approved gate '${gate.canonical_gate_id}'`,
+      );
+    }
     if (
-      gate.register.unit_id !== runtimeRegisters.unitId ||
-      gate.register.command_register !== runtimeRegisters.commandRegister ||
-      gate.register.readback_register !== runtimeRegisters.readbackRegister
+      gate.register.unit_id !== liveRegisters.unitId ||
+      gate.register.command_register !== liveRegisters.commandRegister ||
+      gate.register.readback_register !== liveRegisters.readbackRegister
     ) {
       throw new ApprovedFieldArtifactError(
         `approved register map for gate '${gate.canonical_gate_id}' does not match the live runtime`,
       );
+    }
+    const unitKey = JSON.stringify([gate.device_id, gate.register.unit_id]);
+    let used = seenDeviceUnitRegisters.get(unitKey);
+    if (!used) {
+      used = new Map<number, string>();
+      seenDeviceUnitRegisters.set(unitKey, used);
+    }
+    for (const addr of [gate.register.command_register, gate.register.readback_register]) {
+      const prior = used.get(addr);
+      if (prior !== undefined) {
+        throw new ApprovedFieldArtifactError(
+          `approved register collision on address ${addr} between '${prior}' and '${gate.canonical_gate_id}'`,
+        );
+      }
+      used.set(addr, gate.canonical_gate_id);
     }
     if (gate.quantizer.targets.some((target) => !isGateLevel(target.target_level))) {
       throw new ApprovedFieldArtifactError(

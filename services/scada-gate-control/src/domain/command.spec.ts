@@ -32,4 +32,15 @@ describe('buildHornCommand', () => {
       { kind: 'writeCoil', point: 'Horn', address: 15, value: 0 },
     ]);
   });
+
+  test('supports custom per-gate register maps for both gate level and horn', () => {
+    const custom = { gateLevel: 204, doorSw: 20, horn: 22, opGate: 208, gateCf: 21 };
+    expect(buildGateLevelCommand(4, custom)).toEqual([
+      { kind: 'writeHoldingRegister', point: 'Op_gate', address: 208, value: 4 },
+      { kind: 'writeCoil', point: 'GateCF', address: 21, value: 1 },
+    ]);
+    expect(buildHornCommand(true, custom)).toEqual([
+      { kind: 'writeCoil', point: 'Horn', address: 22, value: 1 },
+    ]);
+  });
 });

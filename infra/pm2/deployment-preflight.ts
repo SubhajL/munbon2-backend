@@ -1,3 +1,5 @@
+import { LEGACY_SINGLE_GATE_ENV } from './build-scada-field-config';
+
 export type DeploymentRole = 'central' | 'field';
 
 export type DeploymentProcess = {
@@ -110,6 +112,18 @@ export function validateDeploymentPreflight(
   }
   if (scada.script !== 'dist/index.js' || scada.env?.ALLOW_MACHINE_COMMANDS !== 'false') {
     throw new Error('SCADA machine-boundary topology is not dark');
+  }
+  if (scada.env?.SCADA_GATES_CONFIG_PATH !== undefined) {
+    if (scada.env.SCADA_GATES_CONFIG_PATH.trim() === '') {
+      throw new Error('SCADA_GATES_CONFIG_PATH must not be blank');
+    }
+    for (const conflictKey of LEGACY_SINGLE_GATE_ENV) {
+      if (scada.env[conflictKey] !== undefined && scada.env[conflictKey] !== '') {
+        throw new Error(
+          `SCADA_GATES_CONFIG_PATH cannot be combined with legacy single-gate variable ${conflictKey}`,
+        );
+      }
+    }
   }
   return {
     approved: true,

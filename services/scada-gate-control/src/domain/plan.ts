@@ -7,6 +7,7 @@
  * The API/transport slices MUST call these, never `build*Command` directly.
  */
 import { buildGateLevelCommand, buildHornCommand, type ModbusWrite } from './command';
+import { DEFAULT_GATE_REGISTERS, type GateRegisterMap } from './registers';
 import {
   evaluateGateLevelWriteSafety,
   evaluateHornWriteSafety,
@@ -20,16 +21,18 @@ export type CommandPlan =
 
 export function planGateLevelCommand(
   ctx: CommandWriteContext & { readonly targetValue: number },
+  registers: GateRegisterMap = DEFAULT_GATE_REGISTERS,
 ): CommandPlan {
   const safety = evaluateGateLevelWriteSafety(ctx);
   if (!safety.allowed) return safety;
-  return { allowed: true, writes: buildGateLevelCommand(safety.target) };
+  return { allowed: true, writes: buildGateLevelCommand(safety.target, registers) };
 }
 
 export function planHornCommand(
   ctx: CommandWriteContext & { readonly enabled: boolean },
+  registers: GateRegisterMap = DEFAULT_GATE_REGISTERS,
 ): CommandPlan {
   const safety = evaluateHornWriteSafety(ctx);
   if (!safety.allowed) return safety;
-  return { allowed: true, writes: buildHornCommand(ctx.enabled) };
+  return { allowed: true, writes: buildHornCommand(ctx.enabled, registers) };
 }

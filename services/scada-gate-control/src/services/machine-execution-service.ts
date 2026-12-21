@@ -13,11 +13,18 @@ import { newMachineBoundaryAjv } from '../domain/machine-boundary-ajv';
 import type { DeviceCapabilitySnapshot } from '../domain/machine-boundary';
 import { parseUtcInstant, validateCommandIntent } from '../domain/command-intent-validation';
 import { planGateLevelCommand } from '../domain/plan';
+import { DEFAULT_GATE_REGISTERS, type GateRegisterMap } from '../domain/registers';
 import type { GateActuator } from '../state/gate-controller';
 import { isWritableQuality } from '../domain/quality';
 
-type MachineExecutionDeps = {
+export type MachineGateTarget = {
   readonly actuator: GateActuator;
+  readonly registers: GateRegisterMap;
+};
+
+type MachineExecutionDeps = {
+  readonly actuator?: GateActuator;
+  readonly gateActuators?: ReadonlyMap<string, MachineGateTarget>;
   readonly repository: CommandExecutionRepository;
   readonly capabilities: DeviceCapabilitySnapshot;
   readonly approvedLineageAnchor: ApprovedLineageAnchor | null;
@@ -138,10 +145,14 @@ export class MachineExecutionService {
           'authority_binding_mismatch',
         );
       }
-      if (
-        this.deps.siteCanonicalGateId === null ||
-        intent.canonical_gate_id !== this.deps.siteCanonicalGateId
-      ) {
+      const target = this.deps.gateActuators
+        ? this.deps.gateActuators.get(intent.canonical_gate_id)
+        : this.deps.siteCanonicalGateId !== null &&
+            intent.canonical_gate_id === this.deps.siteCanonicalGateId &&
+            this.deps.actuator
+          ? { actuator: this.deps.actuator, registers: DEFAULT_GATE_REGISTERS }
+          : undefined;
+      if (!target) {
         return this.receipt(
           request,
           receiptId,
@@ -185,14 +196,17 @@ export class MachineExecutionService {
         return this.receipt(request, receiptId, evalNow, 'execution_rejected', 'deadline_expired');
       }
 
-      const current = this.deps.actuator.snapshot();
-      const plan = planGateLevelCommand({
-        authenticated: true,
-        role: 'operator',
-        quality: current.gateLevel.quality,
-        confirmed: true,
-        targetValue: intent.target_level,
-      });
+      const current = target.actuator.snapshot();
+      const plan = planGateLevelCommand(
+        {
+          authenticated: true,
+          role: 'operator',
+          quality: current.gateLevel.quality,
+          confirmed: true,
+          targetValue: intent.target_level,
+        },
+        target.registers,
+      );
       if (!plan.allowed) {
         return this.receipt(request, receiptId, evalNow, 'execution_rejected', 'freshness_failed');
       }
@@ -215,7 +229,7 @@ export class MachineExecutionService {
       }
 
       let blockedReason: ExecutionReason = 'freshness_failed';
-      const execution = await this.deps.actuator.executeWrites(
+      const execution = await target.actuator.executeWrites(
         plan.writes,
         'operator_approved',
         (lockedSnapshot) => {

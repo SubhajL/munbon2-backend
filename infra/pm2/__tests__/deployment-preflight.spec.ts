@@ -163,6 +163,21 @@ describe('validateDeploymentPreflight', () => {
         ],
       }),
     ).toThrow('not dark');
+    expect(() =>
+      validateDeploymentPreflight({
+        ...fieldInput,
+        processes: [
+          {
+            ...fieldInput.processes[0],
+            env: {
+              ALLOW_MACHINE_COMMANDS: 'false',
+              SCADA_GATES_CONFIG_PATH: '/etc/munbon/gates.json',
+              MODBUS_HOST: 'field-plc.test',
+            },
+          },
+        ],
+      }),
+    ).toThrow(/SCADA_GATES_CONFIG_PATH/);
   });
 
   test('rejects empty file evidence or duplicate control process names', () => {

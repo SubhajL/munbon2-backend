@@ -69,7 +69,8 @@ hook). Set these in your `.env`:
 | `DATABASE_URL`                                | **required**\*                  | Postgres for the durable audit log                                   |
 | `ALLOW_IN_MEMORY_AUDIT`                       | `false`                         | \*dev-only: allow a non-persistent audit sink with no `DATABASE_URL` |
 | `ALLOW_MACHINE_COMMANDS`                      | `false`                         | exact `true` enables the SCADA execution service; requires Postgres  |
-| `SCADA_SITE_CANONICAL_GATE_ID`                | unset                           | required with machine commands; binds this controller to one gate    |
+| `SCADA_SITE_CANONICAL_GATE_ID`                | unset                           | required with machine commands in single-gate mode                   |
+| `SCADA_GATES_CONFIG_PATH`                     | unset                           | optional capped (1 MiB) multi-gate JSON config (`schema_version: 1`); mutually exclusive with `MODBUS_HOST`/`MODBUS_PORT`/`MODBUS_UNIT_ID`/`SITE_GATE_ID`/`SITE_NAME`/`SCADA_SITE_CANONICAL_GATE_ID` |
 | `SCADA_APPROVED_FIELD_BUNDLE_PATH`            | unset                           | required with machine commands; rich approved D6 single source       |
 | `SCADA_DEVICE_REGISTRY_PATH`                  | unset                           | legacy dark-only split registry; forbidden beside the rich bundle    |
 | `SCADA_APPROVED_LINEAGE_ANCHOR_PATH`          | unset                           | legacy dark-only split anchor; forbidden beside the rich bundle      |

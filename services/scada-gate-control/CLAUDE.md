@@ -34,7 +34,8 @@ Vitest, colocated `*.spec.ts` (`include: src/**/*.spec.ts`); API tests use `supe
 
 ## Config / Ports / Env
 
-- HTTP `PORT`=3030. Modbus: `MODBUS_HOST` (**required, fail-fast, no default**), `MODBUS_PORT`=502, `MODBUS_UNIT_ID`=1 (vendor-unconfirmed), poll interval 3000ms (validated 2000-5000).
+- HTTP `PORT`=3030. Modbus: `MODBUS_HOST` (**required in single-gate mode, fail-fast, no default**), `MODBUS_PORT`=502, `MODBUS_UNIT_ID`=1 (vendor-unconfirmed), poll interval 3000ms (validated 2000-5000).
+- **Multi-gate mode (`W1-S3a`):** optional `SCADA_GATES_CONFIG_PATH` (capped `<= 1 MiB` JSON, `schema_version: 1`, `gates[]`) configures 1..N gates with per-gate `modbus`, optional `registers`, optional `canonicalGateId`, and optional `coords`. Mutually exclusive with `MODBUS_HOST`/`MODBUS_PORT`/`MODBUS_UNIT_ID`/`SITE_GATE_ID`/`SITE_NAME`/`SCADA_SITE_CANONICAL_GATE_ID`. Gates sharing a normalized `(host, port)` share one `SharedModbusEndpoint` (context-reentrant `Mutex`, per-op `setID` + `setTimeout`, draining `close()`), and collisions on holding registers/coils sharing `(host, port, unitId)` fail fast at startup.
 - Auth: `JWT_SECRET` (required), `JWT_ISSUER`/`JWT_AUDIENCE`; HS256 pinned. Audit DB: `DATABASE_URL` (Postgres) unless `ALLOW_IN_MEMORY_AUDIT=true`.
 - PLC at `172.16.1.103:502` (README-confirmed; reachable in dev only via Tailscale `munbon-remote-1`).
 

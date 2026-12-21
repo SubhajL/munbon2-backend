@@ -483,4 +483,96 @@ describe('MachineExecutionService.executeCommandIntent', () => {
     const replay = await service.executeCommandIntent(request, TOKEN_EXPIRES_AT);
     expect(replay).toEqual(first);
   });
+
+  it('routes multi-gate machine execution by canonical_gate_id using per-gate actuator and registers', async () => {
+    const customRegs = { gateLevel: 204, doorSw: 20, horn: 22, opGate: 208, gateCf: 21 };
+    const gateAWrites: ModbusWrite[] = [];
+    const gateBWrites: ModbusWrite[] = [];
+    const otherOriginal = { ...original, canonical_gate_id: 'M(1,0;2,0)' } as CommandIntent;
+    const otherPromoted = { ...otherOriginal, mode: 'operator_approved' } as CommandIntent;
+    const otherCaps = {
+      ...capabilities,
+      capabilities: {
+        ...capabilities.capabilities,
+        'M(1,0;2,0)': {
+          device_id: otherPromoted.device_id,
+          adapter_gate_id: otherPromoted.adapter_gate_id,
+          targets: [
+            {
+              target_position_m: otherPromoted.target_position_m,
+              target_level: otherPromoted.target_level,
+            },
+          ],
+        },
+      },
+    } as DeviceCapabilitySnapshot;
+    const gateActuators = new Map([
+      [
+        promoted.canonical_gate_id,
+        {
+          actuator: {
+            snapshot: () => snapshot(2),
+            executeWrites: async (planned: readonly ModbusWrite[]) => {
+              gateAWrites.push(...planned);
+              return {
+                succeeded: planned,
+                failed: null,
+                snapshot: snapshot(promoted.target_level),
+              };
+            },
+          },
+          registers: { gateLevel: 104, doorSw: 16, horn: 15, opGate: 108, gateCf: 17 },
+        },
+      ],
+      [
+        'M(1,0;2,0)',
+        {
+          actuator: {
+            snapshot: () => snapshot(2),
+            executeWrites: async (planned: readonly ModbusWrite[]) => {
+              gateBWrites.push(...planned);
+              return {
+                succeeded: planned,
+                failed: null,
+                snapshot: snapshot(otherPromoted.target_level),
+              };
+            },
+          },
+          registers: customRegs,
+        },
+      ],
+    ]);
+    const service = new MachineExecutionService({
+      gateActuators,
+      repository: new InMemoryCommandExecutionRepository(),
+      capabilities: otherCaps,
+      approvedLineageAnchor,
+      siteCanonicalGateId: null,
+      allowMachineCommands: true,
+      clock: () => NOW,
+      randomId: () => '22222222-2222-4222-8222-222222222222',
+    });
+    const receipt = await service.executeCommandIntent(
+      {
+        intent: otherPromoted,
+        grant_id: GRANT_ID,
+        authority_not_after: AUTHORITY_NOT_AFTER,
+        original_intent_content_hash: intentContentHash(otherOriginal),
+        execution_intent_content_hash: intentContentHash(otherPromoted),
+        purpose: 'operator_approved',
+      },
+      TOKEN_EXPIRES_AT,
+    );
+    expect(receipt.status).toBe('execution_succeeded');
+    expect(gateAWrites).toEqual([]);
+    expect(gateBWrites).toEqual([
+      {
+        kind: 'writeHoldingRegister',
+        point: 'Op_gate',
+        address: 208,
+        value: otherPromoted.target_level,
+      },
+      { kind: 'writeCoil', point: 'GateCF', address: 21, value: 1 },
+    ]);
+  });
 });

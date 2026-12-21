@@ -143,4 +143,51 @@ describe('loadApprovedFieldBundle', () => {
       ),
     ).toThrow(/target.level|writable|planner/i);
   });
+
+  it('validates multi-gate pilot bundles against a per-gate runtime register map', () => {
+    const artifact = runtimeApprovedArtifact();
+    artifact.gates.push({
+      ...structuredClone(artifact.gates[0]),
+      canonical_gate_id: 'M(1,0;2,0)',
+      adapter_gate_id: 'ch4',
+      register: { unit_id: 1, command_register: 208, readback_register: 204 },
+    });
+    const map = new Map([
+      ['M(0,0;1,0)', { unitId: 1, commandRegister: 108, readbackRegister: 104 }],
+      ['M(1,0;2,0)', { unitId: 1, commandRegister: 208, readbackRegister: 204 }],
+    ]);
+    const bundle = loadApprovedFieldBundle(
+      { SCADA_APPROVED_FIELD_BUNDLE_PATH: writeArtifact(artifact) },
+      new Set(map.keys()),
+      map,
+    );
+    expect(Object.keys(bundle?.deviceCapabilities.capabilities ?? {}).sort()).toEqual([
+      'M(0,0;1,0)',
+      'M(1,0;2,0)',
+    ]);
+
+    // Missing runtime gate fails closed
+    const partial = new Map([['M(0,0;1,0)', runtimeRegisters]]);
+    expect(() =>
+      loadApprovedFieldBundle(
+        { SCADA_APPROVED_FIELD_BUNDLE_PATH: writeArtifact(artifact) },
+        new Set(map.keys()),
+        partial,
+      ),
+    ).toThrow(/missing|runtime/i);
+
+    // Same (device_id, unit_id) register collision fails closed
+    artifact.gates[1].register = { unit_id: 1, command_register: 104, readback_register: 204 };
+    const collidingMap = new Map([
+      ['M(0,0;1,0)', { unitId: 1, commandRegister: 108, readbackRegister: 104 }],
+      ['M(1,0;2,0)', { unitId: 1, commandRegister: 104, readbackRegister: 204 }],
+    ]);
+    expect(() =>
+      loadApprovedFieldBundle(
+        { SCADA_APPROVED_FIELD_BUNDLE_PATH: writeArtifact(artifact) },
+        new Set(collidingMap.keys()),
+        collidingMap,
+      ),
+    ).toThrow(/collision|register/i);
+  });
 });

@@ -53,4 +53,19 @@ describe('planHornCommand', () => {
     expect(plan).toEqual({ allowed: false, reason: 'role_forbidden' });
     expect('writes' in plan).toBe(false);
   });
+
+  test('passes custom per-gate registers through both planners', () => {
+    const custom = { gateLevel: 204, doorSw: 20, horn: 22, opGate: 208, gateCf: 21 };
+    expect(planGateLevelCommand({ ...operatorOk, targetValue: 3 }, custom)).toEqual({
+      allowed: true,
+      writes: [
+        { kind: 'writeHoldingRegister', point: 'Op_gate', address: 208, value: 3 },
+        { kind: 'writeCoil', point: 'GateCF', address: 21, value: 1 },
+      ],
+    });
+    expect(planHornCommand({ ...operatorOk, enabled: false }, custom)).toEqual({
+      allowed: true,
+      writes: [{ kind: 'writeCoil', point: 'Horn', address: 22, value: 0 }],
+    });
+  });
 });
