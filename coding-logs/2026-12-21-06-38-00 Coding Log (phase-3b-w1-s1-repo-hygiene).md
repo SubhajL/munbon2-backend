@@ -15,7 +15,7 @@
 - **Dispositions of all 14 Draft B findings (`B-F01`–`B-F14`):**
   - `B-F01` (`CRITICAL`): **ACCEPTED** — `test_repo_hygiene_manifest.py` asserts purged tracked absence via `git ls-files` (immune to untracked gitignored `.claude/`/`.cursor/`) and scopes live-reference scanning to executable/config files.
   - `B-F02` (`HIGH`): **ACCEPTED** — Replaced `Makefile` completely with clean `help`, `test-root`, and `check-contracts`, clearing all 3 `blocked` `credential-url` findings on `cdb98505:Makefile:57-59`.
-  - `B-F03` (`HIGH`): **ACCEPTED** — Exhaustive 4-way root file partition (`16 pinned + 12 S01 + 16 archive-hold + 117 purged == 161`) scheduled for `W1-S1b`.
+  - `B-F03` (`HIGH`): **ACCEPTED** — Exhaustive 4-way root file partition (adjusted in `W1-S1b` R1 QCHECK to `17 pinned + 12 S01 + 16 archive-hold + 116 purged == 161` after restoring `frontend-config.js`).
   - `B-F04` (`HIGH`): **ACCEPTED** — Expanded `W1-S1a` Oracle to full `control-plane-hardening-tests.yml` local parity (`CLAUDE.md` is in its `paths:` trigger).
   - `B-F05` (`MEDIUM`): **ACCEPTED** — Deleted `guidelines/` (3 files, foreign `BeautifyAI` boilerplate) in `W1-S1a`.
   - `B-F06` (`MEDIUM`): **ACCEPTED** — Reclassified `services/sensor-data/{api/unified.js,patches/*}` to DELETE in `W1-S1b`.
@@ -23,7 +23,7 @@
   - `B-F08` (`MEDIUM`): **ACCEPTED** — Retain `services/sensor-data/deploy-http-server.sh` until `W1-S1c` Track C2; exclude S01-retained `pm2-ecosystem.config.js` from live-code reference scan.
   - `B-F09` (`MEDIUM`): **ACCEPTED** — 30 zero-ref dead `scripts/` files + `.trivyignore` scheduled for DELETE in `W1-S1b`.
   - `B-F10` (`MEDIUM`): **ACCEPTED** — `README.md` left untouched (`CURRENT_GUIDES`); `CLAUDE.md` lines 5, 8, 84–103 updated accurately.
-  - `B-F11` (`LOW`): **ACCEPTED** — Remove `test-send-data.js`, `check-data.js`, `check-sqs.js` + `services/sensor-data/package.json` lines 21–23 in `W1-S1b`.
+  - `B-F11` (`LOW`): **ACCEPTED** — Remove `test-send-data.js`, `check-data.js`, `check-sqs.js` + `services/sensor-data/package.json` lines 19–21 (at `871c2381`) in `W1-S1b`.
   - `B-F12` (`LOW`): **ACCEPTED** — `services/gis/package.json:33` also consumes `shared/nodejs`; retained in Wave 1.
   - `B-F13` (`LOW`): **ACCEPTED** — Deleted `docs/test-venv/` (5 files) in `W1-S1a`; 18 disabled `.github/workflows/` files (`17 *.disabled` + `disabled-workflows.txt`) deferred to `W1-S1c` Track C2.
   - `B-F14` (`NOTE`): **ACCEPTED** — Recorded 4 QGIS sidecar dirs (8 metadata files) and S01 Track C2 coupling notes.
@@ -84,4 +84,53 @@
 - **Tier 2 Semantic R2 Confirm** (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `98850c2b-98d2-43e5-bdf9-7365cd90b60e`; shared Gemini family vs Neon primary): `COMPLETE` — all 6 R1 finding groups `RESOLVED`; `0` new `CRITICAL`/`HIGH`/`MEDIUM`; 1 optional `LOW` (`T2-R2-F01`: mid-word `#` in `requirements*.txt` / YAML / shell — deferred to `W1-S1b`). Raw unstripped scan of all `1,056` `live_code_files(ROOT)` for all 25 forbidden fragments returned `0` hits.
 
 ### Delivery Status
-- Committed locally on `chore/w1-s1a-repo-hygiene` (NO push, NO PR, NO merge without explicit owner authorization). Post-commit 4-gate security results recorded in closeout summary.
+- **`W1-S1a` delivered:** PR `#241` merged onto `origin/main` at `871c238129a7b14af914f62d1cf050237e6450ab` (from `a5acfb295d858ddc2ea62e33b7b48c747a4df4cd`). Worktree `/private/tmp/munbon2-backend-w1-s1a` and local branch `chore/w1-s1a-repo-hygiene` removed cleanly.
+- **`W1-S1a` 4 post-commit security gates (`cdb98505..a5acfb29`):** `ci_gate.py diff pull_request` PASS (`0` blocking), `ci_gate.py diff push` PASS (`0` blocking), `ci_gate.py full-tree pull_request` PASS (`0` blocking, `2983` non-blocking), `scan_tracked_secrets.py --mode range` clean (`[]`).
+
+---
+
+## Slice `W1-S1b` Execution Record
+
+**Worktree:** `/private/tmp/munbon2-backend-w1-s1b` on branch `chore/w1-s1b-repo-hygiene` off `origin/main` `871c238129a7b14af914f62d1cf050237e6450ab`.
+
+### Scope
+- Deleted **303 tracked files**: `116` zero-ref root files (incl. `.trivyignore` and 2 `~$*.xlsx` lockfiles; `frontend-config.js` restored per R1 `T2-F01`), `7` non-S01 `temp_shapefile_check/` files (keeping `test_moisture_e2e.js`), `30` zero-ref Era-0 `scripts/` files (keeping `check-machine-boundary-contracts.sh` + 7 S01-coupled), `141` zero-ref loose top-level files in `services/sensor-data/` (keeping `15` active + `10` S01-coupled incl. `deploy-http-server.sh`), and `9` dead subdir files (`vercel-deployment/` `6`, `api/unified.js` `1`, `patches/` `2`).
+- Removed dead scripts `test:send`, `check:data`, `check:sqs` from `services/sensor-data/package.json` lines 19–21 (zero `package-lock.json` diff).
+- Fixed `T2-R2-F01` (`LOW` from `W1-S1a` R2): `_strip_comment` requires start-of-line or whitespace before `#` in `Dockerfile`/`.txt`/`.yml`/`.yaml`/`.sh` so `#subdirectory=` in pip VCS URLs is never masked; extended `tmp_path` test fixture across `.txt`, `.sh`, `.yml`.
+- Added exhaustive 4-way root partition test (`17 + 12 + 16 + 116 == 161`), `scripts/` + `temp_shapefile_check/` locks + `unignored_untracked_paths` checks, `W1-S1b` live-code reference + pinned HTML `<script src>` guards, and exhaustive `services/sensor-data/` top-level partition test (`15 + 10 + 141 == 166`) + exact 12-script key-set check in `tests/planning/test_repo_hygiene_manifest.py` (`T5`, `T6`, live-ref guard). Added `services/sensor-data/package.json` to `S1A_SLICE_SELF_SCAN_PATHS`.
+- Known Track C2 deferrals noted: S01-retained `pm2-ecosystem.config.js:101,107,123,167` still references purged `./services/sensor-data/{auto-update-tunnel.sh,tunnel-external-url.txt}` and `./run-consumer.sh` (per `B-F08`); `services/sensor-data/CLAUDE.md:39` still mentions `"~150 root scripts"`; pinned HTML dashboards retain dead `<a href="frontend-health-dashboard.html">` back-link at line 201 (non-executing).
+
+### TDD RED Proof (Pre-Deletion)
+- `pytest -q tests/planning/test_repo_hygiene_manifest.py` → `2 failed, 5 passed in 2.10s`:
+  - `test_w1_s1b_root_scripts_and_temp_shapefile_partition` (`117` tracked root files prior to `T2-F01` restoration of `frontend-config.js`)
+  - `test_w1_s1b_sensor_data_hygiene_and_package_scripts` (`150` tracked `sensor-data` files)
+  - `T1–T4` + `T7` (incl. `T2-R2-F01` and `T2` self-scan) all passed.
+
+### Verification Gates (Initial Pass — Pre-R1-Fix)
+- `tests/planning/ + tests/dev/`: `119 passed × 3` (`3.61s`, `3.46s`, `3.70s`).
+- `services/sensor-data`: `typecheck + lint (0 errors, 7 pre-existing warnings) + 23/23 suites, 265/265 tests × 3` (zero lockfile diff).
+- `infra/pm2`: `npm run lint && npm run verify` → `10/10` suites, `118/118` tests (zero lockfile diff).
+- `services/ros-gis-integration`: `283 passed, 16 skipped`.
+- `services/flow-monitoring`: `1407 passed, 15 skipped, 93.70%` coverage (`--cov-fail-under=90`).
+- `tests/security/` (inherited `SIGHUP=SIG_DFL`): `1624 passed in 378.01s`.
+
+### QCHECK R1 Discovery (`g2-agy-qcheck`)
+- **Tier 1 Empirical Reviewer** (`research`, `inherit` / Gemini Neon High, `067185be-ee7d-4d0f-9467-d1d6d7248a90`): `COMPLETE` (`0 CRITICAL`, `0 HIGH`, `2 MEDIUM`, `2 LOW`, `3 NOTE`).
+- **Tier 2 Semantic Reviewer** (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `8b516c16-26bf-4958-944c-fab7d414e944`; shared Gemini family vs Neon primary): `COMPLETE` execution, `PARTIAL` verdict (`1 HIGH` `T2-F01`, `1 MEDIUM` `T2-F02`, `2 LOW` `T2-F03`/`T2-F04`, `1 NOTE` `T2-N01`).
+- **R1 Batch Dispositions:**
+  - `T2-F01` (`HIGH` — **CRITICAL CATCH**): **ACCEPTED** — Restored `frontend-config.js` (`0` scanner findings) loaded by pinned `frontend-{moisture,water-level}-graphs.html:9,232`. Partition now `17 + 12 + 16 + 116 == 161` (`303` deletions). Added local `<script src>` check on pinned dashboards.
+  - `T2-F02` + Tier 1 `MEDIUM #1`: **ACCEPTED** — Added `unignored_untracked_paths` check for purged `scripts/` and `temp_shapefile_check/`, referenced `S1B_SD_PURGED_SUBDIRS_FILES` (9 entries) in `T6`, and added `test_no_live_code_references_to_w1_s1b_purged_paths()`.
+  - Tier 1 `MEDIUM #2` + `T2-N01`: **RECORDED** — Documented `pm2-ecosystem.config.js` (`B-F08`) and `services/sensor-data/CLAUDE.md:39` Track C2 deferrals above.
+  - `T2-F03` + Tier 1 `LOW #4`: **ACCEPTED** — Moved `import json` to top level, updated docstring/message to `W1-S1a/W1-S1b`, asserted exact 12-script key set on `services/sensor-data/package.json`, and updated `B-F11` note to `lines 19–21`.
+  - `T2-F04` + Tier 1 `LOW #3`: **ACCEPTED** — Included `Dockerfile` in mid-word `#` guard and added `.sh`, `.yml`, and `requirements.txt` comment-boundary test lines.
+
+### Re-Verification After R1 Fixes
+- `pytest -q tests/planning/ tests/dev/` → `120 passed × 3` (`4.88s`, `4.76s`, `4.81s`).
+- Direct `scan_tracked_secrets._classify_blob` check on all 4 slice files (`test_repo_hygiene_manifest.py`, `services/sensor-data/package.json`, `frontend-config.js`, Coding Log) → `0 blocked` each.
+
+### QCHECK R2 Confirm (`g2-agy-qcheck`) — Cleared to Commit Locally
+- **Tier 1 Empirical R2 Confirm** (`research`, `inherit` / Gemini Neon High, `56b4bc2c-d309-4c3a-a012-2deca95f1917`): `COMPLETE` — all 5 R1 item groups `RESOLVED` (`8/8` tests in `test_repo_hygiene_manifest.py`, `303` deletions verified, `0` new `CRITICAL`/`HIGH`/`MEDIUM`; 1 optional `LOW` `Dockerfile` fixture deferred to `W1-S1c`).
+- **Tier 2 Semantic R2 Confirm** (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `5db68b75-56ad-4f41-81f7-0771fae8d5c8`; shared Gemini family vs Neon primary): `COMPLETE` — all 5 R1 item groups `RESOLVED`, `0` new `CRITICAL`/`HIGH`/`MEDIUM`; 1 optional `LOW` (`T2-R2-F01`: replace `"patches/simple-http-server"` prefix with its two full stems, deferred to `W1-S1c`).
+
+### Delivery Status (`W1-S1b`)
+- Committed locally on `chore/w1-s1b-repo-hygiene` (NO push, NO PR, NO merge without explicit owner authorization). Post-commit 4-gate security results reported in closeout summary.

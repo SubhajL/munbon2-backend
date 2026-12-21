@@ -1,4 +1,4 @@
-"""Phase 3B W1-S1a repository hygiene manifest and live-reference guards.
+"""Phase 3B W1-S1a/W1-S1b repository hygiene manifest and live-reference guards.
 
 Uses ``git --literal-pathspecs ls-files`` rather than filesystem existence for
 gitignored IDE/tool directories (e.g. ``.claude/``, ``.cursor/``, ``.roo/``,
@@ -9,6 +9,7 @@ false-positive failures.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -68,6 +69,7 @@ PINNED_ROOT_FILES = (
     "ecosystem.config.js",
     "pm2-services.ecosystem.config.js",
     "SCADA Section Detailed Information 2025-07-13 V0.95 SL.xlsx",
+    "frontend-config.js",
     "frontend-moisture-graphs.html",
     "frontend-water-level-graphs.html",
 )
@@ -142,7 +144,438 @@ S1A_SLICE_SELF_SCAN_PATHS = (
     "Makefile",
     "CLAUDE.md",
     "tests/planning/test_repo_hygiene_manifest.py",
+    "services/sensor-data/package.json",
 )
+
+S1B_S01_ROOT_FILES = (
+    "deploy-external-api-v2-ec2.sh",
+    "fix-github-actions-deployment.sh",
+    "lambda-proxy-function-fixed.js",
+    "lambda-proxy-function.js",
+    "load-credentials.sh",
+    "load-ec2-config.sh",
+    "pm2-ecosystem.config.js",
+    "start-services-pm2.sh",
+    "test-ec2-connection.py",
+    "test-services.sh",
+    "test-updated-endpoints.sh",
+    "update-ec2-ip.sh",
+)
+
+S1B_ARCHIVE_HOLD_ROOT_FILES = (
+    "1816803.jpg",
+    "Book1.xlsx",
+    "Functional Requirements and Techinal Specifications for AI-based Automatic Control of Munbon Irrigation Project 2025-05-21 V0.1 SL.docx",
+    "Munbon_API_Postman_Collection.json",
+    "RTU Name and Location Phase 1 and 2 2025-08-11 V0.2 SL.xlsx",
+    "SCADA Section Detailed Information 2023-12-06 V0.5 SL (3).xlsx",
+    "SCADA Section Detailed Information 2024-01-15 V0.9 SL.xlsx",
+    "SW Only PCA RID LNR1(25M) 2025-07-13 V0.5 SL.xlsx",
+    "Water_Gate_Controller_V_1_2 (1).ipynb",
+    "aos_weather_data_2024-07-04_to_2024-10-31.xlsx",
+    "irrigation network.png",
+    "ros_excel_structure.json",
+    "royal_gazette_architecture.pptx",
+    "royal_gazette_architecture.py",
+    "water_gate_controller_v_1_2.py",
+    "คบ.มูลบน_ROS_ฤดูฝน(2568).xlsm",
+)
+
+S1B_PURGED_ROOT_FILES = (
+    ".roomodes",
+    ".trivyignore",
+    ".windsurfrules",
+    "API_MANUAL_FRONTEND_COMPLETE.md",
+    "AWS_LAMBDA_INVESTIGATION_REPORT.md",
+    "COMPLETE-FIX-GUIDE.txt",
+    "CORRECTED_MAC_ADDRESS_REPORT.md",
+    "EC2_API_SOLUTION_DETAILED.md",
+    "ENDPOINT_QUICK_REFERENCE.md",
+    "EXTERNAL_API_FINAL_STATUS.md",
+    "EXTERNAL_API_MULTI_DB_IMPLEMENTATION.md",
+    "EXTERNAL_API_STATUS_REPORT.md",
+    "EXTERNAL_API_V2_EC2_COMPARISON.md",
+    "EXTERNAL_API_V2_FINAL_SOLUTION.md",
+    "FINAL-STATUS-REPORT.txt",
+    "FIX-bff-water-planning.txt",
+    "FIX-ros-gis-integration.txt",
+    "FIX-water-accounting.txt",
+    "IMMEDIATE_DB_FIX.md",
+    "LAMBDA_CLOUDWATCH_FINDINGS.md",
+    "LAMBDA_EC2_CONNECTIVITY_SOLUTION.md",
+    "LAMBDA_EC2_PROXY_STATUS.md",
+    "LAMBDA_FIX_PLAN.md",
+    "MAC_ADDRESS_WATER_LEVEL_REPORT.md",
+    "MOISTURE_GRAPHS_ARCHITECTURE.md",
+    "MSSQL_CONFIGURATION_FIX.md",
+    "PROGRAMMING_PRINCIPLES",
+    "SECURITY-FIXES-SUMMARY.md",
+    "SECURITY_REMEDIATION_CHECKLIST.md",
+    "SENSOR_ENDPOINT_TOKENS.md",
+    "SERVICE_HEALTH_DASHBOARD_IMPLEMENTATION.md",
+    "SESSION_SUMMARY-2025-10-13-22:32.md",
+    "UNIFIED_SENSOR_ENDPOINTS.md",
+    "WATER_DEMAND_CALCULATION_DOCUMENTATION.md",
+    "WATER_LEVEL_ANALYSIS_SUMMARY.md",
+    "WATER_LEVEL_GRAPHS_ARCHITECTURE.md",
+    "WATER_LEVEL_ISSUE_RESOLVED.md",
+    "analyze-subtasks.js",
+    "analyze-tasks.js",
+    "analyze-unfinished-tasks.js",
+    "check-aos-data.js",
+    "check-aos-latest.js",
+    "check-aos-structure.js",
+    "check-data-ingestion.sql",
+    "check-ec2-status.py",
+    "check-ec2-status.sh",
+    "check-numeric-conversions.js",
+    "check_processes.py",
+    "check_processes.sh",
+    "claude-export-continuous-pm2.json",
+    "claude-export-continuous.js",
+    "claude-export-pm2.config.js",
+    "clean-git-history.sh",
+    "com.munbon.claude-export.plist",
+    "convert-all-services.sh",
+    "convert-to-javascript.sh",
+    "convert-ts-to-js-universal.sh",
+    "create-admin-user.sh",
+    "create-dockerfiles.sh",
+    "debug",
+    "deploy-all.sh",
+    "deploy-cloud-apis.sh",
+    "diagnose-consumer.sh",
+    "diagnostic-query.sql",
+    "encode-ssh-key.sh",
+    "export-claude-conversations.sh",
+    "export_aos_data.py",
+    "fix-npm-dependencies.sh",
+    "fix-shapefile-service.js",
+    "frontend-health-dashboard.html",
+    "get-tunnel-urls.sh",
+    "import_ridplan_water_level_data.py",
+    "index.html",
+    "list-mssql-tables.js",
+    "mock_server_test_report.json",
+    "pm2-monitoring-services.config.js",
+    "pm2-status.sh",
+    "remote-setup.sh",
+    "remove-hardcoded-credentials.sh",
+    "setup-all-services.sh",
+    "setup-conversation-cron.sh",
+    "setup-local-environment.sh",
+    "setup-test-environment.sh",
+    "start-all-microservices.sh",
+    "start-all-services.sh",
+    "stop-all-microservices.sh",
+    "taskmaster.config.json",
+    "test-all-microservices.sh",
+    "test-api-simple.sh",
+    "test-docker-locally.sh",
+    "test-endpoints.sh",
+    "test-exact-connection.py",
+    "test-mssql-connection.js",
+    "test-redis-event-integration.sh",
+    "test-ridplan-message.sh",
+    "test-scada-ros-endpoints.sh",
+    "test-sensor-id-mapping.ts",
+    "test-sensor-id-simple.js",
+    "test-shape-upload.sh",
+    "test-zip-upload.sh",
+    "test_mock_server.py",
+    "test_scheduler_comprehensive.py",
+    "unfinished-tasks-summary.js",
+    "update-all-lambda-functions-fixed.sh",
+    "update-aws-credentials.sh",
+    "update-lambda-credentials.sh",
+    "update-lambda-functions-fixed.sh",
+    "update-lambda-functions.sh",
+    "update_bff_tasks.py",
+    "update_task_status.py",
+    "verify-external-api-v2.sh",
+    "verify-in-dbeaver.sql",
+    "view-conversations.sh",
+    "view-docs.sh",
+    "~$SCADA Section Detailed Information 2025-07-13 V0.95 SL.xlsx",
+    "~$aos_weather_data_2024-07-04_to_2024-10-31.xlsx",
+)
+
+S1B_PURGED_TEMP_SHAPEFILE_FILES = (
+    "temp_shapefile_check/copy_to_ros_plots.js",
+    "temp_shapefile_check/import_parcels_to_ros.py",
+    "temp_shapefile_check/import_to_ros_plots.sql",
+    "temp_shapefile_check/import_with_submember.sql",
+    "temp_shapefile_check/update_zones.sql",
+    "temp_shapefile_check/update_zones_fixed.sql",
+    "temp_shapefile_check/upload_geopackage_to_ros.js",
+)
+
+S1B_KEEP_SCRIPTS = (
+    "scripts/check-machine-boundary-contracts.sh",
+    "scripts/complete-migration-to-ec2.sh",
+    "scripts/debug-server.sh",
+    "scripts/deploy-all-services.sh",
+    "scripts/deploy-to-ec2-docker.sh",
+    "scripts/deploy-via-docker-commands.sh",
+    "scripts/dispatch-sensor-data-tests-ec2.sh",
+    "scripts/start-all-docker-services.sh",
+)
+
+S1B_PURGED_SCRIPTS = (
+    "scripts/aws/setup-aws-infrastructure.sh",
+    "scripts/aws/setup-ec2-instance.sh",
+    "scripts/aws/setup-ecr.sh",
+    "scripts/aws/setup-ecs-services.sh",
+    "scripts/create-awd-tables.sql",
+    "scripts/create-ec2-schemas.sql",
+    "scripts/db/mongo/01-init-mongo.js",
+    "scripts/db/postgres/01-init-postgis.sql",
+    "scripts/db/postgres/02-gis-tables.sql",
+    "scripts/db/postgres/03-auth-tables.sql",
+    "scripts/db/postgres/04-sample-data-fixed.sql",
+    "scripts/db/postgres/04-sample-data.sql",
+    "scripts/db/postgres/05-gis-upload-tables.sql",
+    "scripts/db/timescale/00-init-extensions.sql",
+    "scripts/db/timescale/01-create-schemas.sql",
+    "scripts/deploy-frontend-s3-cloudfront.sh",
+    "scripts/deploy-sensor-data-api.sh",
+    "scripts/deploy-to-ec2.sh",
+    "scripts/docker/build-all.sh",
+    "scripts/docker/scan-images.sh",
+    "scripts/example_prd.txt",
+    "scripts/influxdb/init-influxdb.sh",
+    "scripts/install-postgres-ec2.sh",
+    "scripts/kafka/create-topics.sh",
+    "scripts/load-test-ec2.js",
+    "scripts/prd.txt",
+    "scripts/redis/init-redis.sh",
+    "scripts/redis/redis.conf",
+    "scripts/setup-service-env.sh",
+    "scripts/test-all-services-local.sh",
+)
+
+S1B_SD_KEEP_TOP = (
+    ".env.example",
+    ".eslintrc.json",
+    "CLAUDE.md",
+    "MOISTURE_DATA_ANALYSIS_AND_SMOOTHING_RECOMMENDATIONS.md",
+    "ecosystem.config.js",
+    "ecosystem.consumer.config.js",
+    "ecosystem.ec2.config.js",
+    "jest.config.js",
+    "jest.integration.config.js",
+    "package-lock.json",
+    "package.json",
+    "pm2-permanent-tunnel.json",
+    "tsconfig.json",
+    "tsconfig.typecheck.json",
+    "update-tunnel-url.js",
+)
+
+S1B_SD_S01_TOP = (
+    "check-ec2-logs.sh",
+    "deploy-ec2-free.sh",
+    "deploy-http-server.sh",
+    "deploy-moisture-http-complete.sh",
+    "deploy-oracle-cloud.sh",
+    "deploy-to-ec2.sh",
+    "diagnose-gateway-0001.sh",
+    "test-deployed-api.sh",
+    "test-gateway-0001-acceptance.sh",
+    "test-moisture-with-sensors.sh",
+)
+
+S1B_SD_PURGED_TOP = (
+    "COPY_PASTE_DNS_RECORDS.txt",
+    "GATEWAY_0001_INVESTIGATION_REPORT.md",
+    "HTTP_8080_VERIFICATION_REPORT.md",
+    "auto-update-tunnel.sh",
+    "check-all-sensors.js",
+    "check-data-flow.sh",
+    "check-data.js",
+    "check-flood-sensor.js",
+    "check-hypertable-status.ts",
+    "check-lambda-logs.js",
+    "check-moisture-200-ok.js",
+    "check-moisture-e2e.js",
+    "check-moisture-table.ts",
+    "check-recent-moisture.js",
+    "check-recent-moisture.ts",
+    "check-registration.js",
+    "check-sensor-registration.sh",
+    "check-sensor-timestamps.js",
+    "check-sqs-by-type.js",
+    "check-sqs-types-simple.js",
+    "check-sqs-water-level-count.js",
+    "check-sqs.js",
+    "check-tables-simple.ts",
+    "check-water-level-data.js",
+    "check-water-level-e2e.js",
+    "check-water-level-today.js",
+    "cloudflare-tunnel.service",
+    "cloudflared-wrapper.sh",
+    "debug-water-level-consumer.ts",
+    "deploy-fly-io.sh",
+    "deploy-oracle-free-tier.sh",
+    "deploy-railway.sh",
+    "deploy-render.sh",
+    "find-ec2-region.sh",
+    "find-mac-addresses.js",
+    "find-sensor-25050005.js",
+    "find-water-level-messages.js",
+    "fix-ec2-hypertables.sql",
+    "fix-moisture-processor.js",
+    "fix-timescaledb.ts",
+    "generate-api-keys.sh",
+    "init-db.sql",
+    "investigate-table-differences.js",
+    "keep-alive-package.json",
+    "keep-alive-service.js",
+    "kill-consumer.sh",
+    "lambda-to-oracle.js",
+    "legacy-http-server.js",
+    "moisture-e2e-readiness-check.sh",
+    "monitor-moisture-requests.js",
+    "monitor-oracle-api.sh",
+    "monitor-sqs-progress.js",
+    "monitor-tunnel-health.sh",
+    "munbon-api-viewer.html",
+    "network-monitor-30min.sh",
+    "nginx-legacy-tls.conf",
+    "oracle-aws-integration.js",
+    "oracle-security-setup.sh",
+    "pm2-consumer.json",
+    "pm2-health-monitor.json",
+    "pm2-moisture-tunnel.json",
+    "pm2-permanent-tunnel-robust.json",
+    "pm2-production.json",
+    "pm2-tunnel-config.json",
+    "pm2-tunnel.json",
+    "process-all-sqs.js",
+    "process-moisture-new-format.js",
+    "process-sqs-messages.js",
+    "process-sqs-with-awd-naming.js",
+    "process-water-level-sqs.js",
+    "process-water-level-with-registration.js",
+    "quick-deploy-oracle.sh",
+    "quick-fix-tunnel.sh",
+    "quick-queue-check.js",
+    "quick-tunnel.sh",
+    "raw_profile.txt",
+    "recreate-hypertables.sql",
+    "recreate-trigger.js",
+    "register-moisture-sensor.sh",
+    "register-water-sensor.sql",
+    "render-keep-alive.sh",
+    "render.yaml",
+    "run-consumer.sh",
+    "run-sqs-analysis.sh",
+    "search-sensors.js",
+    "send-water-level-test.ts",
+    "setup-cloudflare-tunnel.sh",
+    "setup-free-domain-cloudflare.sh",
+    "setup-free-dynamic-api-keys.sh",
+    "setup-http-endpoint.sh",
+    "setup-moisture-tunnel.sh",
+    "setup-moonup-databases.sh",
+    "setup-mssql-tunnel.sh",
+    "setup-permanent-tunnel.sh",
+    "simple-http-relay.js",
+    "smoothed_profile.txt",
+    "start-consumer.sh",
+    "start-moisture-tunnel.sh",
+    "start-server-with-test-keys.sh",
+    "start-water-level-tunnel.sh",
+    "test-api.js",
+    "test-db-connection.ts",
+    "test-db-direct.js",
+    "test-direct-telemetry.js",
+    "test-dual-tunnel.sh",
+    "test-error-handling.js",
+    "test-final-fix.js",
+    "test-fixed-moisture.js",
+    "test-flood-sensor.js",
+    "test-health.js",
+    "test-local-proxy.js",
+    "test-moisture-auto-register.sh",
+    "test-moisture-cloudflare.js",
+    "test-moisture-data.sh",
+    "test-moisture-sensor.js",
+    "test-moisture-sensor.json",
+    "test-mssql-access.sh",
+    "test-mssql-connection.js",
+    "test-new-moisture-format.js",
+    "test-new-moisture-sensor.sh",
+    "test-proxy-api.sh",
+    "test-public-api.sh",
+    "test-raw-insert.ts",
+    "test-render-deployment.sh",
+    "test-send-data.js",
+    "test-single-sensor.js",
+    "test-timescale-insert.sql",
+    "test-trigger-insert.js",
+    "test-trigger-status.js",
+    "test-tunnel-connection.sh",
+    "test-water-level-api.js",
+    "test-water-level-token.js",
+    "trace-moisture-flow.js",
+    "tunnel-external-url.txt",
+    "tunnel-url.txt",
+    "update-lambda-oracle-endpoint.sh",
+    "update-param-simple.js",
+    "update-tunnel-parameter.js",
+    "validate-moisture-format.js",
+    "verify-trigger.js",
+    "view-sensor-data.js",
+)
+
+S1B_SD_PURGED_SUBDIRS_FILES = (
+    "services/sensor-data/api/unified.js",
+    "services/sensor-data/patches/simple-http-server-accept-empty.ts",
+    "services/sensor-data/patches/simple-http-server-validated.ts",
+    "services/sensor-data/vercel-deployment/.gitignore",
+    "services/sensor-data/vercel-deployment/api/ingest/[token]/telemetry.ts",
+    "services/sensor-data/vercel-deployment/api/ingest/rid-ms/upload.ts",
+    "services/sensor-data/vercel-deployment/api/water-levels/latest.ts",
+    "services/sensor-data/vercel-deployment/package.json",
+    "services/sensor-data/vercel-deployment/vercel.json",
+)
+
+S1B_SD_PURGED_SUBDIRS = (
+    "services/sensor-data/vercel-deployment",
+    "services/sensor-data/api",
+    "services/sensor-data/patches",
+)
+
+S1B_FORBIDDEN_FRAGMENTS = (
+    ".trivyignore",
+    "test-send-data.js",
+    "check-data.js",
+    "check-sqs.js",
+    "scripts/docker/",
+    "scripts/aws/",
+    "scripts/db/",
+    "scripts/redis/",
+    "scripts/kafka/",
+    "scripts/influxdb/",
+    "scripts/deploy-to-ec2.sh",
+    "vercel-deployment/",
+    "api/unified.js",
+    "patches/simple-http-server",
+    "temp_shapefile_check/copy_to_ros_plots.js",
+    "temp_shapefile_check/import_parcels_to_ros.py",
+    "temp_shapefile_check/import_to_ros_plots.sql",
+    "temp_shapefile_check/import_with_submember.sql",
+    "temp_shapefile_check/update_zones.sql",
+    "temp_shapefile_check/update_zones_fixed.sql",
+    "temp_shapefile_check/upload_geopackage_to_ros.js",
+)
+
+PINNED_DASHBOARD_HTMLS = (
+    "frontend-moisture-graphs.html",
+    "frontend-water-level-graphs.html",
+)
+
 
 LIVE_CODE_SUFFIXES = {
     ".py",
@@ -277,6 +710,16 @@ def _strip_comment(line: str, path: Path) -> str:
             index += 1
             continue
         if marker == "#" and ch == "#":
+            if (
+                (
+                    path.name == "Dockerfile"
+                    or path.suffix in {".txt", ".yml", ".yaml", ".sh"}
+                )
+                and index > 0
+                and not line[index - 1].isspace()
+            ):
+                index += 1
+                continue
             return line[:index]
         if marker == "//" and line[index : index + 2] == "//":
             return line[:index]
@@ -374,7 +817,7 @@ def test_makefile_is_clean_and_slice_files_have_zero_blocked_secret_findings():
             if finding.status == "blocked"
         )
     assert sorted(blocked) == [], (
-        f"W1-S1a slice files have blocked secret-scan findings: {sorted(blocked)}"
+        f"W1-S1a/W1-S1b slice files have blocked secret-scan findings: {sorted(blocked)}"
     )
 
 
@@ -455,7 +898,26 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
     # Quote-masked '#' and '//' plus .sql / requirements.txt / ecosystem.config.js coverage
     req = repo / "services/bff-water-planning/requirements.txt"
     req.parent.mkdir(parents=True)
-    req.write_text("munbon-shared==1.0.0\n", encoding="utf-8")
+    req.write_text(
+        "munbon-shared==1.0.0\n"
+        "git+https://example.invalid/repo.git#subdirectory=shared/python\n"
+        "# services/weather-monitoring\n"
+        "requests==2.32.0 # services/weather-monitoring\n",
+        encoding="utf-8",
+    )
+    sh_file = repo / "services/bff-water-planning/run.sh"
+    sh_file.write_text(
+        "echo git+https://example.invalid/repo.git#subdirectory=shared/python\n"
+        "echo ok # services/weather-monitoring\n",
+        encoding="utf-8",
+    )
+    yml_file = repo / ".github/workflows/sample.yml"
+    yml_file.parent.mkdir(parents=True)
+    yml_file.write_text(
+        "run: pip install git+https://example.invalid/repo.git#subdirectory=shared/python\n"
+        "# services/weather-monitoring\n",
+        encoding="utf-8",
+    )
     sql = repo / "services/bff-water-planning/migrations/001.sql"
     sql.parent.mkdir(parents=True)
     sql.write_text("-- shared/python\nSELECT 'shared/python';\n", encoding="utf-8")
@@ -484,6 +946,8 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
             ".claude/leaked.json",
             "services/scada-gate-control-web/src/[gateId].ts",
             "services/bff-water-planning/requirements.txt",
+            "services/bff-water-planning/run.sh",
+            ".github/workflows/sample.yml",
             "services/bff-water-planning/migrations/001.sql",
             "services/sensor-data/ecosystem.config.js",
             "services/scheduler/src/mod.py",
@@ -497,9 +961,141 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
     ) == ["services/scada-gate-control-web/src/[gateId].ts"]
     offenders = find_purged_references(repo, S1A_FORBIDDEN_FRAGMENTS)
     assert offenders == [
+        ".github/workflows/sample.yml:1:shared/python",
         "services/bff-water-planning/migrations/001.sql:2:shared/python",
         "services/bff-water-planning/requirements.txt:1:munbon-shared",
+        "services/bff-water-planning/requirements.txt:2:shared/python",
+        "services/bff-water-planning/run.sh:1:shared/python",
         "services/scheduler/src/mod.py:1:services/mock-server",
         "services/sensor-data/ecosystem.config.js:1:../mock-server",
         "services/sensor-data/ecosystem.config.js:2:services/mock-server",
     ]
+
+
+def test_w1_s1b_root_scripts_and_temp_shapefile_partition():
+    pinned = set(PINNED_ROOT_FILES)
+    s01 = set(S1B_S01_ROOT_FILES)
+    archive_hold = set(S1B_ARCHIVE_HOLD_ROOT_FILES)
+    purged = set(S1B_PURGED_ROOT_FILES)
+
+    assert not (pinned & s01)
+    assert not (pinned & archive_hold)
+    assert not (pinned & purged)
+    assert not (s01 & archive_hold)
+    assert not (s01 & purged)
+    assert not (archive_hold & purged)
+    assert len(pinned) + len(s01) + len(archive_hold) + len(purged) == 161
+
+    remaining_root = tracked_paths(ROOT, *S1B_PURGED_ROOT_FILES)
+    assert remaining_root == [], (
+        f"W1-S1b purged root files remain tracked ({len(remaining_root)}); "
+        f"sample: {remaining_root[:10]}"
+    )
+    stray_root = unignored_untracked_paths(ROOT, *S1B_PURGED_ROOT_FILES)
+    assert stray_root == [], (
+        f"W1-S1b purged root files have unignored leftovers: {stray_root[:10]}"
+    )
+
+    actual_top = {rel for rel in tracked_paths(ROOT) if "/" not in rel}
+    expected_top = pinned | s01 | archive_hold
+    assert actual_top == expected_top, (
+        f"tracked root files mismatch: "
+        f"extra={sorted(actual_top - expected_top)}, "
+        f"missing={sorted(expected_top - actual_top)}"
+    )
+
+    remaining_tsc = tracked_paths(ROOT, *S1B_PURGED_TEMP_SHAPEFILE_FILES)
+    assert remaining_tsc == [], (
+        f"W1-S1b purged temp_shapefile_check files remain tracked: {remaining_tsc}"
+    )
+    assert (
+        unignored_untracked_paths(
+            ROOT, *S1B_PURGED_TEMP_SHAPEFILE_FILES, *S1B_PURGED_SCRIPTS
+        )
+        == []
+    )
+    assert tracked_paths(ROOT, "temp_shapefile_check") == [
+        "temp_shapefile_check/test_moisture_e2e.js"
+    ]
+
+    remaining_scripts = tracked_paths(ROOT, *S1B_PURGED_SCRIPTS)
+    assert remaining_scripts == [], (
+        f"W1-S1b purged scripts remain tracked ({len(remaining_scripts)}); "
+        f"sample: {remaining_scripts[:10]}"
+    )
+    assert set(tracked_paths(ROOT, "scripts")) == set(S1B_KEEP_SCRIPTS)
+
+
+def test_no_live_code_references_to_w1_s1b_purged_paths():
+    offenders = find_purged_references(ROOT, S1B_FORBIDDEN_FRAGMENTS)
+    assert offenders == [], f"active code references purged W1-S1b paths: {offenders}"
+    for html_rel in PINNED_DASHBOARD_HTMLS:
+        html = (ROOT / html_rel).read_text(encoding="utf-8")
+        for match in re.finditer(r'<script[^>]+src=["\']([^"\']+)["\']', html):
+            src = match.group(1)
+            if src.startswith(("http://", "https://", "//")):
+                continue
+            assert tracked_paths(ROOT, src) == [src], (
+                f"{html_rel} loads untracked local script: {src}"
+            )
+
+
+def test_w1_s1b_sensor_data_hygiene_and_package_scripts():
+    keep_top = set(S1B_SD_KEEP_TOP)
+    s01_top = set(S1B_SD_S01_TOP)
+    purged_top = set(S1B_SD_PURGED_TOP)
+
+    assert not (keep_top & s01_top)
+    assert not (keep_top & purged_top)
+    assert not (s01_top & purged_top)
+    assert len(keep_top) + len(s01_top) + len(purged_top) == 166
+    assert len(set(S1B_SD_PURGED_SUBDIRS_FILES)) == 9
+
+    purged_sd_paths = [f"services/sensor-data/{name}" for name in S1B_SD_PURGED_TOP]
+    remaining_sd = tracked_paths(
+        ROOT, *purged_sd_paths, *S1B_SD_PURGED_SUBDIRS, *S1B_SD_PURGED_SUBDIRS_FILES
+    )
+    assert remaining_sd == [], (
+        f"W1-S1b purged sensor-data files remain tracked ({len(remaining_sd)}); "
+        f"sample: {remaining_sd[:10]}"
+    )
+    stray_sd = unignored_untracked_paths(
+        ROOT, *purged_sd_paths, *S1B_SD_PURGED_SUBDIRS, *S1B_SD_PURGED_SUBDIRS_FILES
+    )
+    assert stray_sd == [], (
+        f"W1-S1b purged sensor-data files have unignored leftovers: {stray_sd[:10]}"
+    )
+
+    actual_sd_top = {
+        Path(rel).name
+        for rel in tracked_paths(ROOT, "services/sensor-data")
+        if len(Path(rel).parts) == 3
+    }
+    expected_sd_top = keep_top | s01_top
+    assert actual_sd_top == expected_sd_top, (
+        f"tracked sensor-data top-level mismatch: "
+        f"extra={sorted(actual_sd_top - expected_sd_top)}, "
+        f"missing={sorted(expected_sd_top - actual_sd_top)}"
+    )
+
+    pkg = json.loads((ROOT / "services/sensor-data/package.json").read_text(encoding="utf-8"))
+    scripts = pkg["scripts"]
+    expected_scripts = {
+        "start",
+        "dev",
+        "consumer",
+        "consumer:dev",
+        "build",
+        "typecheck",
+        "test",
+        "test:unit",
+        "test:integration",
+        "test:watch",
+        "lint",
+        "clean",
+    }
+    assert set(scripts) == expected_scripts, (
+        f"unexpected sensor-data scripts: "
+        f"extra={sorted(set(scripts) - expected_scripts)}, "
+        f"missing={sorted(expected_scripts - set(scripts))}"
+    )

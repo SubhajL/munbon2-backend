@@ -15,10 +15,7 @@
     "test:integration": "jest -c jest.integration.config.js --runInBand",
     "test:watch": "jest --watch",
     "lint": "eslint \"src/**/*.ts\"",
-    "clean": "rm -rf dist",
-    "test:send": "node test-send-data.js",
-    "check:data": "node check-data.js",
-    "check:sqs": "node check-sqs.js"
+    "clean": "rm -rf dist"
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "^3.451.0",
