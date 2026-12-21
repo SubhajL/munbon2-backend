@@ -2,10 +2,10 @@
 
 ## Overview
 - **Type**: Polyglot microservices **monorepo** (each service is standalone; there is **no** root workspace, no Turborepo, no pnpm workspace).
-- **Stack**: Node.js/TypeScript (~18 services) + Python/FastAPI (~9 services). No Go services are currently implemented despite historical planning docs.
+- **Stack**: Node.js/TypeScript (6 active services) + Python/FastAPI (4 active services), plus 8 pinned legacy/dormant `services/*` dirs pending Wave 1C/Wave 2 retirement. No Go services are currently implemented despite historical planning docs.
 - **Domain**: Automated water control for Thailand's Munbon Irrigation Project — demand planning → scheduling → gate hydraulics → SCADA/Modbus actuation, plus IoT sensor ingestion.
 - **Orchestration**: PM2 (`infra/pm2/ecosystem-irrigation.config.js` + per-service `ecosystem*.config.js`); per-service Dockerfiles; deploy to EC2. Databases run as separate containers.
-- **Shared code**: `shared/{nodejs,python,typescript-common}`.
+- **Shared code**: `shared/nodejs` (retained in Wave 1 for `services/auth` lockfile, `services/gis` dependency, and `LOCAL-RC-1` bundle parity; `shared/python` removed in `W1-S1a`).
 
 **This CLAUDE.md is the authoritative, repo-wide source of development rules.** Active services carry their own `services/<name>/CLAUDE.md` that **extend** these rules with service-specific detail. When a service file and this file disagree, the service file wins *for that service only*.
 
@@ -81,7 +81,8 @@ CI: Active `.github/workflows/*.yml` files are test and security gates (`control
 
 ```
 munbon2-backend/
-├── services/                      # 48 microservices (each standalone)
+├── services/                      # 18 tracked dirs (10 active + 8 pinned legacy/dormant; each standalone)
+│   ├── auth/                      # JS/Express — auth & JWT issuance / Redis revocation
 │   ├── flow-monitoring/           # Python/FastAPI — gate hydraulics, demand→gate control  → services/flow-monitoring/CLAUDE.md
 │   ├── scada-gate-control/        # TS/Express — Modbus TCP gate actuation + audit         → services/scada-gate-control/CLAUDE.md
 │   ├── scada-gate-control-web/    # Next.js 16 — SCADA operator UI                          → services/scada-gate-control-web/CLAUDE.md
@@ -89,15 +90,17 @@ munbon2-backend/
 │   ├── daily-chart-notifier/      # TS — scheduled screenshot + notification                → services/daily-chart-notifier/CLAUDE.md
 │   ├── bff-water-planning/        # Python — water-planning BFF                              → services/bff-water-planning/CLAUDE.md
 │   ├── ros-gis-integration/       # Python — ROS/Excel demand → ros_gis pipeline            → services/ros-gis-integration/CLAUDE.md
-│   └── … (41 more, older/less active)
-├── shared/{nodejs,python,typescript-common}/   # shared libs
+│   ├── scheduler/                 # Python/FastAPI — control plans & dispatch               → services/scheduler/CLAUDE.md
+│   ├── smartfarm-water-control/   # JS/Express — Smart Farm outbox & MSSQL valve adapter
+│   └── … (8 pinned legacy/dormant: awd-control, bff-water-control, external-api, gis, rid-ms, ros, sensor-location-mapping, water-accounting)
+├── shared/nodejs/                 # retained in Wave 1 (services/auth lockfile, services/gis dep, LOCAL-RC-1 bundle)
 ├── infra/pm2/                     # PM2 ecosystem configs
 ├── .github/workflows/             # CI (mostly manual/disabled)
 ├── docs/                          # documentation (tracked normally; narrow local hygiene/secret guards remain in .gitignore)
 └── CLAUDE.md                      # this file
 ```
 
-**Active services** (recent commits; have their own CLAUDE.md): flow-monitoring, scada-gate-control(-web), sensor-data, daily-chart-notifier, bff-water-planning, ros-gis-integration. The remaining ~41 are dormant/experimental — verify before relying on them.
+**Active services** (10): `auth`, `bff-water-planning`, `daily-chart-notifier`, `flow-monitoring`, `ros-gis-integration`, `scada-gate-control`, `scada-gate-control-web`, `scheduler`, `sensor-data`, `smartfarm-water-control`. The remaining 8 tracked `services/*` dirs (`awd-control`, `bff-water-control`, `external-api`, `gis`, `rid-ms`, `ros`, `sensor-location-mapping`, `water-accounting`) are pinned by `EV-*` register refs, `infra/pm2`, or `tests/security/` pending `W1-S1c`/Wave 2 retirement.
 
 ---
 
