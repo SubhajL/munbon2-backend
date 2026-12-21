@@ -17,7 +17,6 @@ OUTPUT_ARCHIVE="$8"
 NODE_VERSION=22.23.1
 NPM_VERSION=10.9.8
 PLAYWRIGHT_VERSION=1.54.2
-INFLUX_FINGERPRINT=24C975CBA61A024EE1B631787C3D57159FC2F927
 BUILD_ROOT="$(mktemp -d)"
 
 cleanup() {
@@ -181,20 +180,6 @@ python3 "${CONTRACT_SCRIPT}" validate-node-archive \
   --archive "${BUNDLE_ROOT}/node-modules/dependency-roots.tar.gz"
 rm -rf "${DEPENDENCY_ROOT}/node_modules"
 
-mkdir -p /etc/apt/keyrings
-INFLUX_KEY="${BUILD_ROOT}/influxdata-archive.key"
-curl --fail --silent --show-error --location \
-  https://repos.influxdata.com/influxdata-archive.key --output "${INFLUX_KEY}"
-if ! gpg --show-keys --with-fingerprint --with-colons "${INFLUX_KEY}" 2>/dev/null \
-  | grep -q "^fpr:::::::::${INFLUX_FINGERPRINT}:$"; then
-  printf '%s\n' "FAIL dependency_bundle_influx_key" >&2
-  exit 1
-fi
-cp "${INFLUX_KEY}" "${BUNDLE_ROOT}/influxdata-archive.key"
-gpg --dearmor --yes --output /etc/apt/keyrings/influxdata-archive.gpg "${INFLUX_KEY}"
-printf '%s\n' \
-  'deb [signed-by=/etc/apt/keyrings/influxdata-archive.gpg] https://repos.influxdata.com/debian stable main' \
-  > /etc/apt/sources.list.d/influxdata.list
 apt-get update -qq
 
 read -r -a PLAYWRIGHT_PACKAGES <<< "${PLAYWRIGHT_DEPENDENCIES}"
@@ -202,7 +187,7 @@ APT_ROOTS=(
   build-essential ca-certificates coinor-cbc curl gdal-bin git gnupg jq
   libgdal-dev libgeos-dev libpq-dev openssl postgresql postgresql-contrib
   postgresql-15-postgis-3 prometheus python3 python3-dev python3-venv redis-server rsync
-  xz-utils influxdb2 "${PLAYWRIGHT_PACKAGES[@]}"
+  xz-utils "${PLAYWRIGHT_PACKAGES[@]}"
 )
 APT_STATUS="${BUILD_ROOT}/apt-status"
 : > "${APT_STATUS}"

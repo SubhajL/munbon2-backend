@@ -58,17 +58,10 @@ def test_flow_wrapper_uses_the_v5_hydraulic_release():
     assert "engineering-prior-v3-v1.json" not in body
 
 
-def test_flow_wrapper_disables_optional_influxdb_and_kafka_without_requiring_them():
+def test_flow_wrapper_omits_retired_influxdb_and_kafka_env():
     body = _text(RUNTIME_DIR / "run-flow.sh")
-    require_line = next(
-        line for line in body.splitlines() if line.startswith("require_env ")
-    )
-
-    assert "INFLUXDB_" not in require_line
-    assert "export INFLUXDB_ENABLED=false" in body
-    assert "unset INFLUXDB_URL INFLUXDB_TOKEN INFLUXDB_ORG INFLUXDB_BUCKET" in body
-    assert 'export KAFKA_BROKERS=""' in body
-    assert "unset KAFKA_TOPIC_SENSORS KAFKA_TOPIC_ANALYTICS KAFKA_CONSUMER_GROUP" in body
+    assert "INFLUXDB_" not in body
+    assert "KAFKA_" not in body
 
 
 def test_ros_wrapper_clears_self_referential_ros_service_url_and_disables_legacy_sync():
@@ -79,13 +72,10 @@ def test_ros_wrapper_clears_self_referential_ros_service_url_and_disables_legacy
     assert "ROS_SERVICE_URL=http://127.0.0.1:3047" not in body
 
 
-def test_readme_marks_influxdb_optional_while_disabled():
+def test_readme_omits_retired_influxdb_mentions():
     body = _text(RUNTIME_DIR / "README.md")
 
-    assert "InfluxDB is optional and disabled by default" in body
-    assert (
-        "`INFLUXDB_*` are optional and unused while `INFLUXDB_ENABLED=false`" in body
-    )
+    assert "influxdb" not in body.lower()
 
 
 def test_ros_wrapper_applies_every_tracked_migration_in_order():

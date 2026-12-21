@@ -1430,7 +1430,7 @@ def test_happy_path_control_plane_python_and_scada_suites(tmp_path: Path) -> Non
     )
     assert res["status"] == "PASS"
 
-    # flow redirects COVERAGE_FILE to scratch and uses INFLUXDB_ENABLED=false
+    # flow redirects COVERAGE_FILE to scratch and omits retired INFLUXDB_ENABLED
     flow_calls: list[tuple[list[str], Path | None, dict[str, str]]] = []
     flow_profile = _write_profile(
         tmp_path,
@@ -1449,7 +1449,7 @@ def test_happy_path_control_plane_python_and_scada_suites(tmp_path: Path) -> Non
     )
     assert res["status"] == "PASS"
     flow_py = [c for c in flow_calls if Path(c[0][0]).name == "py-flow" and "-m" in c[0]]
-    assert flow_py[0][2]["INFLUXDB_ENABLED"] == "false"
+    assert "INFLUXDB_ENABLED" not in flow_py[0][2]
     assert not flow_py[0][2]["COVERAGE_FILE"].startswith(str(repo))
 
     # ros executes 4 apply steps + 3 pytest sub-runs

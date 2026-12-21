@@ -114,7 +114,6 @@ def _db_manager(
             "postgres": postgres_ok,
             "redis": True,
             "timescale": True,
-            "influxdb": True,
         }
 
     async def ping():
@@ -293,7 +292,7 @@ class TestCheckFlowReadiness:
         assert result.checks["prediction_persistence"] == "unreachable"
         assert result.checks["demand_persistence"] == "unreachable"
 
-    # FIX 5 (MEDIUM): only PostgreSQL gates readiness. A hung InfluxDB/Timescale/
+    # FIX 5 (MEDIUM): only PostgreSQL gates readiness. A hung Timescale/
     # Redis (i.e. a hanging multi-store check_health) must NOT block a healthy-PG
     # readiness — the service pings PG directly instead.
     @pytest.mark.asyncio

@@ -9,8 +9,8 @@ is ready ONLY when:
   * the prediction migration checksum matches `flow_monitoring.schema_migrations`.
 
 Only PostgreSQL gates readiness, so it is pinged DIRECTLY under a bounded
-wall-clock — never the full multi-store health check, whose hung InfluxDB/
-Timescale/Redis would otherwise stall a healthy-PG readiness.
+wall-clock — never the full multi-store health check, whose hung Timescale/
+Redis would otherwise stall a healthy-PG readiness.
 
 Everything fails closed. The returned ``checks`` hold only safe status strings
 ("ok" / "missing" / "incomplete" / "unhealthy" / "not_migrated" / "drift" /
@@ -52,7 +52,7 @@ REQUIRED_BASELINE_MIGRATION_IDS: frozenset[str] = frozenset(
 
 # Bounded wall-clock for the direct Postgres readiness probe: only PostgreSQL
 # gates flow readiness, so we ping IT under a hard timeout rather than the full
-# multi-store health check (a hung InfluxDB/Timescale/Redis must never stall it).
+# multi-store health check (a hung Timescale/Redis must never stall it).
 DEFAULT_POSTGRES_PROBE_TIMEOUT_SECONDS = 2.0
 
 
@@ -171,7 +171,7 @@ async def _check_demand_persistence(pool) -> str:
 
 async def _probe_postgres(db_manager, timeout_seconds: float) -> bool:
     """Ping ONLY PostgreSQL (the sole store that gates flow readiness) under a
-    hard wall-clock. A hung InfluxDB/Timescale/Redis is irrelevant here and must
+    hard wall-clock. A hung Timescale/Redis is irrelevant here and must
     never block a healthy-PG readiness. Fails closed on timeout/error/missing
     client."""
     postgres = getattr(db_manager, "postgres", None)

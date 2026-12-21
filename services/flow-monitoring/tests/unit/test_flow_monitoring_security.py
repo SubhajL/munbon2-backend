@@ -1,9 +1,8 @@
-"""S4 security, CORS, docs-gating, lifespan DB injection, and InfluxDB-disabled tests."""
+"""S4 security, CORS, docs-gating, lifespan DB injection, and retired time-series tests."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.routing import APIRoute
@@ -229,7 +228,7 @@ class TestDocsAndCorsHardening:
         assert valid.cors_origins_list == ["http://a.example", "http://b.example"]
 
 
-class TestLifespanDbManagerAndDisabledInflux:
+class TestLifespanDbManagerAndRetiredTimeseries:
     def test_only_main_constructs_database_manager_in_src(self):
         src_root = Path(__file__).resolve().parents[2] / "src"
         callers = []
@@ -264,25 +263,51 @@ class TestLifespanDbManagerAndDisabledInflux:
             resp = client.request(method, path, headers=hdrs)
             assert resp.status_code == 503, (method, path, resp.text)
 
-    def test_disabled_influxdb_returns_503_without_leaking_internal_error(
+    def test_retired_timeseries_store_returns_503_without_leaking_internal_error(
         self, flow_app
     ):
         from db.connections import DatabaseManager
 
         expected_val = "s4-internal-auth-value"
         flow_app.state.flow_monitoring_internal_auth = expected_val
-        flow_app.state.db_manager = DatabaseManager(influxdb_enabled=False)
+        flow_app.state.db_manager = DatabaseManager()
         client = TestClient(flow_app)
         hdrs = {_FLOW_INTERNAL_HEADER: expected_val}
         uid = "12345678-1234-5678-1234-567812345678"
 
-        for path in (
-            f"/api/v1/flow/realtime?location_ids={uid}",
-            f"/api/v1/volume/cumulative?location_id={uid}&start_time=2026-07-01T00:00:00Z&end_time=2026-07-02T00:00:00Z",
+        for method, path, body in (
+            ("GET", f"/api/v1/flow/realtime?location_ids={uid}", None),
+            (
+                "GET",
+                f"/api/v1/volume/cumulative?location_id={uid}&start_time=2026-07-01T00:00:00Z&end_time=2026-07-02T00:00:00Z",
+                None,
+            ),
+            ("GET", f"/api/v1/level/current?location_ids={uid}", None),
+            ("GET", f"/api/v1/level/forecast?location_ids={uid}", None),
+            ("GET", f"/api/v1/flow/statistics/{uid}", None),
+            ("GET", f"/api/v1/volume/daily?location_ids={uid}", None),
+            (
+                "POST",
+                "/api/v1/flow/ingest",
+                [
+                    {
+                        "sensor_id": uid,
+                        "location_id": uid,
+                        "channel_id": "main",
+                        "sensor_type": "flow",
+                        "flow_rate": 1.25,
+                        "water_level": 2.0,
+                        "timestamp": "2026-07-01T00:00:00Z",
+                    }
+                ],
+            ),
         ):
-            resp = client.get(path, headers=hdrs)
-            assert resp.status_code == 503
-            assert resp.json()["detail"] == "Time-series store (InfluxDB) is disabled"
+            resp = client.request(method, path, headers=hdrs, json=body)
+            assert resp.status_code == 503, (method, path, resp.text)
+            assert (
+                resp.json()["detail"]
+                == "Time-series store is unavailable (legacy InfluxDB backend retired)"
+            )
 
         sensors_resp = client.get(f"/api/v1/sensors/config/{uid}", headers=hdrs)
         assert sensors_resp.status_code == 404
@@ -292,57 +317,51 @@ class TestLifespanDbManagerAndDisabledInflux:
         )
         assert analytics_resp.status_code == 200
 
-    def test_kafka_consumer_accepts_injected_db_manager(self):
-        from db.connections import DatabaseManager
-        from services.kafka_consumer import KafkaConsumerService
+    def test_latest_reading_returns_200_on_redis_hit_and_503_on_redis_miss(
+        self, flow_app
+    ):
+        from types import SimpleNamespace
 
-        dbm = DatabaseManager(influxdb_enabled=False)
-        consumer = KafkaConsumerService(dbm)
-        assert consumer.db_manager is dbm
+        expected_val = "s4-internal-auth-value"
+        uid = "12345678-1234-5678-1234-567812345678"
+        cached_reading = {
+            "timestamp": "2026-07-01T00:00:00",
+            "flow_rate": 2.5,
+            "velocity": 0.4,
+            "water_level": 1.8,
+            "pressure": 10.0,
+        }
+        state = {"cached": cached_reading}
 
-    @pytest.mark.asyncio
-    async def test_kafka_batch_processor_skips_influx_when_disabled(self):
-        from services.kafka_consumer import BatchProcessor
+        async def _fake_get_latest(_loc_id):
+            return state["cached"]
 
-        class _InfluxMustNotBeCalled:
-            async def write_flow_data(self, _batch):
-                raise AssertionError("influxdb should not be called when disabled")
+        async def _fake_get_sensors(_loc_id):
+            return [
+                {
+                    "sensor_id": uid,
+                    "channel_id": "main",
+                    "sensor_type": "ultrasonic",
+                }
+            ]
 
-        class _FakeRedis:
-            def __init__(self):
-                self.latest = {}
-                self.published = []
-                self.anomalies = []
-
-            async def set_latest_flow_data(self, location_id, data):
-                self.latest[location_id] = data
-
-            async def publish_flow_update(self, channel, data):
-                self.published.append((channel, data))
-
-            async def set_anomaly_flag(self, location_id, anomaly_type, anomaly):
-                self.anomalies.append((location_id, anomaly_type, anomaly))
-
-        fake_dbm = SimpleNamespace(
-            influxdb_enabled=False,
-            influxdb=_InfluxMustNotBeCalled(),
-            redis=_FakeRedis(),
+        flow_app.state.flow_monitoring_internal_auth = expected_val
+        flow_app.state.db_manager = SimpleNamespace(
+            redis=SimpleNamespace(get_latest_flow_data=_fake_get_latest),
+            postgres=SimpleNamespace(get_location_sensors=_fake_get_sensors),
         )
-        batch = [
-            {
-                "sensor_id": "s1",
-                "sensor_type": "flow",
-                "location_id": "loc-1",
-                "channel_id": "main",
-                "timestamp": "2026-07-01T00:00:00Z",
-                "flow_rate": 0.05,
-                "velocity": 0.1,
-                "water_level": 2.5,
-                "pressure": 1.0,
-                "quality_flag": 1,
-            }
-        ]
-        await BatchProcessor().process_batch(batch, fake_dbm)
-        assert "loc-1" in fake_dbm.redis.latest
-        assert len(fake_dbm.redis.published) == 1
-        assert len(fake_dbm.redis.anomalies) == 1
+        client = TestClient(flow_app)
+        hdrs = {_FLOW_INTERNAL_HEADER: expected_val}
+
+        hit_resp = client.get(f"/api/v1/flow/latest/{uid}?channel_id=main", headers=hdrs)
+        assert hit_resp.status_code == 200, hit_resp.text
+        assert hit_resp.json()["data"]["flow_rate"] == 2.5
+        assert hit_resp.json()["data"]["sensor_type"] == "ultrasonic"
+
+        state["cached"] = None
+        miss_resp = client.get(f"/api/v1/flow/latest/{uid}?channel_id=main", headers=hdrs)
+        assert miss_resp.status_code == 503, miss_resp.text
+        assert (
+            miss_resp.json()["detail"]
+            == "Time-series store is unavailable (legacy InfluxDB backend retired)"
+        )

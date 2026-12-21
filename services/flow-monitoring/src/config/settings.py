@@ -1,6 +1,6 @@
 from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator
 
 
 class Settings(BaseSettings):
@@ -14,30 +14,11 @@ class Settings(BaseSettings):
     gates_api_enabled: bool = Field(default=False, env="GATES_API_ENABLED")
 
     # Database Connections
-    influxdb_enabled: bool = Field(default=False, env="INFLUXDB_ENABLED")
-    influxdb_url: Optional[str] = Field(default=None, env="INFLUXDB_URL")
-    influxdb_auth: Optional[SecretStr] = Field(
-        default=None,
-        validation_alias=AliasChoices("INFLUXDB_TOKEN", "influxdb_token"),
-    )
-    influxdb_org: Optional[str] = Field(default=None, env="INFLUXDB_ORG")
-    influxdb_bucket: Optional[str] = Field(default=None, env="INFLUXDB_BUCKET")
-
     timescale_url: str = Field(..., env="TIMESCALE_URL")
     postgres_url: str = Field(..., env="POSTGRES_URL")
 
     # Redis Configuration
     redis_url: str = Field(..., env="REDIS_URL")
-
-    # Kafka Configuration (optional; service runs without Kafka)
-    kafka_brokers: Optional[str] = Field(default=None, env="KAFKA_BROKERS")
-    kafka_topic_sensors: Optional[str] = Field(default=None, env="KAFKA_TOPIC_SENSORS")
-    kafka_topic_analytics: Optional[str] = Field(
-        default=None, env="KAFKA_TOPIC_ANALYTICS"
-    )
-    kafka_consumer_group: Optional[str] = Field(
-        default=None, env="KAFKA_CONSUMER_GROUP"
-    )
 
     # Model Configuration
     hydraulic_model_release_path: Optional[str] = Field(
@@ -80,12 +61,6 @@ class Settings(BaseSettings):
         protected_namespaces=("settings_",),
     )
 
-    @property
-    def influxdb_token(self) -> Optional[str]:
-        if self.influxdb_auth is None:
-            return None
-        return self.influxdb_auth.get_secret_value()
-
     @field_validator("flow_monitoring_internal_auth", mode="before")
     @classmethod
     def _normalize_internal_auth(cls, value: object) -> object:
@@ -106,29 +81,6 @@ class Settings(BaseSettings):
             if origin == "*" or origin.lower() == "null":
                 raise ValueError("cors_origins must not contain wildcard '*' or 'null'")
         return ",".join(origins)
-
-    @model_validator(mode="after")
-    def _validate_influxdb_config(self) -> "Settings":
-        if not self.influxdb_enabled:
-            return self
-        required = (
-            self.influxdb_url,
-            self.influxdb_token,
-            self.influxdb_org,
-            self.influxdb_bucket,
-        )
-        if any(not item or not item.strip() for item in required):
-            raise ValueError(
-                "INFLUXDB_URL, INFLUXDB_TOKEN, INFLUXDB_ORG, and INFLUXDB_BUCKET "
-                "are required when INFLUXDB_ENABLED=true"
-            )
-        return self
-
-    @property
-    def kafka_brokers_list(self) -> List[str]:
-        if not self.kafka_brokers:
-            return []
-        return [broker.strip() for broker in self.kafka_brokers.split(",")]
 
     @property
     def cors_origins_list(self) -> List[str]:

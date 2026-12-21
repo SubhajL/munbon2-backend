@@ -12275,7 +12275,7 @@ def _irrigation_builder_conditional_required_names() -> dict[str, set[str]]:
         conditional.setdefault(flag_name, set()).update(
             re.findall(r"['\"`]([A-Z0-9_]+)['\"`]", block)
         )
-    assert conditional == {"INFLUXDB_ENABLED": {"INFLUXDB_TOKEN"}}
+    assert conditional == {}
     return conditional
 
 
@@ -12284,7 +12284,6 @@ def _irrigation_env_files() -> dict[str, dict[str, str]]:
         "flow": {
             "POSTGRES_URL": IRRIGATION_LOCAL_URL,
             "TIMESCALE_URL": IRRIGATION_LOCAL_URL,
-            "INFLUXDB_ENABLED": "false",
             "FLOW_MONITORING_INTERNAL_TOKEN": "__REDACTED__",
         },
         "scheduler": {
@@ -12310,42 +12309,26 @@ def test_irrigation_preflight_environment_supplies_every_required_builder_value(
     conditional = _irrigation_builder_conditional_required_names()
     missing = sorted(name for name in required if not env.get(name, "").strip())
     assert "INFLUXDB_TOKEN" not in required
-    assert conditional == {"INFLUXDB_ENABLED": {"INFLUXDB_TOKEN"}}
+    assert conditional == {}
     assert "FLOW_MONITORING_INTERNAL_TOKEN" in required
     assert missing == []
-    assert env.get("INFLUXDB_ENABLED") == "false"
-    assert "INFLUXDB_TOKEN" not in env
+    assert not any(
+        key.startswith(("INFLUXDB_", "KAFKA_")) for key in env
+    )
     assert (
         env["FLOW_MONITORING_INTERNAL_TOKEN"]
         == files["flow"]["FLOW_MONITORING_INTERNAL_TOKEN"]
     )
 
 
-@pytest.mark.parametrize(
-    "disabled_value", [None, "", "   ", "false", "FALSE", " false "]
-)
-def test_irrigation_preflight_environment_allows_omitted_influxdb_enabled(disabled_value):
-    files = _irrigation_env_files()
-    if disabled_value is None:
-        files["flow"].pop("INFLUXDB_ENABLED")
-    else:
-        files["flow"].update({"INFLUXDB_ENABLED": disabled_value})
-
-    env = stage_suite._irrigation_preflight_environment(
-        files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
-    )
-
-    assert env.get("INFLUXDB_ENABLED") == "false"
-    assert "INFLUXDB_TOKEN" not in env
-
-
-def test_irrigation_preflight_environment_forwards_influxdb_when_enabled():
+def test_irrigation_preflight_environment_never_forwards_retired_influx_or_kafka():
     files = _irrigation_env_files()
     files["flow"].update(
         {
-            "INFLUXDB_ENABLED": " TRUE ",
+            "INFLUXDB_ENABLED": "true",
             "INFLUXDB_URL": "http://127.0.0.1:8086",
             "INFLUXDB_TOKEN": "__REDACTED__",
+            "KAFKA_BROKERS": "broker:9092",
         }
     )
 
@@ -12353,40 +12336,7 @@ def test_irrigation_preflight_environment_forwards_influxdb_when_enabled():
         files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
     )
 
-    assert env.get("INFLUXDB_ENABLED") == "true"
-    assert env.get("INFLUXDB_TOKEN") == "__REDACTED__"
-    assert env.get("INFLUXDB_URL") == "http://127.0.0.1:8086"
-
-
-@pytest.mark.parametrize("bad_value", [None, "", "   "])
-def test_irrigation_preflight_environment_fails_closed_when_influxdb_enabled_without_auth(
-    bad_value,
-):
-    files = _irrigation_env_files()
-    files["flow"].update({"INFLUXDB_ENABLED": "true"})
-    influx_auth_key = "INFLUXDB_TOKEN"
-    if bad_value is not None:
-        files["flow"][influx_auth_key] = bad_value
-
-    with pytest.raises(stage_suite.StageGateError) as caught:
-        stage_suite._irrigation_preflight_environment(
-            files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
-        )
-
-    assert str(caught.value) == "runtime_env_invalid"
-
-
-@pytest.mark.parametrize("invalid_flag", ["yes", "1", "maybe"])
-def test_irrigation_preflight_environment_rejects_invalid_influxdb_enabled(invalid_flag):
-    files = _irrigation_env_files()
-    files["flow"].update({"INFLUXDB_ENABLED": invalid_flag})
-
-    with pytest.raises(stage_suite.StageGateError) as caught:
-        stage_suite._irrigation_preflight_environment(
-            files["scheduler"], files["bff"], files["flow"], files["local-secrets"]
-        )
-
-    assert str(caught.value) == "runtime_env_invalid"
+    assert not any(key.startswith(("INFLUXDB_", "KAFKA_")) for key in env)
 
 
 @pytest.mark.parametrize(
