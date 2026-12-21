@@ -138,7 +138,10 @@ def test_no_code_reference_to_purged_files_repo_wide():
         SERVICE_ROOT.parent / "bff-water-planning" / "src",
         SERVICE_ROOT.parent / "ros-gis-integration" / "src",
         SERVICE_ROOT.parent / "scheduler" / "src",
+        SERVICE_ROOT.parents[1] / "packages" / "water-planning-core" / "src",
     ]
+    for root in roots:
+        assert root.is_dir(), f"expected live code root to exist: {root}"
     offenders = []
     for root in roots:
         for path in root.rglob("*.py"):

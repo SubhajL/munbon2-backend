@@ -1,0 +1,16 @@
+[build-system]
+requires = []
+build-backend = "pep517_backend"
+backend-path = ["_build"]
+
+[project]
+name = "munbon-water-planning-core"
+version = "0.1.0"
+description = "Offline foundation models, DSN parsing, structured logging, and repositories for Munbon water-planning services."
+requires-python = ">=3.11"
+dependencies = [
+    "GeoAlchemy2>=0.14.2,<1",
+    "SQLAlchemy>=2.0.23,<3",
+    "pydantic>=2.5.0,<3",
+    "structlog>=23.2.0,<25",
+]

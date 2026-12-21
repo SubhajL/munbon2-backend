@@ -124,9 +124,6 @@ settings.local.json
 # Temporary security file
 EXPOSED_CREDENTIALS_LIST.md
 
-# Docker
-.dockerignore
-
 # Kubernetes
 *.kubeconfig
 *kubeconfig*

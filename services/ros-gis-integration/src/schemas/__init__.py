@@ -1,7 +1,19 @@
-from .section import Section, SectionDemand, SectionPerformance
-from .demand import DemandSubmission, AggregatedDemand, DemandPriority
-from .delivery import DeliveryPoint, DeliveryPerformance, DeliveryFeedback
-from .spatial import SpatialMapping, GateMapping, SectionBoundary
+"""Compatibility shim re-exporting water_planning_core.schemas."""
+
+from water_planning_core.schemas import (
+    AggregatedDemand,
+    DeliveryFeedback,
+    DeliveryPerformance,
+    DeliveryPoint,
+    DemandPriority,
+    DemandSubmission,
+    GateMapping,
+    Section,
+    SectionBoundary,
+    SectionDemand,
+    SectionPerformance,
+    SpatialMapping,
+)
 
 __all__ = [
     "Section",

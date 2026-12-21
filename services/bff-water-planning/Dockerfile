@@ -9,14 +9,18 @@ RUN apt-get update && apt-get install -y \
 # Set working directory
 WORKDIR /app
 
-# Copy requirements first for better caching
-COPY requirements.txt .
+# Copy requirements first for better caching (build context: repository root)
+COPY services/bff-water-planning/requirements.txt .
+COPY packages/water-planning-core /tmp/packages/water-planning-core
 
 # Create virtual environment and install dependencies
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+    pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir --no-index --no-build-isolation --no-deps /tmp/packages/water-planning-core && \
+    python -m pip check && \
+    rm -rf /tmp/packages
 
 # Runtime stage
 FROM python:3.11-slim
@@ -35,8 +39,8 @@ COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 # Copy application code
-COPY src/ ./src/
-COPY migrations/ ./migrations/
+COPY services/bff-water-planning/src/ ./src/
+COPY services/bff-water-planning/migrations/ ./migrations/
 
 # Create non-root user
 RUN useradd -m -u 1001 appuser && \

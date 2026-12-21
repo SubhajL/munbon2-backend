@@ -12474,3 +12474,36 @@ def test_run_local_ac_separates_ros_manual_and_flow_internal_auth():
     flow_demands_idx = ac_body.index("_fetch_all_flow_demands(")
     assert "flow_internal_auth" not in ac_body[ros_idx:flow_demands_idx]
     assert "manual_trigger" not in ac_body[flow_demands_idx:]
+
+
+def test_install_manifests_installs_water_planning_core_only_for_bff_and_ros(
+    tmp_path, monkeypatch
+):
+    recorded: list[tuple[str, list[str]]] = []
+
+    def _fake_run_checked(label, cmd, **kwargs):
+        recorded.append((label, list(cmd)))
+        return ""
+
+    monkeypatch.setattr(stage_suite, "_run_checked", _fake_run_checked)
+    context = SimpleNamespace(repo_root=tmp_path)
+
+    result = stage_suite._install_manifests(context)
+
+    assert set(result) == set(stage_suite.PROCESS_NAMES)
+    labels = [label for label, _ in recorded]
+    for service in stage_suite.PROCESS_NAMES:
+        manifest_idx = labels.index(f"{service}_manifest")
+        pip_check_idx = labels.index(f"{service}_pip_check")
+        core_label = f"{service}_water_planning_core"
+        if service in ("ros-gis-integration", "bff-water-planning"):
+            core_idx = labels.index(core_label)
+            assert manifest_idx < core_idx < pip_check_idx
+            cmd = dict(recorded)[core_label]
+            assert "--no-index" in cmd
+            assert "--no-build-isolation" in cmd
+            assert "--no-deps" in cmd
+            assert cmd[-1] == str(tmp_path / "packages" / "water-planning-core")
+        else:
+            assert core_label not in labels
+

@@ -3,8 +3,8 @@ version: '3.8'
 services:
   bff-water-planning:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/bff-water-planning/Dockerfile
     container_name: bff-water-planning
     environment:
       # Service Configuration

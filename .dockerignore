@@ -1,0 +1,17 @@
+.git
+.github
+**/node_modules
+**/.venv
+**/venv
+**/.env
+**/.env.*
+**/.env*
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/.mypy_cache
+**/.coverage
+.DS_Store
+coding-logs
+docs

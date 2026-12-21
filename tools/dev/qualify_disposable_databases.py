@@ -167,8 +167,8 @@ PYTHON_IMPORTS_BY_SUITE: dict[str, tuple[str, ...]] = {
         "pydantic_settings",
         "dotenv",
     ),
-    "bff": ("pytest", "pytest_asyncio", "asyncpg", "pydantic_settings"),
-    "ros": ("pytest", "pytest_asyncio", "asyncpg", "pydantic_settings", "dotenv"),
+    "bff": ("pytest", "pytest_asyncio", "asyncpg", "pydantic_settings", "water_planning_core"),
+    "ros": ("pytest", "pytest_asyncio", "asyncpg", "pydantic_settings", "dotenv", "water_planning_core"),
     "flow": ("pytest", "pytest_asyncio", "asyncpg", "pydantic_settings", "pytest_cov"),
 }
 

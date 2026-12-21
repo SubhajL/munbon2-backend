@@ -5,7 +5,7 @@
 - **Stack**: Node.js/TypeScript (6 active services) + Python/FastAPI (4 active services), plus 5 pinned legacy/dormant `services/*` dirs pending Wave 2 retirement. No Go services are currently implemented despite historical planning docs.
 - **Domain**: Automated water control for Thailand's Munbon Irrigation Project — demand planning → scheduling → gate hydraulics → SCADA/Modbus actuation, plus IoT sensor ingestion.
 - **Orchestration**: PM2 (`infra/pm2/ecosystem-irrigation.config.js` + per-service `ecosystem*.config.js`); per-service Dockerfiles; deploy to EC2. Databases run as separate containers.
-- **Shared code**: `shared/nodejs` (retained in Wave 1 for `services/auth` lockfile, `services/gis` dependency, and `LOCAL-RC-1` bundle parity; `shared/python` removed in `W1-S1a`).
+- **Shared code**: `shared/nodejs` (retained in Wave 1 for `services/auth` lockfile, `services/gis` dependency, and `LOCAL-RC-1` bundle parity); `packages/water-planning-core` (`munbon-water-planning-core`, offline zero-build-dep PEP 517/660 package for `bff-water-planning` and `ros-gis-integration`, introduced in `W1-S2b`).
 
 **This CLAUDE.md is the authoritative, repo-wide source of development rules.** Active services carry their own `services/<name>/CLAUDE.md` that **extend** these rules with service-specific detail. When a service file and this file disagree, the service file wins *for that service only*.
 
@@ -67,7 +67,7 @@ uvicorn src.main:app --reload  # FastAPI dev (path varies per service)
 ```bash
 pm2 start ecosystem.config.js            # run a service's PM2 config
 pm2 start infra/pm2/ecosystem-irrigation.config.js
-docker build -t <svc> services/<svc>     # per-service Dockerfile (not all services have one)
+docker build -t <svc> services/<svc>     # per-service Dockerfile (BFF uses repo root: -f services/bff-water-planning/Dockerfile .)
 ```
 CI: Active `.github/workflows/*.yml` files are test and security gates (`control-plane-hardening-tests.yml`, `flow-monitoring-tests.yml`, `secret-scan.yml`, `sensor-data-cloud-jobs.yml`). Legacy K3s/Docker/SSH deployment workflows (and historical disabled workflow files) have been removed.
 
@@ -93,6 +93,8 @@ munbon2-backend/
 │   ├── scheduler/                 # Python/FastAPI — control plans & dispatch               → services/scheduler/CLAUDE.md
 │   ├── smartfarm-water-control/   # JS/Express — Smart Farm outbox & MSSQL valve adapter
 │   └── … (5 pinned legacy/dormant: awd-control, gis, rid-ms, ros, water-accounting)
+├── packages/
+│   └── water-planning-core/       # Offline PEP 517/660 foundation package (munbon-water-planning-core) for BFF + ROS-GIS
 ├── shared/nodejs/                 # retained in Wave 1 (services/auth lockfile, services/gis dep, LOCAL-RC-1 bundle)
 ├── infra/pm2/                     # PM2 ecosystem configs
 ├── .github/workflows/             # CI (4 active test/security/cloud-job workflows)

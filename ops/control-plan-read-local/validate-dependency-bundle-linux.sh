@@ -85,6 +85,11 @@ for service in flow-monitoring scheduler ros-gis-integration bff-water-planning;
     --disable-pip-version-check --no-index \
     --find-links "${BUNDLE_ROOT}/python/${service}" \
     --requirement "${REPO_ROOT}/services/${service}/requirements.txt"
+  if [[ "${service}" == "ros-gis-integration" || "${service}" == "bff-water-planning" ]]; then
+    "${SCRATCH_ROOT}/python-${service}/bin/pip" install \
+      --disable-pip-version-check --no-index --no-build-isolation --no-deps \
+      "${REPO_ROOT}/packages/water-planning-core"
+  fi
   "${SCRATCH_ROOT}/python-${service}/bin/python" -m pip check
 done
 

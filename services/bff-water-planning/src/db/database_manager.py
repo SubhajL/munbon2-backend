@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 
 from core import get_logger
 from config import settings
-from .models import Base
 from .postgres_dsn import parse_postgres_dsn
 from .repository import (
     SectionRepository, DemandRepository, PerformanceRepository,
@@ -91,11 +90,6 @@ class DatabaseManager:
                 encoding="utf-8",
                 decode_responses=True
             )
-            
-            # Create tables if they don't exist (for development)
-            if settings.environment == "development":
-                async with self.engine.begin() as conn:
-                    await conn.run_sync(Base.metadata.create_all)
             
             # Test connections
             await self._test_connections()

@@ -212,6 +212,11 @@ for service in flow-monitoring scheduler ros-gis-integration bff-water-planning;
     --disable-pip-version-check --quiet --no-index \
     --find-links "${DEPENDENCY_ROOT}/python/${service}" \
     --requirement "${SERVICE_ROOT}/requirements.txt"
+  if [[ "${service}" == "ros-gis-integration" || "${service}" == "bff-water-planning" ]]; then
+    runuser -u munbon -- "${SERVICE_ROOT}/.venv/bin/pip" install \
+      --disable-pip-version-check --quiet --no-index --no-build-isolation --no-deps \
+      "${REPO_ROOT}/packages/water-planning-core"
+  fi
   runuser -u munbon -- "${SERVICE_ROOT}/.venv/bin/python" -m pip check >/dev/null
 done
 ln -sfn .venv "${REPO_ROOT}/services/flow-monitoring/venv"

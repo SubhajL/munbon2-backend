@@ -9,6 +9,7 @@ Bridges agricultural water demand (ROS / AquaCrop / Excel) with hydraulic delive
 ```bash
 python3.11 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
+pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
 ./start.sh                    # venv uvicorn src.main:app --port 3047
 python src/main.py            # dev (reload when environment=development)
 pytest                        # unit + integration (DB contract skips without its URL)

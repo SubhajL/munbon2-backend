@@ -56,6 +56,7 @@ PROTECTED_LOCKFILES = (
 )
 
 PINNED_ROOT_FILES = (
+    ".dockerignore",
     ".env.example",
     ".gitattributes",
     ".gitignore",
@@ -668,7 +669,7 @@ LIVE_CODE_SUFFIXES = {
     ".sql",
 }
 
-HASH_COMMENT_SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".txt"}
+HASH_COMMENT_SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".txt", ".toml"}
 SLASH_COMMENT_SUFFIXES = {".ts", ".tsx", ".js", ".mjs", ".cjs"}
 ACTIVE_ROOT_CONFIGS = {"Makefile", "ecosystem.config.js", "pm2-services.ecosystem.config.js"}
 
@@ -750,6 +751,11 @@ def _is_live_code_path(rel_path: str) -> bool:
         return False
     if rel_path.startswith(("ops/", "infra/", "scripts/", "tools/", "contracts/")):
         return path.suffix in LIVE_CODE_SUFFIXES
+    if rel_path.startswith("packages/"):
+        parts = path.parts
+        if len(parts) >= 3 and parts[2] == "tests":
+            return False
+        return path.suffix in LIVE_CODE_SUFFIXES or path.name == "pyproject.toml"
     if rel_path.startswith(".github/workflows/"):
         return path.suffix in {".yml", ".yaml"}
     parts = path.parts
@@ -1137,7 +1143,7 @@ def test_w1_s1b_root_scripts_and_temp_shapefile_partition():
     assert not (s01 & archive_hold)
     assert not (s01 & purged)
     assert not (archive_hold & purged)
-    assert len(pinned) + len(s01) + len(archive_hold) + len(purged) == 161
+    assert len(pinned) + len(s01) + len(archive_hold) + len(purged) == 162
 
     remaining_root = tracked_paths(ROOT, *S1B_PURGED_ROOT_FILES)
     assert remaining_root == [], (
@@ -1353,3 +1359,27 @@ def test_w1_s2a_influx_kafka_removed():
         for raw_line in path.read_text(encoding="utf-8").splitlines():
             code = _strip_comment(raw_line, path)
             assert "INFLUXDB_" not in code, f"{rel} retains retired INFLUXDB_ ref: {raw_line}"
+
+
+def test_live_code_paths_include_water_planning_core_package():
+    assert _is_live_code_path(
+        "packages/water-planning-core/src/water_planning_core/db/models.py"
+    )
+    assert _is_live_code_path("packages/water-planning-core/pyproject.toml")
+    assert _is_live_code_path("packages/water-planning-core/_build/pep517_backend.py")
+    assert not _is_live_code_path(
+        "packages/water-planning-core/tests/test_zero_upward_imports.py"
+    )
+    pkg_dir = ROOT / "packages" / "water-planning-core"
+    disk_files = {
+        path.relative_to(ROOT).as_posix()
+        for path in pkg_dir.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    matched = {rel for rel in disk_files if _is_live_code_path(rel)}
+    for required in (
+        "packages/water-planning-core/pyproject.toml",
+        "packages/water-planning-core/_build/pep517_backend.py",
+        "packages/water-planning-core/src/water_planning_core/db/models.py",
+    ):
+        assert required in matched

@@ -13,6 +13,8 @@ see `services/flow-monitoring/docs/remediation/ADR-D5-DEMAND_PRODUCER_OWNERSHIP.
 ```bash
 python3.11 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
+pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+docker build -t bff-water-planning -f services/bff-water-planning/Dockerfile .  # run from repo root
 python -m uvicorn src.main:app --reload --port 3002   # dev (README)
 ./start.sh                                             # prod launcher (forces USE_MOCK_SERVER=false)
 pytest tests/unit/                                     # unit tests

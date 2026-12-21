@@ -5,7 +5,7 @@ This directory replaces the host-only runtime commit `c352fdd6` with a secret-fr
 ## Preconditions
 
 - Linux host with Node/PM2, CPython 3.11, PostgreSQL/Redis dependencies, and this exact repository checkout.
-- Build one service-local environment per Python service at `<service>/.venv` using only its tracked `requirements.txt`. Do this during provisioning, not in PM2 wrappers. Runtime package installs or host-only version overlays are forbidden.
+- Build one service-local environment per Python service at `<service>/.venv` using only its tracked `requirements.txt`. For `ros-gis-integration` and `bff-water-planning`, also install the offline repo-local `packages/water-planning-core` package (`pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core`). Do this during provisioning, not in PM2 wrappers. Runtime package installs or host-only version overlays are forbidden.
 - Central auth is already running on `127.0.0.1:3005`.
 - Set `MUNBON_RUNTIME_ENV_DIR` if the mode-600 environment directory is not `/etc/munbon/control-plan-read-runtime`.
 
