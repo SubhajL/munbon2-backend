@@ -13,7 +13,7 @@ fi
 # Check if TIMESCALE_URL is set
 if [ -z "$TIMESCALE_URL" ]; then
   echo "Error: TIMESCALE_URL environment variable is not set"
-  echo "Please set it or run: source load-credentials.sh"
+  echo "Please export TIMESCALE_URL (or define it in a git-ignored .env file)"
   exit 1
 fi
 

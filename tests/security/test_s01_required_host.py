@@ -16,38 +16,50 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # (repo-relative script path, required host environment variable name)
-# Excludes:
-# - scripts/dispatch-sensor-data-tests-ec2.sh (comment-only host ref; CLI uses --host)
 CONVERTED_SCRIPTS: tuple[tuple[str, str], ...] = (
-    ("deploy-external-api-v2-ec2.sh", "EC2_HOST"),
-    ("fix-github-actions-deployment.sh", "EC2_HOST"),
-    ("load-credentials.sh", "EC2_HOST"),
-    ("load-ec2-config.sh", "EC2_HOST"),
-    ("scripts/complete-migration-to-ec2.sh", "EC2_HOST"),
-    ("scripts/debug-server.sh", "EC2_HOST"),
-    ("scripts/deploy-all-services.sh", "EC2_HOST"),
-    ("scripts/deploy-to-ec2-docker.sh", "EC2_HOST"),
-    ("scripts/start-all-docker-services.sh", "EC2_HOST"),
     ("services/bff-water-planning/scripts/deploy-database-ec2.sh", "EC2_HOST"),
     ("services/gis/deploy-to-ec2.sh", "EC2_IP"),
     ("services/ros/deploy-to-ec2-simple.sh", "EC2_HOST"),
     ("services/ros/deploy-to-ec2.sh", "EC2_HOST"),
-    ("services/sensor-data/check-ec2-logs.sh", "EC2_HOST"),
-    ("services/sensor-data/deploy-moisture-http-complete.sh", "EC2_HOST"),
-    ("services/sensor-data/deploy-to-ec2.sh", "EC2_HOST"),
-    ("services/sensor-data/diagnose-gateway-0001.sh", "EC2_HOST"),
     ("services/sensor-data/sql/run-moisture-migrations.sh", "TIMESCALE_HOST"),
     (
         "services/sensor-data/sql/water-level/run-water-level-migrations.sh",
         "TIMESCALE_HOST",
     ),
-    ("services/sensor-data/test-gateway-0001-acceptance.sh", "EC2_HOST"),
-    ("services/sensor-data/test-moisture-with-sensors.sh", "EC2_HOST"),
-    ("services/sensor-location-mapping/deploy-to-ec2.sh", "EC2_HOST"),
     ("services/smartfarm-water-control/deploy-timezone.sh", "SERVER"),
-    ("test-services.sh", "EC2_HOST"),
-    ("test-updated-endpoints.sh", "EC2_HOST"),
-    ("update-ec2-ip.sh", "EC2_HOST"),
+)
+
+RETIRED_HOST_GUARDED_DIRS: tuple[str, ...] = (
+    "services/bff-water-control",
+    "services/sensor-location-mapping",
+)
+
+RETIRED_HOST_GUARDED_PATHS: tuple[str, ...] = (
+    "deploy-external-api-v2-ec2.sh",
+    "fix-github-actions-deployment.sh",
+    "lambda-proxy-function-fixed.js",
+    "lambda-proxy-function.js",
+    "load-credentials.sh",
+    "load-ec2-config.sh",
+    "scripts/complete-migration-to-ec2.sh",
+    "scripts/debug-server.sh",
+    "scripts/deploy-all-services.sh",
+    "scripts/deploy-to-ec2-docker.sh",
+    "scripts/dispatch-sensor-data-tests-ec2.sh",
+    "scripts/start-all-docker-services.sh",
+    "services/bff-water-control/src/services/water-control-data.service.js",
+    "services/sensor-data/check-ec2-logs.sh",
+    "services/sensor-data/deploy-moisture-http-complete.sh",
+    "services/sensor-data/deploy-to-ec2.sh",
+    "services/sensor-data/diagnose-gateway-0001.sh",
+    "services/sensor-data/test-gateway-0001-acceptance.sh",
+    "services/sensor-data/test-moisture-with-sensors.sh",
+    "services/sensor-location-mapping/deploy-to-ec2.sh",
+    "services/sensor-location-mapping/src/config/database.ts",
+    "temp_shapefile_check/test_moisture_e2e.js",
+    "test-services.sh",
+    "test-updated-endpoints.sh",
+    "update-ec2-ip.sh",
 )
 
 RECORDED_COMMANDS = (
@@ -140,85 +152,6 @@ def test_converted_scripts_fail_closed_without_host(
     assert (
         host_var in proc.stderr
     ), f"{script_rel} stderr did not name {host_var} (got {len(proc.stderr)} bytes)"
-
-
-@pytest.mark.parametrize("env_value", (None, ""), ids=("unset", "empty"))
-def test_load_ec2_config_does_not_read_or_override_ec2_host_from_dotenv(
-    tmp_path: Path, env_value: str | None
-) -> None:
-    script = REPO_ROOT / "load-ec2-config.sh"
-    bash_bin = shutil.which("bash") or "/bin/bash"
-    env_bin = shutil.which("env") or "/usr/bin/env"
-    (tmp_path / ".env").write_text("EC2_HOST=override.invalid\n", encoding="utf-8")
-
-    # Without process EC2_HOST (unset or empty), sourcing fails closed
-    # even when .env defines EC2_HOST.
-    cmd_missing = [
-        env_bin,
-        "-i",
-        "PATH=/usr/bin:/bin",
-        f"HOME={tmp_path}",
-    ]
-    if env_value is not None:
-        cmd_missing.append(f"EC2_HOST={env_value}")
-    cmd_missing.extend([bash_bin, "-c", f"source {shlex.quote(str(script))}"])
-    proc_missing = subprocess.run(
-        cmd_missing,
-        cwd=tmp_path,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_missing.returncode != 0
-    assert "EC2_HOST" in proc_missing.stderr
-
-
-@pytest.mark.parametrize(
-    "dotenv_content",
-    (
-        "EC2_HOST=override.invalid\n",
-        "EC2_HOST=\nPOSTGRES_PORT=5432\n",
-        "POSTGRES_DB=munbon EC2_HOST=override.invalid\n",
-        "EC2_HOST=override.invalid\r\nPOSTGRES_DB=munbon\r\n",
-    ),
-    ids=("ec2-host-only", "blank-plus-db-var", "multi-token-line", "crlf-dotenv"),
-)
-def test_load_ec2_config_preserves_ec2_host_and_never_dumps_env(
-    tmp_path: Path, dotenv_content: str
-) -> None:
-    script = REPO_ROOT / "load-ec2-config.sh"
-    bash_bin = shutil.which("bash") or "/bin/bash"
-    marker = f"s01-env-marker-{os.getpid()}"
-    (tmp_path / ".env").write_bytes(dotenv_content.encode("utf-8"))
-
-    env_key = "POSTGRES_" + "PASSWORD"
-    env = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path),
-        "EC2_HOST": "approved.invalid",
-        env_key: marker,
-    }
-    shell_cmd = (
-        f"set -eo pipefail; source {shlex.quote(str(script))}; "
-        'printf "\\nHOST=%s|DB=%s" "$EC2_HOST" "${POSTGRES_DB:-}"'
-    )
-    proc_set = subprocess.run(
-        [bash_bin, "-c", shell_cmd],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_set.returncode == 0
-    assert "declare -x" not in proc_set.stdout
-    assert marker not in proc_set.stdout
-    assert "\r" not in proc_set.stdout
-    assert "\nHOST=approved.invalid|" in proc_set.stdout
 
 
 @pytest.mark.parametrize("bad_host", (None, "", "   "), ids=("unset", "empty", "blank"))
@@ -338,129 +271,6 @@ def test_deploy_database_ec2_generated_python_fails_closed_without_host(
     assert not connect_log.exists()
 
 
-@pytest.mark.parametrize("old_ip", (None, "", "   "), ids=("unset", "empty", "blank"))
-def test_update_ec2_ip_requires_old_ip_and_generates_hardened_loader(
-    tmp_path: Path, old_ip: str | None
-) -> None:
-    work = tmp_path / "work"
-    work.mkdir()
-    script_copy = work / "update-ec2-ip.sh"
-    shutil.copy2(REPO_ROOT / "update-ec2-ip.sh", script_copy)
-    sample_js = work / "sample.js"
-    sample_js.write_text("   const x = 1;\n", encoding="utf-8")
-    bash_bin = shutil.which("bash") or "/bin/bash"
-
-    env_missing = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path),
-        "EC2_HOST": "new.example.invalid",
-    }
-    if old_ip is not None:
-        env_missing["OLD_IP"] = old_ip
-    proc_missing = subprocess.run(
-        [bash_bin, str(script_copy)],
-        cwd=work,
-        env=env_missing,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_missing.returncode != 0
-    assert "OLD_IP" in proc_missing.stderr
-    assert not (work / "load-ec2-config.sh").exists()
-    assert sample_js.read_text(encoding="utf-8") == "   const x = 1;\n"
-
-    proc_blank_host = subprocess.run(
-        [bash_bin, str(script_copy)],
-        cwd=work,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "HOME": str(tmp_path),
-            "EC2_HOST": "   ",
-            "OLD_IP": "old.example.invalid",
-        },
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_blank_host.returncode != 0
-    assert "EC2_HOST" in proc_blank_host.stderr
-    assert not (work / "load-ec2-config.sh").exists()
-
-    env_ok = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path),
-        "EC2_HOST": "new.example.invalid",
-        "OLD_IP": "old.example.invalid",
-    }
-    proc_ok = subprocess.run(
-        [bash_bin, str(script_copy)],
-        cwd=work,
-        env=env_ok,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_ok.returncode == 0, proc_ok.stderr
-    generated_loader = work / "load-ec2-config.sh"
-    assert generated_loader.is_file()
-
-    # Generated loader must fail closed on unset/blank EC2_HOST even with .env,
-    # and must never override process EC2_HOST or dump env secrets.
-    (work / ".env").write_bytes(b"EC2_HOST=override.invalid\r\nPOSTGRES_DB=munbon\r\n")
-    for bad_loader_host in (None, "", "   "):
-        loader_env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
-        if bad_loader_host is not None:
-            loader_env["EC2_HOST"] = bad_loader_host
-        proc_loader = subprocess.run(
-            [bash_bin, "-c", f"source {shlex.quote(str(generated_loader))}"],
-            cwd=work,
-            env=loader_env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        assert proc_loader.returncode != 0
-        assert "EC2_HOST" in proc_loader.stderr
-
-    marker = f"s01-loader-marker-{os.getpid()}"
-    env_key = "POSTGRES_" + "PASSWORD"
-    proc_loader_ok = subprocess.run(
-        [
-            bash_bin,
-            "-c",
-            (
-                f"set -eo pipefail; source {shlex.quote(str(generated_loader))}; "
-                'printf "\\nHOST=%s|DB=%s" "$EC2_HOST" "${POSTGRES_DB:-}"'
-            ),
-        ],
-        cwd=work,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "HOME": str(tmp_path),
-            "EC2_HOST": "approved.invalid",
-            env_key: marker,
-        },
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_loader_ok.returncode == 0
-    assert "declare -x" not in proc_loader_ok.stdout
-    assert marker not in proc_loader_ok.stdout
-    assert "\nHOST=approved.invalid|DB=munbon" in proc_loader_ok.stdout
-
-
 def _install_js_stubs(root: Path) -> None:
     stubs = {
         "express": (
@@ -492,10 +302,6 @@ def _install_js_stubs(root: Path) -> None:
         ),
         "pino": ("module.exports = () => ({ info() {}, warn() {}, error() {} });\n"),
         "dotenv": "module.exports = { config() { return {}; } };\n",
-        "date-fns": (
-            "module.exports = { startOfWeek: (d) => d, endOfWeek: (d) => d, "
-            "format: () => '' };\n"
-        ),
     }
     for name, source in stubs.items():
         pkg = root / "node_modules" / name
@@ -523,6 +329,16 @@ def _install_local_service_stubs(work_dir: Path) -> None:
     )
 
 
+def _clean_git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_SYSTEM=os.devnull,
+    )
+    return env
+
+
 def _ts_search_paths() -> list[str]:
     paths = [str(REPO_ROOT / "infra/pm2"), str(REPO_ROOT)]
     proc = subprocess.run(
@@ -530,6 +346,7 @@ def _ts_search_paths() -> list[str]:
         capture_output=True,
         text=True,
         timeout=10,
+        env=_clean_git_env(),
         check=False,
     )
     if proc.returncode == 0 and proc.stdout.strip():
@@ -564,17 +381,10 @@ def _transpile_ts(source: Path, target: Path) -> None:
 
 
 JS_RUNTIME_HOST_CASES: tuple[tuple[str, str, dict[str, str]], ...] = (
-    ("lambda-proxy-function.js", "EC2_HOST", {}),
-    ("lambda-proxy-function-fixed.js", "EC2_HOST", {}),
     (
         "services/awd-control/src/services/scada-gate-control.service.js",
         "SCADA_DB_HOST",
         {"SCADA_DB_PASSWORD": "[REDACTED]"},
-    ),
-    (
-        "services/bff-water-control/src/services/water-control-data.service.js",
-        "PG_HOST",
-        {"PG_PASSWORD": "[REDACTED]"},
     ),
     (
         "services/sensor-data/sql/water-level/run-migration.js",
@@ -591,7 +401,6 @@ JS_RUNTIME_HOST_CASES: tuple[tuple[str, str, dict[str, str]], ...] = (
         "DB_HOST",
         {"DB_PASSWORD": "[REDACTED]"},
     ),
-    ("temp_shapefile_check/test_moisture_e2e.js", "EC2_HOST", {}),
 )
 
 
@@ -635,100 +444,6 @@ def test_runtime_js_modules_fail_closed_without_required_host(
     assert re.search(
         rf"^Error: .*\b{re.escape(host_var)}\b", proc.stderr, re.M
     ), f"{rel_path} stderr did not name {host_var}: {proc.stderr[-300:]}"
-
-
-@pytest.mark.parametrize(
-    "rel_path",
-    ("lambda-proxy-function.js", "lambda-proxy-function-fixed.js"),
-)
-def test_lambda_proxy_rejects_slash_only_base_and_supports_fallback_precedence(
-    tmp_path: Path, rel_path: str
-) -> None:
-    node = shutil.which("node")
-    assert node is not None
-    _install_js_stubs(tmp_path)
-    target = tmp_path / Path(rel_path).name
-    shutil.copy2(REPO_ROOT / rel_path, target)
-
-    # Slash-only EC2_API_BASE without EC2_HOST must fail closed at load.
-    proc_slash = subprocess.run(
-        [node, "-e", "require(process.argv[1])", str(target)],
-        cwd=tmp_path,
-        env={"PATH": "/usr/bin:/bin", "EC2_API_BASE": "/"},
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc_slash.returncode != 0
-    assert "EC2_API_BASE or EC2_HOST must be set" in proc_slash.stderr
-
-    # Explicit EC2_API_BASE overrides EC2_HOST (with trailing slash trimmed);
-    # blank or slash-only EC2_API_BASE falls back to EC2_HOST.
-    for env_in, expected_host, expected_proto, expected_port in (
-        (
-            {
-                "EC2_API_BASE": "https://override.invalid:8443///",
-                "EC2_HOST": "ec2.invalid",
-            },
-            "override.invalid",
-            "https:",
-            "8443",
-        ),
-        (
-            {"EC2_API_BASE": "   ", "EC2_HOST": "  ec2.invalid  "},
-            "ec2.invalid",
-            "http:",
-            "8081",
-        ),
-        (
-            {"EC2_API_BASE": "  ///  ", "EC2_HOST": "  ec2.invalid  "},
-            "ec2.invalid",
-            "http:",
-            "8081",
-        ),
-    ):
-        probe = (
-            "const fs = require('fs');\n"
-            "const http = require('http');\n"
-            "const https = require('https');\n"
-            "const captured = [];\n"
-            "for (const [proto, modHttp] of [['http:', http], ['https:', https]]) {\n"
-            "  modHttp.request = (opts, cb) => {\n"
-            "    captured.push({ proto, host: opts.hostname, port: String(opts.port), path: opts.path });\n"
-            "    const res = { statusCode: 200, headers: {}, on(ev, fn) { if (ev === 'end') fn(); } };\n"
-            "    setImmediate(() => cb(res));\n"
-            "    return { on() {}, write() {}, end() {}, destroy() {} };\n"
-            "  };\n"
-            "}\n"
-            "const src = fs.readFileSync(process.argv[1], 'utf8');\n"
-            "const m = src.match(/VALID_API_KEYS\\s*=\\s*\\{\\s*'([^']+)'/);\n"
-            "const mod = require(process.argv[1]);\n"
-            "(async () => {\n"
-            "  const hName = 'x-api-key';\n"
-            "  const headers = {};\n"
-            "  headers[hName] = m ? m[1] : 'test';\n"
-            "  await mod.handler({ headers, path: '/health', httpMethod: 'GET' });\n"
-            "  console.log(JSON.stringify(captured[0]));\n"
-            "})();\n"
-        )
-        proc = subprocess.run(
-            [node, "-e", probe, str(target)],
-            cwd=tmp_path,
-            env={"PATH": "/usr/bin:/bin", **env_in},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        assert proc.returncode == 0, proc.stderr
-        assert (
-            proc.stdout.splitlines()[-1]
-            == f'{{"proto":"{expected_proto}","host":"{expected_host}",'
-            f'"port":"{expected_port}","path":"/health"}}'
-        )
 
 
 def test_js_fallback_precedence_and_public_host_wiring(tmp_path: Path) -> None:
@@ -907,83 +622,11 @@ def test_dual_write_ts_config_local_only_and_dual_write_host_guards(
     )
 
 
-def test_sensor_location_mapping_and_awd_ts_host_guards(tmp_path: Path) -> None:
+def test_awd_ts_backup_host_guards(tmp_path: Path) -> None:
     node = shutil.which("node")
     assert node is not None
     _install_js_stubs(tmp_path)
     _install_local_service_stubs(tmp_path / "work")
-
-    slm_target = tmp_path / "slm-database.js"
-    _transpile_ts(
-        REPO_ROOT / "services/sensor-location-mapping/src/config/database.ts",
-        slm_target,
-    )
-    pw_ts_key = "TIMESCALE_" + "PASSWORD"
-    pw_pg_key = "POSTGIS_" + "PASSWORD"
-
-    # Missing TIMESCALE_HOST and EC2_HOST fails closed.
-    slm_bad = subprocess.run(
-        [node, "-e", "require(process.argv[1])", str(slm_target)],
-        cwd=tmp_path,
-        env={
-            "PATH": "/usr/bin:/bin",
-            pw_ts_key: "[REDACTED]",
-            pw_pg_key: "[REDACTED]",
-        },
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert slm_bad.returncode != 0
-    assert "TIMESCALE_HOST or EC2_HOST must be set" in slm_bad.stderr
-
-    # TIMESCALE_HOST set, but POSTGIS_HOST and EC2_HOST unset fails closed.
-    slm_missing_pg = subprocess.run(
-        [node, "-e", "require(process.argv[1])", str(slm_target)],
-        cwd=tmp_path,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "TIMESCALE_HOST": "ts.invalid",
-            pw_ts_key: "[REDACTED]",
-            pw_pg_key: "[REDACTED]",
-        },
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert slm_missing_pg.returncode != 0
-    assert "POSTGIS_HOST or EC2_HOST must be set" in slm_missing_pg.stderr
-
-    # Fallback precedence works for both pools.
-    slm_ok = subprocess.run(
-        [
-            node,
-            "-e",
-            "require(process.argv[1]); "
-            "console.log(JSON.stringify(globalThis.__s01PoolConfigs.map(c => c.host)));",
-            str(slm_target),
-        ],
-        cwd=tmp_path,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "TIMESCALE_HOST": "ts.invalid",
-            "POSTGIS_HOST": "   ",
-            "EC2_HOST": "  ec2-pg.invalid ",
-            pw_ts_key: "[REDACTED]",
-            pw_pg_key: "[REDACTED]",
-        },
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert slm_ok.returncode == 0, slm_ok.stderr
-    assert slm_ok.stdout.strip() == '["ts.invalid","ec2-pg.invalid"]'
 
     # awd-control TS backup parity
     awd_target = tmp_path / "work/services/scada-gate-control.service.js"
@@ -1009,6 +652,52 @@ def test_sensor_location_mapping_and_awd_ts_host_guards(tmp_path: Path) -> None:
     )
     assert awd_bad.returncode != 0
     assert "SCADA_DB_HOST or EC2_HOST must be set" in awd_bad.stderr
+
+
+def _git_ls_files(
+    root: Path, *extra_args: str, pathspecs: tuple[str, ...]
+) -> list[str]:
+    command = [
+        "git",
+        "--literal-pathspecs",
+        "-c",
+        f"core.excludesFile={os.devnull}",
+        "-C",
+        str(root),
+        "ls-files",
+        "-z",
+        *extra_args,
+        "--",
+        *pathspecs,
+    ]
+    output = subprocess.check_output(command, env=_clean_git_env())
+    if not output:
+        return []
+    return sorted(
+        entry.decode("utf-8", errors="surrogateescape")
+        for entry in output.split(b"\x00")
+        if entry
+    )
+
+
+def test_retired_host_guarded_paths_are_absent() -> None:
+    linked_dirs = [d for d in RETIRED_HOST_GUARDED_DIRS if os.path.islink(REPO_ROOT / d)]
+    assert linked_dirs == [], f"retired host-guarded dirs must not be symlinks: {linked_dirs}"
+    tracked_dirs = _git_ls_files(REPO_ROOT, pathspecs=RETIRED_HOST_GUARDED_DIRS)
+    assert tracked_dirs == [], f"retired host-guarded dirs remain tracked: {tracked_dirs[:10]}"
+    untracked_dirs = _git_ls_files(
+        REPO_ROOT,
+        "--others",
+        "--exclude-standard",
+        pathspecs=RETIRED_HOST_GUARDED_DIRS,
+    )
+    assert untracked_dirs == [], (
+        f"retired host-guarded dirs have unignored leftovers: {untracked_dirs[:10]}"
+    )
+    tracked_files = _git_ls_files(REPO_ROOT, pathspecs=RETIRED_HOST_GUARDED_PATHS)
+    assert tracked_files == [], f"retired host-guarded files remain tracked: {tracked_files}"
+    present = [rel for rel in RETIRED_HOST_GUARDED_PATHS if os.path.lexists(REPO_ROOT / rel)]
+    assert present == [], f"retired host-guarded files remain on disk: {present}"
 
 
 def test_env_example_files_leave_legacy_host_keys_empty() -> None:

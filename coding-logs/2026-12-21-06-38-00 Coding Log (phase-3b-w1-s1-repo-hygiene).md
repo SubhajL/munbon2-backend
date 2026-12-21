@@ -134,3 +134,74 @@
 
 ### Delivery Status (`W1-S1b`)
 - Committed locally on `chore/w1-s1b-repo-hygiene` (NO push, NO PR, NO merge without explicit owner authorization). Post-commit 4-gate security results reported in closeout summary.
+
+
+---
+
+## Slice `W1-S1c` Track C2 Execution Record
+
+**Worktree:** `/private/tmp/munbon2-backend-w1-s1c` on branch `chore/w1-s1c-s01-hygiene` off `origin/main` `e53e6dfb0c41f697214c66d03552a4533cad3c4e` (`PR #242` merged; `W1-S1b` worktree and local branch removed cleanly beforehand).  
+**Pointer Status:** `.codex/coding-log.current` on `origin/main` already points to this Coding Log (zero pointer change; dirty primary checkout at `dab16304` left 100% untouched).  
+**CODEOWNERS:** Touches `/.github/workflows/` and `/tests/security/` (`@SubhajL` review required on PR).
+
+### Planning (`g2-agy-planning`) — `W1-S1c` Track C2 DREP Synthesis
+- **Primary planner (Draft A & synthesis):** Gemini Neon (High).
+- **Secondary planner (Draft B / adversarial challenge):** Fresh read-only Antigravity `research` subagent pinned to **Gemini Carbon (High)** (`gemini-4-carbon-high`, conversation `65fc45fa-aa1b-4972-bf86-973e1dddb441`).
+  - *Shared-family note:* Primary (`Neon High`) and secondary (`Carbon High`) are distinct frontier models within the Gemini family; assurance limit recorded.
+- **Dispositions of all 9 Draft B findings (`B-F01`–`B-F09`):**
+  - `B-F01` (`HIGH`): **ACCEPTED** — Sanitized `GIT_*` + `--literal-pathspecs` (`tracked == []` + `unignored_untracked == []`) for retired dirs (never `Path.exists()`); tracked absence + `not os.path.lexists` for concrete retired files (`25` in `F2`, `9` in `F3`, `6` in `F4`).
+  - `B-F02` (`HIGH`): **ACCEPTED** — Retained `V2_KEY_DIGESTS` / `V2_KEY_LENGTHS` in `tests/security/test_s01_external_api_keys.py` with repo-wide subset guard against the exact `21` frozen non-C2 historical/Lambda/tunnel carriers (`V2_KEY_FROZEN_HISTORICAL_CARRIERS`).
+  - `B-F03` (`HIGH`): **ACCEPTED** — Explicit `18` workflow basenames in `S1C_FORBIDDEN_FRAGMENTS` (no vacuous `.yml.disabled`), omitted bare `test-ec2-connection.py` (collides with `services/bff-water-planning/scripts/deploy-database-ec2.sh`), scoped service paths & extensionless JS stems.
+  - `B-F04` (`MEDIUM`): **ACCEPTED** — Authored `F2–F5` atomically in RED phase before `F1 + F6–F8` (avoided `ImportError` on `test_s01_external_api_keys.py:16` and removed `3` pre-existing `blocked` lines in retired `TestExternalApiDeployer`); expanded `HYGIENE_SLICE_SELF_SCAN_PATHS` to all `9` touched non-deleted files.
+  - `B-F05` (`MEDIUM`): **ACCEPTED** — Added negative assertions on `CLAUDE.md` and `services/sensor-data/CLAUDE.md:39`.
+  - `B-F06` (`MEDIUM`): **ACCEPTED** — Expanded Oracle (`3×` on planning/dev, modified S01, `sensor-data`, and `smartfarm-water-control`; full `tests/security/`; full `control-plane-hardening-tests.yml` parity + `flow-monitoring`; 40-hex OIDs for range secret scan).
+  - `B-F07` (`LOW`): **ACCEPTED** — Renamed `test_awd_ts_backup_host_guards`; removed dead helpers/stubs/imports/kwargs across `F2–F4`.
+  - `B-F08` (`LOW`): **ACCEPTED** — Placed `Dockerfile` fixture at `services/flow-monitoring/Dockerfile`; asserted `not os.path.lexists("temp_shapefile_check/test_moisture_e2e.js")`.
+  - `B-F09` (`NOTE`): **ACCEPTED** — Kept `services/smartfarm-water-control/scripts/{setup-databases.js,test-sensor-integration.js}` and `.gitignore` untouched (preserving `tests/planning/test_completion_register.py:605`).
+
+### Scope
+- Deleted **94 tracked files** (`3,765 → 3,671`): `46` across 3 S01-only dormant services (`bff-water-control` `29`, `external-api` `4`, `sensor-location-mapping` `13`), `1` `temp_shapefile_check/test_moisture_e2e.js`, `12` root S01 scripts, `10` `services/sensor-data/` top-level S01 scripts, `7` `scripts/` S01 scripts (leaving only `scripts/check-machine-boundary-contracts.sh`), and `18` `.github/workflows/{*.yml.disabled,disabled-workflows.txt}` files (leaving the `4` active `.yml` workflows).
+- Updated `tests/security/test_s01_{required_host,runtime_credentials,external_api_keys}.py` with explicit tracked+filesystem non-existence guards and repo-wide `V2_KEY_DIGESTS` spread guard (`21 == 21` exact match); removed `3` pre-existing `blocked` lines in retired `TestExternalApiDeployer`.
+- Updated `tests/planning/test_repo_hygiene_manifest.py` with post-C2 partitions (`15` services, `33` root, `0` `temp_shapefile_check`, `1` `scripts/`, `15` `sensor-data` top, `4` workflows), `S1C_FORBIDDEN_FRAGMENTS` (`53` entries), both `W1-S1b` R2 `LOW` fixes (`services/flow-monitoring/Dockerfile` fixture + `patches/simple-http-server-{accept-empty,validated}`), and `HYGIENE_SLICE_SELF_SCAN_PATHS` (`9` files, `0 blocked`).
+- Updated `services/smartfarm-water-control/migrations/run-005-migration.sh:16` (removed stale `source load-credentials.sh` hint), `CLAUDE.md:5,72,84,95,98,103` (`18 → 15` services, `4` active workflows), and `services/sensor-data/CLAUDE.md:39` (removed `"~150 root scripts"`).
+
+### TDD RED Proof (Pre-Deletion, Atomic `F2–F5`)
+- `pytest -q tests/planning/test_repo_hygiene_manifest.py` → `5 failed, 5 passed in 5.91s` (self-scan passed on all `9` files with `0 blocked`; `Dockerfile` and `patches/simple-http-server-*` edge-case test passed; `T5` flagged the exact `7` expected live-code offenders: `services/smartfarm-water-control/migrations/run-005-migration.sh:16:load-credentials.sh` + `6` lines in `services/sensor-data/deploy-{moisture-http-complete,to-ec2}.sh`).
+- Modified 3 `tests/security/test_s01_*.py` (`SIGHUP=SIG_DFL`) → `4 failed, 60 passed in 10.82s` (`T3a` failed on exact `['lambda-proxy-function.js', 'test-updated-endpoints.sh']`; `T1`/`T2`/`T3b` failed cleanly on still-tracked retired files/dirs).
+
+### Verification Gates (Initial GREEN Pass)
+- `tests/planning/ tests/dev/`: `122 passed × 3` (`7.39s`, `7.40s`, `8.04s`).
+- Modified 3 `tests/security/test_s01_*.py` (`SIGHUP=SIG_DFL`): `64 passed × 3` (`10.85s`, `10.68s`, `14.17s`).
+- Full `tests/security/` (`SIGHUP=SIG_DFL`): `1460 passed in 408.07s`.
+- `services/smartfarm-water-control`: `typecheck + lint + test` → `56/56` suites, `344/344 × 3`.
+- `services/sensor-data`: `typecheck + lint (0 errors, 7 pre-existing warnings) + test` → `23/23` suites, `265/265 × 3`.
+- `infra/pm2`: `npm run lint && npm run verify` → `10/10` suites, `118/118`.
+- `services/scada-gate-control`: `typecheck + lint + vitest` → `44 passed | 2 skipped (46)` suites (`494 passed, 8 skipped`).
+- `services/scada-gate-control-web`: `typecheck + lint + vitest` (`33/33` suites, `197/197`) + Next.js 16 production build.
+- `services/scheduler`: `1090 passed, 59 skipped`; `services/bff-water-planning`: `348 passed, 31 skipped`; `services/ros-gis-integration`: `283 passed, 16 skipped`.
+- `ops/control-plan-read-local/tests` + `ops/control-plan-read-runtime/tests`: `918 passed` (Python) + `51/51` (Node) + campaign ledger valid.
+- Machine-boundary contracts: `scheduler` `77/77`, `scada-gate-control` `6/6`.
+- `services/flow-monitoring`: `1407 passed, 15 skipped, 93.70%` coverage (`--cov-fail-under=90`).
+- Protected `package-lock.json` diff: empty.
+
+### QCHECK R1 Discovery (`g2-agy-qcheck`)
+- **Tier 1 Empirical Reviewer** (`research`, `inherit` / Gemini Neon High, `64c43281-7790-4cea-b5cc-78b7e80b9f36`): `COMPLETE` (`0 CRITICAL`, `0 HIGH`, `0 MEDIUM`, `2 LOW`, `3 NOTE`).
+- **Tier 2 Semantic Reviewer** (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `3c02c5a7-9b8f-44b0-b0bd-bbda3ff3793a`; shared Gemini family vs Neon primary): `COMPLETE — PASS` (`0 CRITICAL`, `0 HIGH`, `2 MEDIUM` `T2-F01`/`T2-F02`, `2 LOW` `T2-F03`/`T2-F04`, `2 NOTE`).
+- **R1 Batch Dispositions:**
+  - `T2-F01` (`MEDIUM`): **ACCEPTED** — Added `_clean_git_env()` and `--literal-pathspecs` + `-C` to `_tracked_contents()` / `_git()` (`test_s01_external_api_keys.py`), `_ts_search_paths()` (`test_s01_required_host.py`), and `tracked_paths()` / `unignored_untracked_paths()` / `rev-parse` / scratch-repo `git` calls (`test_repo_hygiene_manifest.py`); added `test_ignores_inherited_git_index_and_glob_pathspecs`.
+  - `T2-F02` (`MEDIUM`): **ACCEPTED** — Set `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=os.devnull`, `GIT_CONFIG_SYSTEM=os.devnull` in `_clean_git_env()`, added `-c core.excludesFile=/dev/null` to `_git_ls_files()` and `unignored_untracked_paths()` (caught by the new `$HOME/.config/git/ignore` regression test on macOS Git), and added explicit `os.path.islink(...)` rejection to all 4 retired-directory guards.
+  - `T2-F03` (`LOW`): **ACCEPTED** — Widened `_is_live_code_path()` to include `scripts/`, `tools/`, and `contracts/` (`152` extra live files, `0` hits across `S1A`/`S1B`/`S1C`).
+  - `T2-F04` (`LOW`): **ACCEPTED** — Added synthetic positive `S1C_FORBIDDEN_FRAGMENTS` assertion (`scripts/check.sh` + `.github/workflows/ref.yml`) and `S1B_SD_S01_TOP` negative loop on `services/sensor-data/CLAUDE.md`.
+  - Tier 1 `LOW #1/#2`, `NOTE #3–#5`, `T2-N01`: **NOTED / DEFERRED** — Root `test-ec2-connection.py` guarded by `actual_top`; `smartfarm-water-control` console hints & `INTEGRATION_GUIDE.md` + pre-existing `CLAUDE.md:127` / `sensor-data/CLAUDE.md:17,22` remain out of Track C2 scope.
+
+### Re-Verification After R1 Fixes
+- `tests/planning/ tests/dev/`: `122 passed × 3` (`7.94s`, `7.84s`, `8.04s`).
+- Modified 3 `tests/security/test_s01_*.py` (`SIGHUP=SIG_DFL`): `65 passed × 3` (`10.73s`, `10.61s`, `10.48s`).
+- Protected `package-lock.json` diff: empty.
+
+### QCHECK R2 Confirm (`g2-agy-qcheck`) — Cleared to Commit Locally
+- **Tier 1 Empirical R2 Confirm** (`research`, `inherit` / Gemini Neon High, `3fddb185-2dbb-4840-bc4e-7b581b8e13c0`): `COMPLETE` — all 4 R1 findings (`T2-F01`–`T2-F04`) `RESOLVED`, `0` new defects, `0 blocked` on all 4 modified test files.
+- **Tier 2 Semantic R2 Confirm** (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `4802b308-c487-4677-bf0d-7ca96fc59346`; shared Gemini family vs Neon primary): `COMPLETE — PASS` — all 4 R1 findings `RESOLVED`, `0` new `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, `1` non-blocking `NOTE` (`T2-R2-N01` meta-test observation on `--literal-pathspecs` sibling fixture).
+
+### Delivery Status (`W1-S1c` Track C2)
+- Committed locally on `chore/w1-s1c-s01-hygiene` (NO push, NO PR, NO merge without explicit owner authorization). Post-commit 4-gate security results reported in closeout summary.

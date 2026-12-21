@@ -1,4 +1,4 @@
-"""Phase 3B W1-S1a/W1-S1b repository hygiene manifest and live-reference guards.
+"""Phase 3B W1-S1a/W1-S1b/W1-S1c repository hygiene manifest and live-reference guards.
 
 Uses ``git --literal-pathspecs ls-files`` rather than filesystem existence for
 gitignored IDE/tool directories (e.g. ``.claude/``, ``.cursor/``, ``.roo/``,
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -39,7 +40,7 @@ PINNED_LEGACY_SERVICES = (
     "water-accounting",
 )
 
-S01_WAVE1C_PINNED_SERVICES = (
+S1C_PURGED_SERVICES = (
     "bff-water-control",
     "external-api",
     "sensor-location-mapping",
@@ -140,11 +141,16 @@ S1A_FORBIDDEN_FRAGMENTS = (
     "test_mock_integration.py",
 )
 
-S1A_SLICE_SELF_SCAN_PATHS = (
+HYGIENE_SLICE_SELF_SCAN_PATHS = (
     "Makefile",
     "CLAUDE.md",
-    "tests/planning/test_repo_hygiene_manifest.py",
+    "services/sensor-data/CLAUDE.md",
     "services/sensor-data/package.json",
+    "services/smartfarm-water-control/migrations/run-005-migration.sh",
+    "tests/planning/test_repo_hygiene_manifest.py",
+    "tests/security/test_s01_required_host.py",
+    "tests/security/test_s01_runtime_credentials.py",
+    "tests/security/test_s01_external_api_keys.py",
 )
 
 S1B_S01_ROOT_FILES = (
@@ -310,8 +316,11 @@ S1B_PURGED_TEMP_SHAPEFILE_FILES = (
     "temp_shapefile_check/upload_geopackage_to_ros.js",
 )
 
-S1B_KEEP_SCRIPTS = (
+S1C_KEEP_SCRIPTS = (
     "scripts/check-machine-boundary-contracts.sh",
+)
+
+S1C_PURGED_SCRIPTS = (
     "scripts/complete-migration-to-ec2.sh",
     "scripts/debug-server.sh",
     "scripts/deploy-all-services.sh",
@@ -561,7 +570,8 @@ S1B_FORBIDDEN_FRAGMENTS = (
     "scripts/deploy-to-ec2.sh",
     "vercel-deployment/",
     "api/unified.js",
-    "patches/simple-http-server",
+    "patches/simple-http-server-accept-empty",
+    "patches/simple-http-server-validated",
     "temp_shapefile_check/copy_to_ros_plots.js",
     "temp_shapefile_check/import_parcels_to_ros.py",
     "temp_shapefile_check/import_to_ros_plots.sql",
@@ -574,6 +584,73 @@ S1B_FORBIDDEN_FRAGMENTS = (
 PINNED_DASHBOARD_HTMLS = (
     "frontend-moisture-graphs.html",
     "frontend-water-level-graphs.html",
+)
+
+S1C_ACTIVE_WORKFLOWS = (
+    ".github/workflows/control-plane-hardening-tests.yml",
+    ".github/workflows/flow-monitoring-tests.yml",
+    ".github/workflows/secret-scan.yml",
+    ".github/workflows/sensor-data-cloud-jobs.yml",
+)
+
+S1C_PURGED_WORKFLOWS = (
+    ".github/workflows/build-and-push.yml.disabled",
+    ".github/workflows/build-with-shared.yml.disabled",
+    ".github/workflows/debug-build-context.yml.disabled",
+    ".github/workflows/deploy-aws.yml.disabled",
+    ".github/workflows/deploy-docker-hub.yml.disabled",
+    ".github/workflows/deploy-ec2-docker-only.yml.disabled",
+    ".github/workflows/deploy-ec2-docker.yml.disabled",
+    ".github/workflows/deploy-ec2-simple.yml.disabled",
+    ".github/workflows/deploy-ec2.yml.disabled",
+    ".github/workflows/deploy-to-docker-hub.yml.disabled",
+    ".github/workflows/diagnose-ssh-issue.yml.disabled",
+    ".github/workflows/disabled-workflows.txt",
+    ".github/workflows/docker-build.yml.disabled",
+    ".github/workflows/docker-hub-deploy-final.yml.disabled",
+    ".github/workflows/fix-docker-builds.yml.disabled",
+    ".github/workflows/test-aws-connection.yml.disabled",
+    ".github/workflows/test-ec2-connection.yml.disabled",
+    ".github/workflows/test-single-service.yml.disabled",
+)
+
+S1C_FORBIDDEN_FRAGMENTS = (
+    "services/bff-water-control",
+    "../bff-water-control",
+    "services/external-api",
+    "../external-api",
+    "services/sensor-location-mapping",
+    "../sensor-location-mapping",
+    "temp_shapefile_check/test_moisture_e2e",
+    "deploy-external-api-v2-ec2.sh",
+    "fix-github-actions-deployment.sh",
+    "lambda-proxy-function-fixed",
+    "lambda-proxy-function",
+    "load-credentials.sh",
+    "load-ec2-config.sh",
+    "pm2-ecosystem.config",
+    "start-services-pm2.sh",
+    "test-services.sh",
+    "test-updated-endpoints.sh",
+    "update-ec2-ip.sh",
+    "check-ec2-logs.sh",
+    "deploy-ec2-free.sh",
+    "deploy-http-server.sh",
+    "deploy-moisture-http-complete.sh",
+    "deploy-oracle-cloud.sh",
+    "services/sensor-data/deploy-to-ec2.sh",
+    "diagnose-gateway-0001.sh",
+    "test-deployed-api.sh",
+    "test-gateway-0001-acceptance.sh",
+    "test-moisture-with-sensors.sh",
+    "complete-migration-to-ec2.sh",
+    "debug-server.sh",
+    "deploy-all-services.sh",
+    "deploy-to-ec2-docker.sh",
+    "deploy-via-docker-commands.sh",
+    "dispatch-sensor-data-tests-ec2.sh",
+    "start-all-docker-services.sh",
+    *(Path(p).name for p in S1C_PURGED_WORKFLOWS),
 )
 
 
@@ -596,13 +673,23 @@ SLASH_COMMENT_SUFFIXES = {".ts", ".tsx", ".js", ".mjs", ".cjs"}
 ACTIVE_ROOT_CONFIGS = {"Makefile", "ecosystem.config.js", "pm2-services.ecosystem.config.js"}
 
 
+def _clean_git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_SYSTEM=os.devnull,
+    )
+    return env
+
+
 def tracked_paths(root: Path, *pathspecs: str) -> list[str]:
     """Return sorted index-tracked paths matching literal ``pathspecs``."""
     command = ["git", "--literal-pathspecs", "-C", str(root), "ls-files", "-z"]
     if pathspecs:
         command.append("--")
         command.extend(pathspecs)
-    output = subprocess.check_output(command)
+    output = subprocess.check_output(command, env=_clean_git_env())
     if not output:
         return []
     return sorted(
@@ -617,6 +704,8 @@ def unignored_untracked_paths(root: Path, *pathspecs: str) -> list[str]:
     command = [
         "git",
         "--literal-pathspecs",
+        "-c",
+        f"core.excludesFile={os.devnull}",
         "-C",
         str(root),
         "ls-files",
@@ -627,7 +716,7 @@ def unignored_untracked_paths(root: Path, *pathspecs: str) -> list[str]:
     if pathspecs:
         command.append("--")
         command.extend(pathspecs)
-    output = subprocess.check_output(command)
+    output = subprocess.check_output(command, env=_clean_git_env())
     if not output:
         return []
     return sorted(
@@ -659,7 +748,7 @@ def _is_live_code_path(rel_path: str) -> bool:
     path = Path(rel_path)
     if path.name == "package-lock.json":
         return False
-    if rel_path.startswith(("ops/", "infra/")):
+    if rel_path.startswith(("ops/", "infra/", "scripts/", "tools/", "contracts/")):
         return path.suffix in LIVE_CODE_SUFFIXES
     if rel_path.startswith(".github/workflows/"):
         return path.suffix in {".yml", ".yaml"}
@@ -803,11 +892,13 @@ def test_makefile_is_clean_and_slice_files_have_zero_blocked_secret_findings():
 
     scanner = _load_scanner()
     head_oid = subprocess.check_output(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+        env=_clean_git_env(),
+        text=True,
     ).strip()
     policy = scanner._load_policy(ROOT, head_oid, object_id_length=len(head_oid))
     blocked: list[tuple[str, int, str, str]] = []
-    for rel_path in S1A_SLICE_SELF_SCAN_PATHS:
+    for rel_path in HYGIENE_SLICE_SELF_SCAN_PATHS:
         findings = scanner._classify_blob(
             rel_path, (ROOT / rel_path).read_bytes(), policy, frozenset()
         )
@@ -817,16 +908,12 @@ def test_makefile_is_clean_and_slice_files_have_zero_blocked_secret_findings():
             if finding.status == "blocked"
         )
     assert sorted(blocked) == [], (
-        f"W1-S1a/W1-S1b slice files have blocked secret-scan findings: {sorted(blocked)}"
+        f"W1-S1a/W1-S1b/W1-S1c slice files have blocked secret-scan findings: {sorted(blocked)}"
     )
 
 
 def test_keepers_and_claude_md_accuracy():
-    expected_services = (
-        set(ACTIVE_SERVICES)
-        | set(PINNED_LEGACY_SERVICES)
-        | set(S01_WAVE1C_PINNED_SERVICES)
-    )
+    expected_services = set(ACTIVE_SERVICES) | set(PINNED_LEGACY_SERVICES)
     actual_services = {
         Path(rel).parts[1]
         for rel in tracked_paths(ROOT, "services")
@@ -854,9 +941,21 @@ def test_keepers_and_claude_md_accuracy():
         "typescript-common",
         "~18 services",
         "~9 services",
+        "18 tracked dirs",
+        "8 pinned legacy",
+        "remaining 8 tracked",
+        ".disabled",
+        "mostly manual/disabled",
+        "Wave 1C",
+        "W1-S1c",
+        "bff-water-control",
+        "external-api",
+        "sensor-location-mapping",
     ):
         assert stale_claim not in claude, f"CLAUDE.md retains stale claim: {stale_claim}"
     assert f"{len(expected_services)} tracked dirs" in claude
+    assert "5 pinned legacy/dormant" in claude
+    assert "remaining 5 tracked" in claude
     assert "shared/nodejs" in claude
     assert "services/gis" in claude
     for service in sorted(expected_services):
@@ -868,10 +967,16 @@ def test_no_live_code_references_to_w1_s1a_purged_paths():
     assert offenders == [], f"active code references purged W1-S1a paths: {offenders}"
 
 
-def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
+def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path, monkeypatch):
     repo = tmp_path / "scratch"
     repo.mkdir()
-    subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+    git_env = _clean_git_env()
+    subprocess.run(["git", "init", "--quiet", str(repo)], env=git_env, check=True)
+    # Global excludes must not hide unignored leftovers in purged dirs
+    fake_home = tmp_path / "home"
+    (fake_home / ".config/git").mkdir(parents=True)
+    (fake_home / ".config/git/ignore").write_text("*.py\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(fake_home))
     (repo / ".gitignore").write_text(
         ".claude/\n**/node_modules/\n", encoding="utf-8"
     )
@@ -895,7 +1000,15 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
     bracket_file.parent.mkdir(parents=True)
     bracket_file.write_text("export const x = 1;\n", encoding="utf-8")
 
-    # Quote-masked '#' and '//' plus .sql / requirements.txt / ecosystem.config.js coverage
+    # Quote-masked '#' and '//' plus .sql / requirements.txt / Dockerfile / ecosystem.config.js coverage
+    dockerfile = repo / "services/flow-monitoring/Dockerfile"
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text(
+        "RUN pip install git+https://example.invalid/repo.git#subdirectory=shared/python\n"
+        "# services/weather-monitoring\n"
+        "COPY . /app # services/weather-monitoring\n",
+        encoding="utf-8",
+    )
     req = repo / "services/bff-water-planning/requirements.txt"
     req.parent.mkdir(parents=True)
     req.write_text(
@@ -945,6 +1058,7 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
             "-f",
             ".claude/leaked.json",
             "services/scada-gate-control-web/src/[gateId].ts",
+            "services/flow-monitoring/Dockerfile",
             "services/bff-water-planning/requirements.txt",
             "services/bff-water-planning/run.sh",
             ".github/workflows/sample.yml",
@@ -952,6 +1066,7 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
             "services/sensor-data/ecosystem.config.js",
             "services/scheduler/src/mod.py",
         ],
+        env=git_env,
         check=True,
     )
 
@@ -966,9 +1081,47 @@ def test_tracked_paths_and_live_scanner_handle_edge_cases(tmp_path):
         "services/bff-water-planning/requirements.txt:1:munbon-shared",
         "services/bff-water-planning/requirements.txt:2:shared/python",
         "services/bff-water-planning/run.sh:1:shared/python",
+        "services/flow-monitoring/Dockerfile:1:shared/python",
         "services/scheduler/src/mod.py:1:services/mock-server",
         "services/sensor-data/ecosystem.config.js:1:../mock-server",
         "services/sensor-data/ecosystem.config.js:2:services/mock-server",
+    ]
+    patch_file = repo / "services/sensor-data/src/check.ts"
+    patch_file.parent.mkdir(parents=True)
+    patch_file.write_text(
+        'import "patches/simple-http-server-accept-empty.ts";\n'
+        'import "patches/simple-http-server-validated.ts";\n',
+        encoding="utf-8",
+    )
+    script_file = repo / "scripts/check.sh"
+    script_file.parent.mkdir(parents=True)
+    script_file.write_text(
+        "source load-credentials.sh\n# deploy-ec2.yml.disabled\n",
+        encoding="utf-8",
+    )
+    wf_file = repo / ".github/workflows/ref.yml"
+    wf_file.write_text("run: echo deploy-ec2.yml.disabled\n", encoding="utf-8")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "add",
+            "-f",
+            "services/sensor-data/src/check.ts",
+            "scripts/check.sh",
+            ".github/workflows/ref.yml",
+        ],
+        env=git_env,
+        check=True,
+    )
+    assert find_purged_references(repo, S1B_FORBIDDEN_FRAGMENTS) == [
+        "services/sensor-data/src/check.ts:1:patches/simple-http-server-accept-empty",
+        "services/sensor-data/src/check.ts:2:patches/simple-http-server-validated",
+    ]
+    assert find_purged_references(repo, S1C_FORBIDDEN_FRAGMENTS) == [
+        ".github/workflows/ref.yml:1:deploy-ec2.yml.disabled",
+        "scripts/check.sh:1:load-credentials.sh",
     ]
 
 
@@ -997,7 +1150,7 @@ def test_w1_s1b_root_scripts_and_temp_shapefile_partition():
     )
 
     actual_top = {rel for rel in tracked_paths(ROOT) if "/" not in rel}
-    expected_top = pinned | s01 | archive_hold
+    expected_top = pinned | archive_hold
     assert actual_top == expected_top, (
         f"tracked root files mismatch: "
         f"extra={sorted(actual_top - expected_top)}, "
@@ -1010,20 +1163,19 @@ def test_w1_s1b_root_scripts_and_temp_shapefile_partition():
     )
     assert (
         unignored_untracked_paths(
-            ROOT, *S1B_PURGED_TEMP_SHAPEFILE_FILES, *S1B_PURGED_SCRIPTS
+            ROOT, *S1B_PURGED_TEMP_SHAPEFILE_FILES, *S1B_PURGED_SCRIPTS, *S1C_PURGED_SCRIPTS
         )
         == []
     )
-    assert tracked_paths(ROOT, "temp_shapefile_check") == [
-        "temp_shapefile_check/test_moisture_e2e.js"
-    ]
+    assert tracked_paths(ROOT, "temp_shapefile_check") == []
+    assert not os.path.lexists(ROOT / "temp_shapefile_check/test_moisture_e2e.js")
 
-    remaining_scripts = tracked_paths(ROOT, *S1B_PURGED_SCRIPTS)
+    remaining_scripts = tracked_paths(ROOT, *S1B_PURGED_SCRIPTS, *S1C_PURGED_SCRIPTS)
     assert remaining_scripts == [], (
-        f"W1-S1b purged scripts remain tracked ({len(remaining_scripts)}); "
+        f"W1-S1b/W1-S1c purged scripts remain tracked ({len(remaining_scripts)}); "
         f"sample: {remaining_scripts[:10]}"
     )
-    assert set(tracked_paths(ROOT, "scripts")) == set(S1B_KEEP_SCRIPTS)
+    assert tracked_paths(ROOT, "scripts") == list(S1C_KEEP_SCRIPTS)
 
 
 def test_no_live_code_references_to_w1_s1b_purged_paths():
@@ -1071,12 +1223,18 @@ def test_w1_s1b_sensor_data_hygiene_and_package_scripts():
         for rel in tracked_paths(ROOT, "services/sensor-data")
         if len(Path(rel).parts) == 3
     }
-    expected_sd_top = keep_top | s01_top
+    expected_sd_top = keep_top
     assert actual_sd_top == expected_sd_top, (
         f"tracked sensor-data top-level mismatch: "
         f"extra={sorted(actual_sd_top - expected_sd_top)}, "
         f"missing={sorted(expected_sd_top - actual_sd_top)}"
     )
+    sd_claude = (ROOT / "services/sensor-data/CLAUDE.md").read_text(encoding="utf-8")
+    assert "~150 root scripts" not in sd_claude
+    for retired_sd_script in S1B_SD_S01_TOP:
+        assert retired_sd_script not in sd_claude, (
+            f"services/sensor-data/CLAUDE.md references retired script: {retired_sd_script}"
+        )
 
     pkg = json.loads((ROOT / "services/sensor-data/package.json").read_text(encoding="utf-8"))
     scripts = pkg["scripts"]
@@ -1099,3 +1257,56 @@ def test_w1_s1b_sensor_data_hygiene_and_package_scripts():
         f"extra={sorted(set(scripts) - expected_scripts)}, "
         f"missing={sorted(expected_scripts - set(scripts))}"
     )
+
+
+def test_w1_s1c_purged_paths_and_workflows_partition():
+    purged_service_dirs = tuple(f"services/{svc}" for svc in S1C_PURGED_SERVICES)
+    assert len(purged_service_dirs) == 3
+    assert len(S1B_S01_ROOT_FILES) == 12
+    assert len(S1B_SD_S01_TOP) == 10
+    assert len(S1C_PURGED_SCRIPTS) == 7
+    assert len(S1C_ACTIVE_WORKFLOWS) == 4
+    assert len(S1C_PURGED_WORKFLOWS) == 18
+    assert not (set(S1C_ACTIVE_WORKFLOWS) & set(S1C_PURGED_WORKFLOWS))
+    assert len(S1C_FORBIDDEN_FRAGMENTS) == 53
+
+    purged_sd_s01 = tuple(f"services/sensor-data/{name}" for name in S1B_SD_S01_TOP)
+    linked_dirs = [d for d in purged_service_dirs if os.path.islink(ROOT / d)]
+    assert linked_dirs == [], (
+        f"W1-S1c purged service dirs must not be symlinks: {linked_dirs}"
+    )
+    remaining_dirs = tracked_paths(ROOT, *purged_service_dirs, *S1C_PURGED_WORKFLOWS)
+    assert remaining_dirs == [], (
+        f"W1-S1c purged service/workflow paths remain tracked ({len(remaining_dirs)}); "
+        f"sample: {remaining_dirs[:10]}"
+    )
+    stray_dirs = unignored_untracked_paths(
+        ROOT, *purged_service_dirs, *S1C_PURGED_WORKFLOWS
+    )
+    assert stray_dirs == [], (
+        f"W1-S1c purged service/workflow paths have unignored leftovers: {stray_dirs[:10]}"
+    )
+
+    concrete_files = (
+        *S1B_S01_ROOT_FILES,
+        *purged_sd_s01,
+        *S1C_PURGED_SCRIPTS,
+        *S1C_PURGED_WORKFLOWS,
+        "temp_shapefile_check/test_moisture_e2e.js",
+    )
+    remaining_files = tracked_paths(ROOT, *concrete_files)
+    assert remaining_files == [], (
+        f"W1-S1c purged files remain tracked ({len(remaining_files)}); "
+        f"sample: {remaining_files[:10]}"
+    )
+    present_files = [rel for rel in concrete_files if os.path.lexists(ROOT / rel)]
+    assert present_files == [], (
+        f"W1-S1c purged files remain on disk: {present_files[:10]}"
+    )
+
+    assert tracked_paths(ROOT, ".github/workflows") == list(S1C_ACTIVE_WORKFLOWS)
+
+
+def test_no_live_code_references_to_w1_s1c_purged_paths():
+    offenders = find_purged_references(ROOT, S1C_FORBIDDEN_FRAGMENTS)
+    assert offenders == [], f"active code references purged W1-S1c paths: {offenders}"
