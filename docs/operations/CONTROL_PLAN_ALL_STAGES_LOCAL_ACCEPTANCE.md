@@ -111,7 +111,7 @@ The frontend value must be the explicitly reviewed full SHA at the clean Smart
 CMS `origin/main`. Historical frontend SHAs below are evidence identities, not reusable defaults.
 
 The builder cold-acquires and checksum-indexes the Debian/PostgreSQL/PostGIS,
-InfluxDB, Node 22.23.1/npm 10.9.8, PM2 5.4.3, four Python wheel closures, five
+Node 22.23.1/npm 10.9.8, PM2 5.4.3, four Python wheel closures, five
 application Node lockfile closures, Playwright 1.54.2, and Chromium surfaces.
 It binds the manifest to Debian 12 ARM64, the exact backend/frontend SHAs, every
 committed requirements/lockfile hash, the ARM64 Python wheel-closure lock, and

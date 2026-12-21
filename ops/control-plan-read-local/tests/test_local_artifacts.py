@@ -167,9 +167,6 @@ def test_bootstrap_is_valid_bash_and_provisions_only_isolated_manifests():
         '--tool-version "node=',
         '--tool-version "npm=',
         '--tool-version "python=',
-        "127.0.0.1:8086",
-        "Type=simple",
-        "PIDFile=",
         "chmod 600",
         "seed-local-operators.js",
         "local-ac1.py",
@@ -209,6 +206,9 @@ def test_bootstrap_is_valid_bash_and_provisions_only_isolated_manifests():
     assert "prisma generate" not in body
     assert "https://nodejs.org" not in body
     assert "https://repos.influxdata.com" not in body
+    assert "127.0.0.1:8086" not in provisioning_body
+    assert "influxdb" not in provisioning_body.lower()
+    assert "INFLUX_TOKEN" not in body
     assert "install-debian-closure-linux.sh" in body
     assert "--no-download" not in body
     assert body.index("--state ready") < body.index(
@@ -442,6 +442,9 @@ def test_dependency_builder_produces_content_addressed_arm64_closure():
     ):
         assert required in body
     assert "--no-install-recommends" in body
+    assert "repos.influxdata.com" not in body
+    assert "influxdb2" not in body
+    assert "INFLUX_FINGERPRINT" not in body
 
 
 @pytest.mark.parametrize(

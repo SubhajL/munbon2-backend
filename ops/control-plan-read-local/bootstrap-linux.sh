@@ -12,7 +12,6 @@ source /opt/munbon/input/bootstrap-provisioning-state.sh
 
 BOOTSTRAP_PHASE=arguments
 BOOTSTRAP_SUBSTEP=validate-arguments
-INFLUX_KEY=
 NODE_TEMP=
 OWNER_TEMP=
 STATE_ROOT=/var/lib/munbon-local-acceptance
@@ -20,7 +19,6 @@ PROVISION_ROOT="${STATE_ROOT}/provisioning"
 BOOTSTRAP_LOG=/run/munbon-bootstrap.log
 on_exit() {
   local status=$?
-  [[ -z "${INFLUX_KEY}" ]] || rm -f "${INFLUX_KEY}"
   [[ -z "${NODE_TEMP}" ]] || rm -rf "${NODE_TEMP}"
   [[ -z "${OWNER_TEMP}" ]] || rm -f "${OWNER_TEMP}"
   if [[ "${status}" != "0" ]]; then
@@ -298,7 +296,6 @@ if [[ ! -f "${SECRETS_FILE}" ]]; then
   DB_PASSWORD="$(openssl rand -hex 24)"
   JWT_SECRET="$(openssl rand -hex 48)"
   SESSION_SECRET="$(openssl rand -hex 32)"
-  INFLUX_TOKEN="$(openssl rand -hex 48)"
   OPERATOR_PASSWORD="L1!$(openssl rand -hex 20)aA"
   FIELD_TEAM_PASSWORD="L1!$(openssl rand -hex 20)aA"
   DAILY_REQUIREMENT_MANUAL_TOKEN="$(openssl rand -hex 48)"
@@ -307,7 +304,6 @@ if [[ ! -f "${SECRETS_FILE}" ]]; then
     echo "DB_PASSWORD=${DB_PASSWORD}"
     echo "JWT_SECRET=${JWT_SECRET}"
     echo "SESSION_SECRET=${SESSION_SECRET}"
-    echo "INFLUX_TOKEN=${INFLUX_TOKEN}"
     echo "OPERATOR_PASSWORD=${OPERATOR_PASSWORD}"
     echo "FIELD_TEAM_PASSWORD=${FIELD_TEAM_PASSWORD}"
     echo "DAILY_REQUIREMENT_MANUAL_TOKEN=${DAILY_REQUIREMENT_MANUAL_TOKEN}"
@@ -366,43 +362,6 @@ SQL
 sed -ri 's/^bind .*/bind 127.0.0.1 ::1/' /etc/redis/redis.conf
 systemctl restart redis-server
 redis-cli FLUSHALL >/dev/null
-phase influx_runtime
-install -d -m 0755 /etc/systemd/system/influxdb.service.d
-cat > /etc/systemd/system/influxdb.service.d/loopback.conf <<'EOF'
-[Service]
-Type=simple
-PIDFile=
-TimeoutStartSec=120
-ExecStart=
-ExecStart=/usr/bin/influxd --http-bind-address=127.0.0.1:8086
-EOF
-systemctl daemon-reload
-systemctl reset-failed influxdb >/dev/null 2>&1 || true
-systemctl enable influxdb >/dev/null
-systemctl restart influxdb
-for _attempt in $(seq 1 60); do
-  curl --fail --silent http://127.0.0.1:8086/health >/dev/null && break
-  sleep 1
-done
-if ! curl --fail --silent http://127.0.0.1:8086/health >/dev/null; then
-  echo "FAIL influx_readiness" >&2
-  exit 1
-fi
-if curl --fail --silent http://127.0.0.1:8086/api/v2/setup | jq -e '.allowed == true' >/dev/null; then
-  SETUP_PAYLOAD="$(mktemp)"
-  chmod 600 "${SETUP_PAYLOAD}"
-  jq -n \
-    --arg username munbon-local \
-    --arg password "${OPERATOR_PASSWORD}" \
-    --arg token "${INFLUX_TOKEN}" \
-    --arg org munbon \
-    --arg bucket flow_monitoring \
-    '{username:$username,password:$password,token:$token,org:$org,bucket:$bucket}' \
-    > "${SETUP_PAYLOAD}"
-  curl --fail --silent --request POST --header 'Content-Type: application/json' \
-    --data-binary "@${SETUP_PAYLOAD}" http://127.0.0.1:8086/api/v2/setup >/dev/null
-  rm -f "${SETUP_PAYLOAD}"
-fi
 
 phase runtime_environment
 POSTGRES_URL_VALUE="postgresql://munbon_local:${DB_PASSWORD}@127.0.0.1:5432/munbon_local"
@@ -410,11 +369,6 @@ cat > "${RUNTIME_ENV_DIR}/flow.env" <<EOF
 POSTGRES_URL=${POSTGRES_URL_VALUE}
 TIMESCALE_URL=${POSTGRES_URL_VALUE}
 REDIS_URL=redis://127.0.0.1:6379/3
-INFLUXDB_ENABLED=false
-INFLUXDB_URL=http://127.0.0.1:8086
-INFLUXDB_TOKEN=${INFLUX_TOKEN}
-INFLUXDB_ORG=munbon
-INFLUXDB_BUCKET=flow_monitoring
 FLOW_MONITORING_INTERNAL_TOKEN=${FLOW_MONITORING_INTERNAL_TOKEN}
 EOF
 cat > "${RUNTIME_ENV_DIR}/scheduler.env" <<EOF

@@ -4,7 +4,7 @@ This runbook deploys software only. It does not authorize commandability, issue 
 
 ## Release inputs
 
-Record the approved full 40-character commit as `CONTROL_RELEASE_SHA`. Build from an immutable checkout of that commit. The central host requires its existing PM2 credentials plus `POSTGRES_URL` and `FLOW_MONITORING_INTERNAL_TOKEN` (`INFLUXDB_TOKEN` is required only when `INFLUXDB_ENABLED=true`, `KAFKA_BROKERS` is optional and disabled by default, and awd-control's database hosts are derived from `TIMESCALE_URL`/`POSTGRES_URL`). Whitespace-only values count as unset. `TIMESCALE_URL` and `POSTGRES_URL` must name a network host (unix-socket and multi-host URL forms are rejected). The field host requires `DATABASE_URL`, `JWT_SECRET`, and `MODBUS_HOST`. Do not place values in shell history, manifests, or evidence output.
+Record the approved full 40-character commit as `CONTROL_RELEASE_SHA`. Build from an immutable checkout of that commit. The central host requires its existing PM2 credentials plus `POSTGRES_URL` and `FLOW_MONITORING_INTERNAL_TOKEN` (`flow-monitoring` connects to TimescaleDB, PostgreSQL, and Redis only — legacy InfluxDB and Kafka support has been retired; `awd-control`'s database hosts are derived from `TIMESCALE_URL`/`POSTGRES_URL`). Whitespace-only values count as unset. `TIMESCALE_URL` and `POSTGRES_URL` must name a network host (unix-socket and multi-host URL forms are rejected). The field host requires `DATABASE_URL`, `JWT_SECRET`, and `MODBUS_HOST`. Do not place values in shell history, manifests, or evidence output.
 
 Trust inputs remain optional while dark:
 

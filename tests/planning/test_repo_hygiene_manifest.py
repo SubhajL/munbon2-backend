@@ -1310,3 +1310,46 @@ def test_w1_s1c_purged_paths_and_workflows_partition():
 def test_no_live_code_references_to_w1_s1c_purged_paths():
     offenders = find_purged_references(ROOT, S1C_FORBIDDEN_FRAGMENTS)
     assert offenders == [], f"active code references purged W1-S1c paths: {offenders}"
+
+
+S2A_PURGED_FLOW_FILES = (
+    "services/flow-monitoring/src/db/influxdb_client.py",
+    "services/flow-monitoring/src/services/kafka_consumer.py",
+    "services/flow-monitoring/tests/unit/test_influx_connect.py",
+)
+S2A_FORBIDDEN_FLOW_FRAGMENTS = (
+    "influxdb_client",
+    "kafka_consumer",
+    "aiokafka",
+    "InfluxDBDisabledError",
+    "InfluxDBClient",
+    "KafkaConsumerService",
+)
+
+
+def test_w1_s2a_influx_kafka_removed():
+    remaining = tracked_paths(ROOT, *S2A_PURGED_FLOW_FILES)
+    assert remaining == [], f"W1-S2a purged files remain tracked: {remaining}"
+    present = [rel for rel in S2A_PURGED_FLOW_FILES if os.path.lexists(ROOT / rel)]
+    assert present == [], f"W1-S2a purged files remain on disk: {present}"
+
+    flow_files = [
+        ROOT / rel
+        for rel in tracked_paths(ROOT, "services/flow-monitoring/src")
+        if rel.endswith(".py")
+    ]
+    offenders: list[tuple[str, str]] = []
+    for path in flow_files:
+        rel = path.relative_to(ROOT).as_posix()
+        for raw_line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            code = _strip_comment(raw_line, path)
+            for fragment in S2A_FORBIDDEN_FLOW_FRAGMENTS:
+                if fragment in code:
+                    offenders.append((rel, fragment))
+    assert offenders == [], f"flow-monitoring retains retired InfluxDB/Kafka refs: {offenders}"
+
+    for rel in (".github/workflows/flow-monitoring-tests.yml", "pm2-services.ecosystem.config.js"):
+        path = ROOT / rel
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            code = _strip_comment(raw_line, path)
+            assert "INFLUXDB_" not in code, f"{rel} retains retired INFLUXDB_ ref: {raw_line}"

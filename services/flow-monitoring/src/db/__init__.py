@@ -1,13 +1,12 @@
-from .connections import DatabaseManager
-from .influxdb_client import InfluxDBClient
+from .connections import DatabaseManager, TimeSeriesStoreUnavailableError
 from .timescale_client import TimescaleClient
 from .postgres_client import PostgresClient
 from .redis_client import RedisClient
 
 __all__ = [
     "DatabaseManager",
-    "InfluxDBClient", 
+    "TimeSeriesStoreUnavailableError",
     "TimescaleClient",
     "PostgresClient",
-    "RedisClient"
+    "RedisClient",
 ]

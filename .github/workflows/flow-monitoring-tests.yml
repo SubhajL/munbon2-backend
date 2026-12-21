@@ -51,10 +51,6 @@ jobs:
           # config/settings.py instantiates Settings() at import time with required DB
           # fields; locally a git-ignored .env masks this. CI provides clearly-dummy
           # values — the suites never open a connection (stubs only).
-          INFLUXDB_URL: http://ci-dummy:8086
-          INFLUXDB_TOKEN: ci-dummy-token
-          INFLUXDB_ORG: ci-dummy-org
-          INFLUXDB_BUCKET: ci-dummy-bucket
           TIMESCALE_URL: postgresql://ci:ci@ci-dummy:5432/sensor_data
           POSTGRES_URL: postgresql://ci:ci@ci-dummy:5432/postgres
           REDIS_URL: redis://ci-dummy:6379/0

@@ -28,10 +28,6 @@ DEPLOY_YML = REPO_ROOT / ".github" / "workflows" / "deploy-flow-monitoring.yml"
 PM2_CONFIG_TS = REPO_ROOT / "infra" / "pm2" / "build-irrigation-config.ts"
 
 REQUIRED_ENV = {
-    "INFLUXDB_URL": "http://x:8086",
-    "INFLUXDB_TOKEN": "t",
-    "INFLUXDB_ORG": "o",
-    "INFLUXDB_BUCKET": "b",
     "TIMESCALE_URL": "postgresql://u:p@x:5432/sensor_data",
     "POSTGRES_URL": "postgresql://u:p@x:5432/postgres",
     "REDIS_URL": "redis://x:6379/0",

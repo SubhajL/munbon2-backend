@@ -8,7 +8,6 @@ pydantic-settings==2.1.0
 # Database connections
 asyncpg==0.29.0
 psycopg2-binary==2.9.9
-influxdb-client[async]==1.39.0
 redis[hiredis]==5.0.1
 motor==3.3.2
 
@@ -20,7 +19,6 @@ openpyxl==3.1.5  # SCADA workbook reader (scripts/build_scada_config.py + its te
 
 # Async libraries
 aiohttp==3.9.1
-aiokafka==0.10.0
 
 # Monitoring and metrics
 prometheus-client==0.19.0

@@ -18,7 +18,6 @@ from gate_hydraulics import GateType as SolverGateType
 from core.gate_flow import build_gate_flow_calibration, gate_flow_m3s
 from db.connections import DatabaseManager
 from utils.gate_calibration_loader import GateCalibrationLoader
-from db.influxdb_client import InfluxDBClient
 from db.timescale_client import TimescaleClient
 from db.redis_client import RedisClient
 from core.metrics import (
@@ -461,29 +460,8 @@ class DualModeGateController:
     # Helper methods
     
     async def _get_gate_measurements(self, gate_id: str) -> Dict[str, float]:
-        """Get current measurements for a gate"""
-        if not getattr(self.db_manager, "influxdb_enabled", False):
-            return {}
-        try:
-            # Get from InfluxDB
-            influx = self.db_manager.influxdb
-            
-            # Query for latest measurements
-            query = f'''
-            from(bucket: "{influx.bucket}")
-                |> range(start: -5m)
-                |> filter(fn: (r) => r["gate_id"] == "{gate_id}")
-                |> last()
-            '''
-            
-            measurements = {}
-            # Parse results (simplified for brevity)
-            # In real implementation, properly parse InfluxDB results
-            
-            return measurements
-        except Exception as e:
-            logger.error(f"Failed to get gate measurements: {e}")
-            return {}
+        """Get current measurements for a gate."""
+        return {}
     
     async def _get_operational_constraints(self, gate_id: str) -> Dict[str, Any]:
         """Get operational constraints for a gate"""

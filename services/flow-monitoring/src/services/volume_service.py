@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple
 from uuid import UUID
 import structlog
 
-from db import DatabaseManager
+from db import DatabaseManager, TimeSeriesStoreUnavailableError
 from schemas import VolumeData, WaterBalance
-from core.metrics import total_volume as total_volume_metric
 
 logger = structlog.get_logger()
+
+_RETIRED_TIMESERIES_MESSAGE = "Legacy InfluxDB time-series store has been retired"
 
 
 class VolumeService:
@@ -21,74 +22,10 @@ class VolumeService:
         location_id: UUID,
         start_time: datetime,
         end_time: datetime,
-        channel_id: str = "main"
+        channel_id: str = "main",
     ) -> VolumeData:
-        """Calculate cumulative volume over a time period"""
-        try:
-            # Get flow data from InfluxDB
-            data = await self.db.influxdb.query_flow_data(
-                location_id=str(location_id),
-                start_time=start_time,
-                end_time=end_time,
-                aggregation="mean",
-                interval="5m"  # 5-minute intervals for accuracy
-            )
-            
-            # Extract flow rates
-            flow_rates = []
-            timestamps = []
-            for record in data:
-                if record["field"] == "flow_rate":
-                    flow_rates.append(record["value"])
-                    timestamps.append(record["time"])
-            
-            if not flow_rates:
-                return VolumeData(
-                    location_id=location_id,
-                    channel_id=channel_id,
-                    start_time=start_time,
-                    end_time=end_time,
-                    total_volume=0.0,
-                    average_flow_rate=0.0,
-                    peak_flow_rate=0.0,
-                    min_flow_rate=0.0
-                )
-            
-            # Calculate volume using trapezoidal integration
-            total_volume = 0.0
-            for i in range(1, len(flow_rates)):
-                # Time difference in seconds
-                dt = (timestamps[i] - timestamps[i-1]).total_seconds()
-                # Average flow rate for interval
-                avg_flow = (flow_rates[i] + flow_rates[i-1]) / 2
-                # Volume = flow rate * time
-                total_volume += avg_flow * dt
-            
-            # Calculate statistics
-            average_flow = sum(flow_rates) / len(flow_rates)
-            peak_flow = max(flow_rates)
-            min_flow = min(flow_rates)
-            
-            # Update metrics
-            total_volume_metric.labels(
-                location_id=str(location_id),
-                period="custom"
-            ).set(total_volume)
-            
-            return VolumeData(
-                location_id=location_id,
-                channel_id=channel_id,
-                start_time=start_time,
-                end_time=end_time,
-                total_volume=total_volume,
-                average_flow_rate=average_flow,
-                peak_flow_rate=peak_flow,
-                min_flow_rate=min_flow
-            )
-            
-        except Exception as e:
-            logger.error("Failed to calculate cumulative volume", error=str(e))
-            raise
+        """Cumulative volume backed by retired InfluxDB fails closed (503)."""
+        raise TimeSeriesStoreUnavailableError(_RETIRED_TIMESERIES_MESSAGE)
     
     async def calculate_water_balance(
         self,
@@ -201,34 +138,10 @@ class VolumeService:
         self,
         location_ids: List[UUID],
         start_time: datetime,
-        end_time: datetime
+        end_time: datetime,
     ) -> List[VolumeData]:
-        """Get daily volume totals for multiple locations"""
-        try:
-            results = []
-            
-            # Calculate for each location
-            for location_id in location_ids:
-                # Get daily aggregates
-                current_day = start_time.replace(hour=0, minute=0, second=0, microsecond=0)
-                
-                while current_day < end_time:
-                    next_day = current_day + timedelta(days=1)
-                    
-                    volume_data = await self.calculate_cumulative_volume(
-                        location_id=location_id,
-                        start_time=current_day,
-                        end_time=next_day
-                    )
-                    
-                    results.append(volume_data)
-                    current_day = next_day
-            
-            return results
-            
-        except Exception as e:
-            logger.error("Failed to get daily volumes", error=str(e))
-            raise
+        """Daily volumes backed by retired InfluxDB fail closed (503)."""
+        raise TimeSeriesStoreUnavailableError(_RETIRED_TIMESERIES_MESSAGE)
     
     async def get_balance_history(
         self,

@@ -3,17 +3,9 @@ from config.settings import Settings
 
 def _base_settings_payload() -> dict[str, str]:
     return {
-        "influxdb_url": "http://localhost:8086",
-        "influxdb_token": "token",
-        "influxdb_org": "munbon",
-        "influxdb_bucket": "flow_monitoring",
         "timescale_url": "postgresql://example",
         "postgres_url": "postgresql://example",
         "redis_url": "redis://localhost:6379/3",
-        "kafka_brokers": "broker:9092",
-        "kafka_topic_sensors": "sensor-data",
-        "kafka_topic_analytics": "flow-analytics",
-        "kafka_consumer_group": "flow-monitoring-consumer",
         "cors_origins": "http://a.example,http://b.example",
     }
 

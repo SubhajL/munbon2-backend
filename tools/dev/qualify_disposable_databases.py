@@ -1540,7 +1540,6 @@ def _dummy_env_for_suite(
     if suite == "flow":
         return {
             "PYTHONPATH": "src",
-            "INFLUXDB_ENABLED": "false",
             "TIMESCALE_URL": "postgresql://ci-dummy@ci-dummy:5432/ci_dummy",
             "POSTGRES_URL": "postgresql://ci-dummy@ci-dummy:5432/ci_dummy",
             "REDIS_URL": "redis://ci-dummy:6379/0",

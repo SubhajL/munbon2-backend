@@ -152,12 +152,6 @@ module.exports = {
         POSTGRES_URL: pick('FLOW_POSTGRES_URL', 'POSTGRES_URL') || buildPostgresUrl(),
         TIMESCALE_URL: pick('FLOW_TIMESCALE_URL', 'TIMESCALE_URL') || buildTimescaleUrl(),
         REDIS_URL: pick('FLOW_REDIS_URL', 'REDIS_URL') || buildRedisUrl(3),
-        // InfluxDB
-        INFLUXDB_URL: pick('INFLUXDB_URL') || 'http://localhost:8086',
-        INFLUXDB_TOKEN: pick('INFLUXDB_TOKEN') || 'dev-token',
-        INFLUXDB_ORG: pick('INFLUXDB_ORG') || 'munbon',
-        INFLUXDB_BUCKET: pick('INFLUXDB_BUCKET') || 'flow_monitoring',
-        // Kafka removed/optional — no envs required
         // API
         API_PREFIX: pick('API_PREFIX') || '/api/v1',
         CORS_ORIGINS: pick('CORS_ORIGINS') || 'http://localhost:3000,http://127.0.0.1:3000',

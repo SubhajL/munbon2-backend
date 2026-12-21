@@ -23,7 +23,7 @@ Gate before PR: `pytest`.
 - `tests/` — `tests/unit/test_*.py` (pytest), `tests/conftest.py`.
 
 ## Config / Ports / Env
-- Port: `settings.port` (config-driven). DBs: TimescaleDB/Postgres per `src/config`. Calibration data: `src/config/gate_calibrations.json`.
+- Port: `settings.port` (config-driven). DBs: TimescaleDB/Postgres/Redis per `src/config` (legacy InfluxDB and Kafka support was retired in Phase 3B `W1-S2a`; retired time-series HTTP routes fail closed with HTTP `503`). Calibration data: `src/config/gate_calibrations.json`.
 
 ## Migrations (PR 4.1)
 Tracked DDL pairs in `migrations/` (`<id>.up.sql`/`<id>.down.sql`; tracked normally;

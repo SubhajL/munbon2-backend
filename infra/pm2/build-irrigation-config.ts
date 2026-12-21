@@ -70,50 +70,6 @@ function requiredEnvEntries(names: readonly string[]): Record<string, string> {
   return Object.fromEntries(names.map(name => [name, requiredEnv(name)]));
 }
 
-function requiredWhenEnabled(flagName: string, names: readonly string[]): Record<string, string> {
-  return Object.fromEntries(
-    names.map(name => {
-      const value = process.env[name];
-      if (!value || value.trim() === '') {
-        throw new Error(`${name} must be set in the environment when ${flagName}=true`);
-      }
-      return [name, value];
-    }),
-  );
-}
-
-function optionalInfluxDbEnv(): Record<string, string> {
-  const raw = process.env.INFLUXDB_ENABLED?.trim().toLowerCase();
-  if (!raw || raw === 'false') {
-    return { INFLUXDB_ENABLED: 'false' };
-  }
-  if (raw !== 'true') {
-    throw new Error("INFLUXDB_ENABLED must be 'true' or 'false' when set");
-  }
-  return {
-    INFLUXDB_ENABLED: 'true',
-    INFLUXDB_URL: process.env.INFLUXDB_URL?.trim() || 'http://localhost:8086',
-    ...requiredWhenEnabled('INFLUXDB_ENABLED', ['INFLUXDB_TOKEN']),
-    INFLUXDB_ORG: process.env.INFLUXDB_ORG?.trim() || 'munbon',
-    INFLUXDB_BUCKET: process.env.INFLUXDB_BUCKET?.trim() || 'flow_monitoring',
-  };
-}
-
-function optionalKafkaEnv(): Record<string, string> {
-  const brokers = process.env.KAFKA_BROKERS?.trim();
-  if (!brokers) {
-    // Explicit empty value prevents flow-monitoring/start.sh and Pydantic
-    // env_file=".env" from falling back to a stale .env KAFKA_BROKERS value.
-    return { KAFKA_BROKERS: '' };
-  }
-  return {
-    KAFKA_BROKERS: brokers,
-    KAFKA_TOPIC_SENSORS: process.env.KAFKA_TOPIC_SENSORS?.trim() || 'sensor-data',
-    KAFKA_TOPIC_ANALYTICS: process.env.KAFKA_TOPIC_ANALYTICS?.trim() || 'flow-analytics',
-    KAFKA_CONSUMER_GROUP: process.env.KAFKA_CONSUMER_GROUP?.trim() || 'flow-monitoring-consumer',
-  };
-}
-
 export function buildProcessConfig(spec: ServiceSpec): PM2ProcessConfig {
   const servicePath = path.join(REPO_ROOT, 'services', spec.name);
 
@@ -160,8 +116,6 @@ export function getIrrigationProcesses(): PM2ProcessConfig[] {
         POSTGRES_URL: requiredEnv('POSTGRES_URL'),
         TIMESCALE_URL: requiredEnv('TIMESCALE_URL'),
         REDIS_URL: 'redis://localhost:6379/3',
-        ...optionalKafkaEnv(),
-        ...optionalInfluxDbEnv(),
         ...requiredEnvEntries(['FLOW_MONITORING_INTERNAL_TOKEN']),
         // PR 4.4a-2: load the committed commandable=false engineering-prior
         // release (service-root-relative; the loader/validator are proven by the

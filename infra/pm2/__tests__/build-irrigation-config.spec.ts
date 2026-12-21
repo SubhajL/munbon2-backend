@@ -128,7 +128,7 @@ describe('build-irrigation-config', () => {
     });
   });
 
-  describe('S01 required host inputs and InfluxDB token', () => {
+  describe('S01 required host inputs and retired InfluxDB/Kafka env exclusion', () => {
     it.each(['   ', '\t', '\n'])(
       'rejects a whitespace-only required value (%j) as unset',
       blank => {
@@ -138,50 +138,7 @@ describe('build-irrigation-config', () => {
       },
     );
 
-    it.each([undefined, '', '   ', 'false', 'FALSE', ' false '])(
-      'omits InfluxDB connection settings and disables GATES_API_ENABLED when INFLUXDB_ENABLED=%j',
-      value => {
-        withEnv('INFLUXDB_ENABLED', value, () => {
-          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-          expect(flow?.env?.INFLUXDB_ENABLED).toBe('false');
-          expect(flow?.env?.GATES_API_ENABLED).toBe('false');
-          expect(flow?.env?.ENVIRONMENT).toBe('production');
-          expect(flow?.env).not.toHaveProperty('INFLUXDB_TOKEN');
-          expect(flow?.env).not.toHaveProperty('INFLUXDB_URL');
-          expect(flow?.env).not.toHaveProperty('INFLUXDB_ORG');
-          expect(flow?.env).not.toHaveProperty('INFLUXDB_BUCKET');
-        });
-      },
-    );
-
-    it.each([undefined, '', '   '])(
-      'requires INFLUXDB_TOKEN when INFLUXDB_ENABLED=true (value %j throws)',
-      value => {
-        withEnvs({ INFLUXDB_ENABLED: 'true' }, () => {
-          withEnv('INFLUXDB_TOKEN', value, () => {
-            expect(() => getIrrigationProcesses()).toThrow(
-              /INFLUXDB_TOKEN must be set in the environment when INFLUXDB_ENABLED=true/,
-            );
-          });
-        });
-      },
-    );
-
-    it.each(['true', ' TRUE '])(
-      'passes InfluxDB settings with defaults when INFLUXDB_ENABLED=%j',
-      enabledValue => {
-        withEnvs({ INFLUXDB_ENABLED: enabledValue, INFLUXDB_TOKEN: '__REDACTED__' }, () => {
-          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-          expect(flow?.env?.INFLUXDB_ENABLED).toBe('true');
-          expect(flow?.env?.INFLUXDB_TOKEN).toBe('__REDACTED__');
-          expect(flow?.env?.INFLUXDB_URL).toBe('http://localhost:8086');
-          expect(flow?.env?.INFLUXDB_ORG).toBe('munbon');
-          expect(flow?.env?.INFLUXDB_BUCKET).toBe('flow_monitoring');
-        });
-      },
-    );
-
-    it('allows overriding InfluxDB URL, org, and bucket when INFLUXDB_ENABLED=true', () => {
+    it('never forwards InfluxDB or Kafka env vars to flow-monitoring and keeps GATES_API_ENABLED disabled', () => {
       withEnvs(
         {
           INFLUXDB_ENABLED: 'true',
@@ -189,61 +146,18 @@ describe('build-irrigation-config', () => {
           INFLUXDB_URL: 'http://influx.internal:8086',
           INFLUXDB_ORG: 'custom-org',
           INFLUXDB_BUCKET: 'custom-bucket',
-        },
-        () => {
-          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-          expect(flow?.env?.INFLUXDB_URL).toBe('http://influx.internal:8086');
-          expect(flow?.env?.INFLUXDB_ORG).toBe('custom-org');
-          expect(flow?.env?.INFLUXDB_BUCKET).toBe('custom-bucket');
-        },
-      );
-    });
-
-    it.each(['1', '0', 'yes', 'no', 'maybe'])(
-      'rejects invalid INFLUXDB_ENABLED value %j',
-      invalidValue => {
-        withEnv('INFLUXDB_ENABLED', invalidValue, () => {
-          expect(() => getIrrigationProcesses()).toThrow(
-            /INFLUXDB_ENABLED must be 'true' or 'false' when set/,
-          );
-        });
-      },
-    );
-
-    it.each([undefined, '', '   '])(
-      'disables Kafka explicitly with empty KAFKA_BROKERS when unset/blank (%j)',
-      brokers => {
-        withEnv('KAFKA_BROKERS', brokers, () => {
-          const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-          expect(flow?.env?.KAFKA_BROKERS).toBe('');
-          expect(flow?.env).not.toHaveProperty('KAFKA_TOPIC_SENSORS');
-          expect(flow?.env).not.toHaveProperty('KAFKA_TOPIC_ANALYTICS');
-          expect(flow?.env).not.toHaveProperty('KAFKA_CONSUMER_GROUP');
-        });
-      },
-    );
-
-    it('emits Kafka settings with defaults and overrides when KAFKA_BROKERS is configured', () => {
-      withEnvs({ KAFKA_BROKERS: 'broker1:9092,broker2:9092' }, () => {
-        const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-        expect(flow?.env?.KAFKA_BROKERS).toBe('broker1:9092,broker2:9092');
-        expect(flow?.env?.KAFKA_TOPIC_SENSORS).toBe('sensor-data');
-        expect(flow?.env?.KAFKA_TOPIC_ANALYTICS).toBe('flow-analytics');
-        expect(flow?.env?.KAFKA_CONSUMER_GROUP).toBe('flow-monitoring-consumer');
-      });
-
-      withEnvs(
-        {
-          KAFKA_BROKERS: 'broker1:9092',
+          KAFKA_BROKERS: 'broker1:9092,broker2:9092',
           KAFKA_TOPIC_SENSORS: 'custom-sensors',
           KAFKA_TOPIC_ANALYTICS: 'custom-analytics',
           KAFKA_CONSUMER_GROUP: 'custom-group',
         },
         () => {
           const flow = getIrrigationProcesses().find(p => p.name === 'flow-monitoring');
-          expect(flow?.env?.KAFKA_TOPIC_SENSORS).toBe('custom-sensors');
-          expect(flow?.env?.KAFKA_TOPIC_ANALYTICS).toBe('custom-analytics');
-          expect(flow?.env?.KAFKA_CONSUMER_GROUP).toBe('custom-group');
+          expect(flow?.env?.GATES_API_ENABLED).toBe('false');
+          expect(flow?.env?.ENVIRONMENT).toBe('production');
+          for (const key of OPTIONAL_FLOW_ENV_KEYS) {
+            expect(flow?.env).not.toHaveProperty(key);
+          }
         },
       );
     });
@@ -391,9 +305,10 @@ describe('build-irrigation-config', () => {
         TIMESCALE_URL: expect.any(String),
         REDIS_URL: expect.any(String),
         GATES_API_ENABLED: 'false',
-        INFLUXDB_ENABLED: 'false',
-        KAFKA_BROKERS: '',
       });
+      for (const key of OPTIONAL_FLOW_ENV_KEYS) {
+        expect(flow?.env).not.toHaveProperty(key);
+      }
 
       const scheduler = processes.find(p => p.name === 'scheduler');
       expect(scheduler?.env).toMatchObject({

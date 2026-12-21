@@ -1,4 +1,3 @@
-import asyncio
 import os
 
 import structlog
@@ -37,8 +36,6 @@ from core.prediction_engine import (
 from core.reach_response import reach_responses_from_model_release
 from db.connections import DatabaseManager
 from db.demand_store_postgres import PostgresDemandStore
-
-# Kafka consumer is optional; import lazily when configured
 from controllers.dual_mode_gate_controller import DualModeGateController
 from services.design_profile_service import DesignProfileService
 from services.control_prediction_service import (
@@ -53,7 +50,6 @@ logger = structlog.get_logger()
 
 # Global instances
 db_manager = DatabaseManager()
-kafka_consumer = None
 gate_controller = None
 
 
@@ -105,7 +101,7 @@ def _load_prediction_engine_descriptor(descriptor_path: str, service_root: str):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager"""
-    global gate_controller, kafka_consumer
+    global gate_controller
 
     logger.info("Starting Flow Monitoring Service", port=settings.port)
 
@@ -297,16 +293,6 @@ async def lifespan(app: FastAPI):
         hydraulics_api.hydraulic_service = HydraulicService(db_manager)
         logger.info("Hydraulic service initialized (app-scoped)")
 
-        # Start Kafka consumer only if configured
-        if settings.kafka_brokers:
-            from services.kafka_consumer import KafkaConsumerService
-
-            kafka_consumer = KafkaConsumerService(db_manager)
-            asyncio.create_task(kafka_consumer.start())
-            logger.info("Kafka consumer started")
-        else:
-            logger.info("Kafka disabled (no KAFKA_BROKERS configured)")
-
         # Setup metrics
         setup_metrics()
 
@@ -317,10 +303,6 @@ async def lifespan(app: FastAPI):
         logger.info("Shutting down Flow Monitoring Service")
 
         control_api.design_profile_service = None
-
-        # Stop Kafka consumer
-        if kafka_consumer:
-            await kafka_consumer.stop()
 
         # Close database connections
         app.state.db_manager = None
