@@ -1578,3 +1578,10 @@ def test_p06l_files_pass_tracked_secret_scanner() -> None:
             if finding.status == "blocked":
                 blocked.append(finding)
     assert blocked == []
+
+
+def test_python_imports_include_water_planning_core_only_for_bff_and_ros() -> None:
+    assert "water_planning_core" in qdd.PYTHON_IMPORTS_BY_SUITE["bff"]
+    assert "water_planning_core" in qdd.PYTHON_IMPORTS_BY_SUITE["ros"]
+    assert "water_planning_core" not in qdd.PYTHON_IMPORTS_BY_SUITE["scheduler"]
+    assert "water_planning_core" not in qdd.PYTHON_IMPORTS_BY_SUITE["flow"]

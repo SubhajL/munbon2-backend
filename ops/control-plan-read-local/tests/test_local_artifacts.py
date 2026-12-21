@@ -211,6 +211,16 @@ def test_bootstrap_is_valid_bash_and_provisions_only_isolated_manifests():
     assert "INFLUX_TOKEN" not in body
     assert "install-debian-closure-linux.sh" in body
     assert "--no-download" not in body
+    core_guard = re.search(
+        r'if \[\[ "\$\{service\}" == "ros-gis-integration" \|\| "\$\{service\}" == "bff-water-planning" \]\]; then(?P<block>.*?)fi',
+        body,
+        re.DOTALL,
+    )
+    assert core_guard is not None
+    block = core_guard.group("block")
+    for flag in ("--no-index", "--no-build-isolation", "--no-deps", "packages/water-planning-core"):
+        assert flag in block
+    assert body.index("packages/water-planning-core") < body.index("-m pip check")
     assert body.index("--state ready") < body.index(
         'mv -- "${OWNER_TEMP}" "${STATE_ROOT}/owner.json"'
     )
@@ -521,6 +531,16 @@ def test_dependency_validator_exercises_every_closure_without_network():
     ):
         assert required in body
     assert '"${NODE_ROOT}/bin/npm" --prefix "${target_root}" ci' not in body
+    core_guard = re.search(
+        r'if \[\[ "\$\{service\}" == "ros-gis-integration" \|\| "\$\{service\}" == "bff-water-planning" \]\]; then(?P<block>.*?)fi',
+        body,
+        re.DOTALL,
+    )
+    assert core_guard is not None
+    block = core_guard.group("block")
+    for flag in ("--no-index", "--no-build-isolation", "--no-deps", "packages/water-planning-core"):
+        assert flag in block
+    assert body.index("packages/water-planning-core") < body.index("-m pip check")
 
 
 def test_dependency_validator_simulates_complete_offline_debian_install():

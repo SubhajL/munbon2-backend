@@ -2216,6 +2216,21 @@ def _install_manifests(context: StageContext) -> dict:
             ],
             timeout=1200,
         )
+        if service in ("ros-gis-integration", "bff-water-planning"):
+            _run_checked(
+                f"{service}_water_planning_core",
+                [
+                    str(pip),
+                    "install",
+                    "--disable-pip-version-check",
+                    "--quiet",
+                    "--no-index",
+                    "--no-build-isolation",
+                    "--no-deps",
+                    str(context.repo_root / "packages" / "water-planning-core"),
+                ],
+                timeout=300,
+            )
         _run_checked(f"{service}_pip_check", [str(python), "-m", "pip", "check"])
         results[service] = "manifest-installed-pip-check-pass"
     return results

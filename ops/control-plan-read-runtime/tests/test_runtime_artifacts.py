@@ -78,6 +78,13 @@ def test_readme_omits_retired_influxdb_mentions():
     assert "influxdb" not in body.lower()
 
 
+def test_readme_documents_offline_water_planning_core_install():
+    body = _text(RUNTIME_DIR / "README.md")
+
+    assert "packages/water-planning-core" in body
+    assert "--no-index --no-build-isolation --no-deps" in body
+
+
 def test_ros_wrapper_applies_every_tracked_migration_in_order():
     body = _text(RUNTIME_DIR / "run-ros.sh")
     applied = re.findall(r"migrations/migrate\.py apply ([a-z0-9_]+)", body)

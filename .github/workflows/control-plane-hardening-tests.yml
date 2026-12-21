@@ -40,7 +40,10 @@ on:
       - "services/scheduler/**"
       - "services/bff-water-planning/**"
       - "services/ros-gis-integration/**"
+      - "packages/water-planning-core/**"
       - "ops/control-plan-read-local/**"
+      - "ops/control-plan-read-runtime/**"
+      - ".dockerignore"
       - "docs/operations/control-plan-campaign-ledger.jsonl"
       - "docs/operations/CONTROL_PLAN_ALL_STAGES_LOCAL_ACCEPTANCE.md"
       - "services/scada-gate-control/**"
@@ -64,7 +67,10 @@ on:
       - "services/scheduler/**"
       - "services/bff-water-planning/**"
       - "services/ros-gis-integration/**"
+      - "packages/water-planning-core/**"
       - "ops/control-plan-read-local/**"
+      - "ops/control-plan-read-runtime/**"
+      - ".dockerignore"
       - "docs/operations/control-plan-campaign-ledger.jsonl"
       - "docs/operations/CONTROL_PLAN_ALL_STAGES_LOCAL_ACCEPTANCE.md"
       - "services/scada-gate-control/**"
@@ -141,6 +147,12 @@ jobs:
           cache-dependency-path: services/bff-water-planning/requirements.txt
       - name: Install pinned dependencies
         run: pip install -r requirements.txt
+      - name: Install offline water-planning-core package
+        run: |
+          pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+          python -m pip check
+      - name: Shared water-planning-core tests (BFF Strawberry pin)
+        run: python -m pytest -q ../../packages/water-planning-core/tests
       - name: Bare pytest (the gate)
         env:
           # conftest seeds CORS_ORIGINS; provide it explicitly too so the gate
@@ -162,6 +174,12 @@ jobs:
           cache-dependency-path: services/ros-gis-integration/requirements.txt
       - name: Install pinned dependencies
         run: pip install -r requirements.txt
+      - name: Install offline water-planning-core package
+        run: |
+          pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+          python -m pip check
+      - name: Shared water-planning-core tests (ROS-GIS Strawberry pin)
+        run: python -m pytest -q ../../packages/water-planning-core/tests
       - name: ROS-GIS complete source suite (DB contracts skip without their explicit URLs)
         run: python -m pytest -q
 
@@ -178,6 +196,10 @@ jobs:
           cache-dependency-path: services/ros-gis-integration/requirements.txt
       - name: Install pinned ROS-GIS dependencies
         run: pip install -r services/ros-gis-integration/requirements.txt
+      - name: Install offline water-planning-core package
+        run: |
+          pip install --no-index --no-build-isolation --no-deps packages/water-planning-core
+          python -m pip check
       - name: Local acceptance harness contracts
         run: >-
           python -m pytest -q
@@ -185,6 +207,8 @@ jobs:
           ops/control-plan-read-local/tests/test_orchestrate.py
           ops/control-plan-read-local/tests/test_seed_approved_sources.py
           ops/control-plan-read-local/tests/test_local_artifacts.py
+          ops/control-plan-read-runtime/tests/test_runtime_artifacts.py
+          ops/control-plan-read-runtime/tests/test_apply_bff_migration.py
       - name: Campaign ledger is valid and append-only
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -231,6 +255,10 @@ jobs:
           cache-dependency-path: services/ros-gis-integration/requirements.txt
       - name: Install pinned dependencies
         run: pip install -r requirements.txt
+      - name: Install offline water-planning-core package
+        run: |
+          pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+          python -m pip check
       - name: Apply ROS-GIS migrations
         env:
           POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/ros_gis_roster_test
@@ -280,6 +308,10 @@ jobs:
           cache-dependency-path: services/bff-water-planning/requirements.txt
       - name: Install pinned dependencies
         run: pip install -r requirements.txt
+      - name: Install offline water-planning-core package
+        run: |
+          pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+          python -m pip check
       - name: Planning-depth integration suites (real Postgres)
         env:
           CORS_ORIGINS: http://localhost:3000

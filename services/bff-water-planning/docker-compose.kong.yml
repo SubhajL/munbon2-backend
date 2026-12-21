@@ -91,8 +91,8 @@ services:
 
   water-planning-bff-1:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/bff-water-planning/Dockerfile
     environment:
       - PORT=8000
       - NODE_ENV=production
@@ -112,8 +112,8 @@ services:
 
   water-planning-bff-2:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/bff-water-planning/Dockerfile
     environment:
       - PORT=8000
       - NODE_ENV=production

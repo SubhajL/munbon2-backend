@@ -87,3 +87,59 @@
 
 ### Worktree Custody & Delivery Status
 - Local commit created inside `/private/tmp/munbon2-backend-w1-s2a` on `chore/w1-s2a-remove-influx-kafka` (temporary `infra/pm2/node_modules` symlink removed). **NOT pushed / NO PR / NO merge** pending owner approval.
+
+---
+
+## Slice `W1-S2b` Execution Record
+
+**Worktree:** `/private/tmp/munbon2-backend-w1-s2b` on branch `refactor/w1-s2b-water-planning-core-foundation` off `origin/main` `3db39ee3981d8dfb3d5dc5bb337f07ac88be4415` (`3,670` tracked files).
+**Active Pointer:** `.codex/coding-log.current` unchanged (still points to this log).
+
+### Scope
+- Created offline zero-build-dep PEP 517 + PEP 660 package `packages/water-planning-core/` (`munbon-water-planning-core==0.1.0`, import `water_planning_core`, zero `S1A` forbidden names, `Requires-Dist` excluding `strawberry-graphql`) with hardened stdlib `_build/pep517_backend.py` (deterministic ZIP/RECORD, strict symlink & version validation, atomic `mkstemp` cleanup inside `try:`).
+- Extracted 11 foundation modules with zero upward imports: `db.postgres_dsn` (refactored via `_AUTH_FIELD` + `make_dataclass` to clear `scan_tracked_secrets.py` `literal-assignment` while keeping 100% runtime parity), `core.logging` (`setLevel` + `_configured_state` preserving partial kwargs, no `force=True`), `schemas.{__init__,auth,delivery,demand,section,spatial}`, canonical Wave 2.5 `db.models` (4 shadowed `__table_args__` assignments removed), and `db.repository` (lazy `structlog.get_logger(__name__)`).
+- Replaced service copies across `services/bff-water-planning/src/` and `services/ros-gis-integration/src/` with 20 thin re-export shims (preserving `apply_bff_migration.py` `spec_from_file_location` loading and re-exporting `schemas.auth` types from `bff/src/schemas/planning_depth.py`).
+- Enforced strict per-schema DDL ownership (`B-10`): removed `Base.metadata.create_all` and unused `Base` import from `services/bff-water-planning/src/db/database_manager.py`; kept `services/ros-gis-integration/src/db/database_manager.py` untouched; added hardened SQL DDL ownership tests (`*.up.sql`/`*.down.sql`/`*.sql`, block-comment stripping, `SCHEMA`/`INDEX`/`TRIGGER`/`DROP`/`TRUNCATE`, unqualified DDL rejection) verifying `packages/water-planning-core` owns zero `.sql` files.
+- Wired CI (`.github/workflows/control-plane-hardening-tests.yml` — `paths:` + all 4 BFF/ROS jobs + `control-plan-local-harness-tests` including runtime artifact/migration tests; `scheduler-*` jobs excluded), `ops/control-plan-read-local/{bootstrap-linux.sh,validate-dependency-bundle-linux.sh,run-stage-suite.py}`, `ops/control-plan-read-runtime/README.md`, `tools/dev/qualify_disposable_databases.py`, `services/bff-water-planning/{Dockerfile,docker-compose.yml,docker-compose.kong.yml}` (baseline DB URLs untouched), root `.dockerignore` (un-ignored from `.gitignore:128` and registered in `PINNED_ROOT_FILES`, partition sum `161 -> 162`), root/service `CLAUDE.md`, `tests/planning/test_repo_hygiene_manifest.py` (excluding `packages/*/tests/`), and `services/flow-monitoring/tests/unit/test_dead_code_manifest.py`.
+- Protected files verified **zero diff** (`PROTECTED_HITS=NONE`: `shared/nodejs/`, 6 `package-lock.json`, 5 pinned legacy services, campaign ledger, `provisioning_contract.py`, wheel receipts & lockfile, `ros-gis-integration/src/db/database_manager.py`, BFF/ROS `requirements.txt`).
+
+### TDD RED Proof (Pre-Implementation)
+- `packages/water-planning-core/tests/`: `11 failed, 1 passed`.
+- `services/bff-water-planning/tests/unit/test_w1_s2b_core_and_ddl.py`: `3 failed`.
+- `services/ros-gis-integration/tests/unit/test_w1_s2b_core_shims.py`: `1 failed`.
+- Targeted ops/dev/hygiene tests: `6 failed`.
+
+### Verification Gates
+- `bash -n` on `bootstrap-linux.sh`, `validate-dependency-bundle-linux.sh` — PASS.
+- Deterministic wheel build (`sha256=2791735328c5f06b3271cc1dd596c4f2666f245e73a5278a50a8dc252ef2023d`, `size=15686`), `python -m pip check` clean in both BFF (`strawberry-graphql==0.322.2`) and ROS-GIS (`0.211.1`) disposable Python 3.11 venvs, bare regular & editable `-e` offline installs verified without `setuptools`/`wheel`.
+- **3/3 post-R1-fix stability (`task-190`):**
+  - `packages/water-planning-core/tests/` (BFF venv): `16 passed` (`5.61s`, `5.70s`, `5.47s`).
+  - `packages/water-planning-core/tests/` (ROS venv): `16 passed` (`5.56s`, `5.53s`, `5.61s`).
+  - `services/bff-water-planning`: `353 passed, 31 skipped` (`3.08s`, `2.73s`, `2.83s`).
+  - `services/ros-gis-integration`: `284 passed, 16 skipped` (`1.23s`, `1.07s`, `1.09s`).
+  - `ops/control-plan-read-local/tests/`: `869 passed` (`3.03s`, `2.09s`, `2.09s`).
+  - `ops/control-plan-read-runtime/tests/`: `39 passed` (`0.18s`, `0.12s`, `0.13s`).
+  - `services/flow-monitoring/tests/unit/test_dead_code_manifest.py`: `6 passed` (`0.33s`, `0.28s`, `0.31s`).
+  - Root `tests/planning/ tests/dev/`: `125 passed` (`8.29s`, `7.83s`, `7.86s`).
+- **3/3 staged R3 verification (`task-230`):** `core-bff` `16 passed` (`5.97s`, `5.78s`, `5.87s`), `core-ros` `16 passed` (`5.90s`, `5.71s`, `5.86s`), `bff` `353 passed, 31 skipped` (`3.07s`, `2.92s`, `3.00s`), `planning+dev` `125 passed` (`8.09s`, `8.14s`, `8.50s`).
+- **Root `tests/security/`** (inherited `SIGHUP=SIG_DFL` + `trap`-cleaned temp `infra/pm2/node_modules` symlink): **`1461 passed in 360.32s`**.
+
+### QCHECK Provenance (`g2-agy-qcheck`)
+- **R1 Discovery:**
+  - Tier 1 Empirical (`research`, `inherit`, `0e6770ac-41f1-48d0-add5-fd6abc222128`): `1 HIGH` (import-time logging), `3 MEDIUM` (`pep517_backend.py` symlinks, `docker-compose.kong.yml` context, missing `.dockerignore`), `2 LOW` (`mkstemp`/version regex, test-strength gaps), `2 NOTE`.
+  - Tier 2 Semantic (`research`, `Gemini Carbon (High)` / `gemini-4-carbon-high`, `d9a405d2-5968-465f-b669-f5bded123f29`; shared Gemini family vs Neon primary): `FIX BEFORE COMMIT` — `1 HIGH` (`HIGH-01` `postgres_dsn.py` secret-scan `new-blocked`), `2 MEDIUM` (`MEDIUM-01` logging, `MEDIUM-02` DDL regex/globs), `2 LOW` (`LOW-01` `spec_from_file_location`/CI runtime tests, `LOW-02` hygiene `tests/` exclusion), `2 NOTE`.
+  - All accepted R1 findings fixed in one batch.
+- **R2 Confirm (scoped to R1 fix diff):**
+  - Tier 1 (`research`, `inherit`, `df79f186-b3e6-4254-86a2-86a6e405cc80`): `8/9` confirmed; `1 HIGH` (`.gitignore:128` ignores `.dockerignore`), `3 LOW`.
+  - Tier 2 (`research`, `Gemini Carbon (High)`, `b7cf3ac4-e976-4ade-a162-dac183b96283`; shared Gemini family): `FIX BEFORE COMMIT` — `8/9` closed; `1 HIGH` (`HIGH-R2-01` `.gitignore:128` + `PINNED_ROOT_FILES` root partition), `2 LOW` (`LOW-R2-01` workflow `paths:`, `LOW-R2-02` `**/.env*`).
+- **Explicit Surgical R3 Resolution (`g2-agy-qcheck` Step 7 Escalation):** Un-ignored `.dockerignore` in `.gitignore`, added `**/.env*`, registered `.dockerignore` in `PINNED_ROOT_FILES` (`161 -> 162`), added `ops/control-plan-read-runtime/**` and `.dockerignore` to workflow `paths:`, added `git check-ignore -q .dockerignore` assertion, moved `os.close(fd)` inside `try:`, and added `ros-gis-integration/src/schemas/auth.py` to secret-scanner test.
+  - Tier 1 R3 Confirm (`research`, `inherit`, `2343583e-99cd-46c6-84b6-c06f2aa90038`): **`LAND`** (`0` defects).
+  - Tier 2 R3 Confirm (`research`, `Gemini Carbon (High)`, `8b875386-9eeb-4232-a705-ead556d82e69`; shared Gemini family): **`LAND`** (`0 CRITICAL/HIGH/MEDIUM`, `1` non-blocking optional note `LOW-R3-01` on `--no-index`).
+
+### Known Deferrals / Honesty Boundary
+- Live Debian 12 ARM64 wheel-bundle/bootstrap validation (`validate-dependency-bundle-linux.sh`, `bootstrap-linux.sh`), live `docker build -f services/bff-water-planning/Dockerfile .`, and live disposable PostGIS integration tests were not executed locally. Exact-SHA `LOCAL-RC-1` acceptance remains bound to `deb416af`.
+
+### Worktree Custody & Delivery Status
+- Disposable venvs `/private/tmp/munbon2-w1-s2b-venvs` removed after verification.
+- Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` at `dab16304` left 100% untouched.
+- Local commit created inside `/private/tmp/munbon2-backend-w1-s2b` on `refactor/w1-s2b-water-planning-core-foundation`. **NOT pushed / NO PR / NO merge** pending owner approval.

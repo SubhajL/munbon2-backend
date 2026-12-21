@@ -6,6 +6,12 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
+from water_planning_core.schemas.auth import (
+    CANONICAL_ROLE_PROJECTIONS,
+    EffectivePrincipalProjection,
+    EffectiveRole,
+)
+
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -65,13 +71,6 @@ PlanningDepthDecimal = Annotated[
 DateOnly = Annotated[date, BeforeValidator(_date_only)]
 AreaType = Literal["zone", "section"]
 SourceKind = Literal["zone_default", "section_override"]
-EffectiveRole = Literal["admin", "supervisor", "operator", "field_team"]
-CANONICAL_ROLE_PROJECTIONS = {
-    ("field_team",),
-    ("field_team", "operator"),
-    ("field_team", "operator", "supervisor"),
-    ("admin", "field_team", "operator", "supervisor"),
-}
 
 
 class StrictPlanningDepthModel(BaseModel):
@@ -131,17 +130,6 @@ class PlanningDepthExpandedValue(StrictPlanningDepthModel):
     @field_serializer("planning_depth_mm", when_used="json")
     def serialize_planning_depth(self, value: Decimal) -> float:
         return float(value)
-
-
-class EffectivePrincipalProjection(StrictPlanningDepthModel):
-    subject: str = Field(min_length=1)
-    effective_roles: list[EffectiveRole] = Field(min_length=1, max_length=4)
-
-    @model_validator(mode="after")
-    def require_canonical_role_projection(self):
-        if tuple(self.effective_roles) not in CANONICAL_ROLE_PROJECTIONS:
-            raise ValueError("effective_roles must be a canonical role projection")
-        return self
 
 
 class PlanningDepthSubmissionReceipt(StrictPlanningDepthModel):
