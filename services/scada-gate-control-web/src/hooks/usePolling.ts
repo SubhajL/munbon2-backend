@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type PollState<T> = {
   readonly data: T | null;
@@ -8,35 +8,50 @@ export type PollState<T> = {
   readonly loading: boolean;
 };
 
-/**
- * Polls `fetcher` immediately then every `intervalMs`. Keeps the last good data
- * when a fetch fails (stale-while-error) so the UI can show a "stale" state
- * rather than blanking. Pass `enabled: false` to pause polling.
- */
+type PollGeneration = {
+  readonly enabled: boolean;
+  readonly key: string | number | null | undefined;
+  nextRequest: number;
+  latestApplied: number;
+};
+type TaggedPollState<T> = PollState<T> & {
+  readonly generation: PollGeneration;
+};
+
+/** Poll immediately and retain last-good data only within the current selection. */
 export function usePolling<T>(
   fetcher: () => Promise<T>,
   intervalMs: number,
   enabled = true,
+  resetKey?: string | number | null,
 ): PollState<T> {
-  const [state, setState] = useState<PollState<T>>({
-    data: null,
-    error: null,
-    loading: enabled,
-  });
+  const generation = useMemo(
+    () => ({ enabled, key: resetKey, nextRequest: 0, latestApplied: 0 }),
+    [enabled, resetKey],
+  );
+  const [state, setState] = useState<TaggedPollState<T> | null>(null);
   const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
+  useEffect(() => {
+    fetcherRef.current = fetcher;
+  }, [fetcher]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!generation.enabled) return;
     let active = true;
     const tick = async (): Promise<void> => {
+      const request = ++generation.nextRequest;
       try {
         const data = await fetcherRef.current();
-        if (active) setState({ data, error: null, loading: false });
+        if (active && request > generation.latestApplied) {
+          generation.latestApplied = request;
+          setState({ generation, data, error: null, loading: false });
+        }
       } catch (error) {
-        if (active) {
-          setState((prev) => ({
-            data: prev.data,
+        if (active && request > generation.latestApplied) {
+          generation.latestApplied = request;
+          setState((previous) => ({
+            generation,
+            data: previous?.generation === generation ? previous.data : null,
             error: error as Error,
             loading: false,
           }));
@@ -49,7 +64,10 @@ export function usePolling<T>(
       active = false;
       clearInterval(id);
     };
-  }, [intervalMs, enabled]);
+  }, [intervalMs, generation]);
 
-  return state;
+  if (!enabled) return { data: null, error: null, loading: false };
+  if (!state || state.generation !== generation)
+    return { data: null, error: null, loading: true };
+  return { data: state.data, error: state.error, loading: state.loading };
 }

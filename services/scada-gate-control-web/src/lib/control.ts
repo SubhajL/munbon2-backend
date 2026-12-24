@@ -58,12 +58,17 @@ export function confirmBody(gateName: string, level: GateLevel): string {
 }
 
 /** Raw Modbus details shown in the confirmation modal. */
-export function confirmTechnical(level: GateLevel): {
+export function confirmTechnical(
+  level: GateLevel,
+  registers?: { readonly opGate: number; readonly gateCf: number },
+): {
   opGate: string;
   gateCf: string;
 } {
+  const opGate = registers?.opGate ?? 108;
+  const gateCf = registers?.gateCf ?? 17;
   return {
-    opGate: `Op_gate Address 108 = ${level}`,
-    gateCf: "GateCF Address 17 = 1",
+    opGate: `Op_gate Address ${opGate} = ${level}`,
+    gateCf: `GateCF Address ${gateCf} = 1`,
   };
 }

@@ -6,12 +6,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, createApiClient } from "@/lib/api";
 import { usePolling } from "@/hooks/usePolling";
+import { siteCoordinates } from "@/lib/gates";
 import { summarizeConnections } from "@/lib/status";
 import { useAuth } from "@/components/AuthProvider";
 import { RequireAuth } from "@/components/RequireAuth";
 import { SystemPanel } from "@/components/SystemPanel";
 import { GatePopupCard } from "@/components/GatePopupCard";
-import { API_BASE } from "@/lib/config";
 
 // MapLibre touches `window`/WebGL, so load the map only on the client.
 const MapView = dynamic(
@@ -40,8 +40,7 @@ function HomeContent() {
   const router = useRouter();
   const { getToken, refresh } = useAuth();
   const client = useMemo(
-    () =>
-      createApiClient({ baseUrl: API_BASE, getToken, onUnauthorized: refresh }),
+    () => createApiClient({ getToken, onUnauthorized: refresh }),
     [getToken, refresh],
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -51,10 +50,13 @@ function HomeContent() {
     () => client.getGateStatus(selectedId ?? ""),
     POLL_MS,
     selectedId !== null,
+    selectedId,
   );
 
   const sites = sitesPoll.data ?? [];
   const summary = summarizeConnections(sites);
+  const selected = sites.find((site) => site.id === selectedId) ?? null;
+  const selectedUnmapped = selected !== null && !siteCoordinates(selected);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden">
@@ -64,16 +66,39 @@ function HomeContent() {
         onSelect={setSelectedId}
         renderPopup={(site) => (
           <GatePopupCard
-            status={statusPoll.data}
+            status={statusPoll.data?.id === site.id ? statusPoll.data : null}
+            siteName={site.name}
             loading={statusPoll.loading}
-            onDetail={() => router.push(`/gates/${site.id}`)}
+            onDetail={() =>
+              router.push(`/gates/${encodeURIComponent(site.id)}`)
+            }
           />
         )}
       />
 
       <div className="pointer-events-none absolute inset-0 p-4">
-        <div className="pointer-events-auto inline-block">
-          <SystemPanel summary={summary} error={errorText(sitesPoll.error)} />
+        <div className="pointer-events-auto inline-flex flex-col gap-3">
+          <SystemPanel
+            summary={summary}
+            error={errorText(sitesPoll.error)}
+            sites={sites}
+            selectedId={selectedId}
+            onSelectSite={setSelectedId}
+          />
+          {selectedUnmapped && selected ? (
+            <div className="w-[340px] rounded-2xl border border-border bg-surface/90 p-4 shadow-lg backdrop-blur">
+              <GatePopupCard
+                status={
+                  statusPoll.data?.id === selected.id ? statusPoll.data : null
+                }
+                siteName={selected.name}
+                loading={statusPoll.loading}
+                onDetail={() =>
+                  router.push(`/gates/${encodeURIComponent(selected.id)}`)
+                }
+              />
+            </div>
+          ) : null}
         </div>
         <Link
           href="/control-plans"

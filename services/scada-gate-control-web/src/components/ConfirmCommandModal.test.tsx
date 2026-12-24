@@ -57,6 +57,22 @@ describe("ConfirmCommandModal", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  test("renders custom register addresses when provided and remains axe-clean", async () => {
+    const { baseElement } = render(
+      <ConfirmCommandModal
+        open
+        gateName="Gate Two"
+        level={4}
+        registers={{ opGate: 208, gateCf: 27 }}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(screen.getByText("Op_gate Address 208 = 4")).toBeInTheDocument();
+    expect(screen.getByText("GateCF Address 27 = 1")).toBeInTheDocument();
+    expect(await axe(baseElement)).toHaveNoViolations();
+  });
+
   test("has no accessibility violations", async () => {
     const { baseElement } = render(
       <ConfirmCommandModal

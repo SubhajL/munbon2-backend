@@ -3,11 +3,7 @@
  * services/scada-gate-control. `fetchImpl` is injectable for testing.
  */
 export type Quality =
-  | "ok"
-  | "stale"
-  | "offline"
-  | "modbus_exception"
-  | "decode_error";
+  "ok" | "stale" | "offline" | "modbus_exception" | "decode_error";
 export type MarkerColor = "green" | "yellow" | "red";
 export type GateLevel = 1 | 2 | 3 | 4;
 
@@ -17,6 +13,7 @@ export type SiteSummary = {
   connection: Quality;
   markerColor: MarkerColor;
   lastUpdated: string | null;
+  coords?: { readonly lng: number; readonly lat: number };
 };
 
 export type GateLevelValue = {
@@ -34,10 +31,19 @@ export type PointSnapshot<T> = {
   lastError: string | null;
 };
 
+export type GateRegisters = {
+  readonly gateLevel: number;
+  readonly doorSw: number;
+  readonly horn: number;
+  readonly opGate: number;
+  readonly gateCf: number;
+};
+
 export type GateStatus = {
   id: string;
   name: string;
   endpoint: { host: string; port: number; unitId: number };
+  registers?: GateRegisters;
   connection: Quality;
   markerColor: MarkerColor;
   lastUpdated: string | null;
@@ -57,6 +63,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly knownCommandDenial = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -64,11 +71,12 @@ export class ApiError extends Error {
 }
 
 export type ApiClientOptions = {
-  baseUrl: string;
+  /** Optional origin override (tests only). Defaults to same-origin `""`. */
+  baseUrl?: string;
   token?: string;
   /** Dynamic token source (preferred over `token`); read fresh on every call. */
   getToken?: () => string | undefined;
-  /** Invoked once on a 401 to refresh; a returned token triggers a single retry. */
+  /** Refreshes once after a GET 401 or a proven pre-command auth denial. */
   onUnauthorized?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
 };
@@ -88,7 +96,55 @@ export type ApiClient = {
   ): Promise<CommandResult>;
 };
 
-export function createApiClient(opts: ApiClientOptions): ApiClient {
+// Mirrors the backend outcomeStatus mapping for audited write denials.
+const REJECTION_STATUS: ReadonlyMap<string, number> = new Map([
+  ["not_authenticated", 401],
+  ["role_forbidden", 403],
+  ["data_stale", 409],
+  ["data_offline", 409],
+  ["data_unavailable", 409],
+  ["not_confirmed", 400],
+  ["invalid_target", 400],
+]);
+
+async function readCommandOutcome(
+  path: string,
+  res: Response,
+): Promise<CommandResult | ApiError> {
+  const data: unknown = await res.json().catch(() => null);
+  if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+    const result = data as Record<string, unknown>;
+    if (
+      (result.status === "accepted" &&
+        res.status === 202 &&
+        typeof result.pending === "boolean") ||
+      (result.status === "rejected" &&
+        typeof result.reason === "string" &&
+        REJECTION_STATUS.get(result.reason) === res.status) ||
+      (result.status === "error" &&
+        res.status === 502 &&
+        typeof result.error === "string")
+    )
+      return data as CommandResult;
+    if (
+      !("status" in result) &&
+      typeof result.error === "string" &&
+      result.error.length > 0
+    ) {
+      // Only a valid error envelope can establish a pre-execution denial.
+      const knownCommandDenial =
+        [400, 401, 403, 404, 408, 409, 413, 415, 429].includes(res.status) ||
+        (res.status === 503 &&
+          (result.error === "Operator commands are disabled" ||
+            result.error === "token revocation store is unavailable"));
+      return new ApiError(result.error, res.status, knownCommandDenial);
+    }
+  }
+  return new ApiError(`POST ${path} failed (${res.status})`, res.status);
+}
+
+export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
+  const baseUrl = opts.baseUrl ?? "";
   const doFetch = opts.fetchImpl ?? fetch;
   const currentToken = (): string | undefined =>
     opts.getToken?.() ?? opts.token;
@@ -100,13 +156,14 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     init: RequestInit,
     token: string | undefined,
   ): Promise<Response> {
-    return doFetch(`${opts.baseUrl}${path}`, {
+    return doFetch(`${baseUrl}${path}`, {
       ...init,
+      cache: "no-store",
       headers: { ...init.headers, ...authHeader(token) },
     });
   }
 
-  // Sends the request; on a 401, refreshes once and retries with the new token.
+  // A read can be retried once after a 401 with refreshed authentication.
   async function withAuth(path: string, init: RequestInit): Promise<Response> {
     const res = await send(path, init, currentToken());
     if (res.status !== 401 || !opts.onUnauthorized) return res;
@@ -125,28 +182,43 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     path: string,
     body: unknown,
   ): Promise<CommandResult> {
-    const res = await withAuth(path, {
+    const init: RequestInit = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    });
-    // 202 accepted and 4xx rejections both return a structured CommandResult body.
-    const data = (await res.json().catch(() => null)) as CommandResult | null;
-    if (data && "status" in data) return data;
-    throw new ApiError(`POST ${path} failed (${res.status})`, res.status);
+    };
+    const first = await send(path, init, currentToken());
+    let outcome = await readCommandOutcome(path, first);
+    const authDenied =
+      outcome instanceof ApiError
+        ? outcome.knownCommandDenial
+        : outcome.status === "rejected" &&
+          outcome.reason === "not_authenticated";
+
+    // A command may already have executed. Refresh and resend only when the
+    // first response establishes that authentication denied it before writing.
+    if (first.status === 401 && authDenied && opts.onUnauthorized) {
+      const refreshed = await opts.onUnauthorized();
+      if (refreshed) {
+        const retry = await send(path, init, refreshed);
+        outcome = await readCommandOutcome(path, retry);
+      }
+    }
+    if (outcome instanceof ApiError) throw outcome;
+    return outcome;
   }
 
   return {
-    listSites: () => getJson<SiteSummary[]>("/api/sites"),
+    listSites: () => getJson<SiteSummary[]>("/api/scada/sites"),
     getGateStatus: (id) =>
-      getJson<GateStatus>(`/api/gates/${encodeURIComponent(id)}/status`),
+      getJson<GateStatus>(`/api/scada/gates/${encodeURIComponent(id)}/status`),
     commandLevel: (id, targetValue, confirmed) =>
-      postCommand(`/api/gates/${encodeURIComponent(id)}/command-level`, {
+      postCommand(`/api/scada/gates/${encodeURIComponent(id)}/command-level`, {
         targetValue,
         confirmed,
       }),
     commandHorn: (id, enabled, confirmed) =>
-      postCommand(`/api/gates/${encodeURIComponent(id)}/horn`, {
+      postCommand(`/api/scada/gates/${encodeURIComponent(id)}/horn`, {
         enabled,
         confirmed,
       }),

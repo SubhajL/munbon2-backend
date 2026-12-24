@@ -34,6 +34,7 @@ function Row({
 
 export type GatePopupCardProps = {
   status: GateStatus | null;
+  siteName?: string;
   loading?: boolean;
   onDetail: () => void;
 };
@@ -41,6 +42,7 @@ export type GatePopupCardProps = {
 /** Popup body shown when a gate marker is clicked. */
 export function GatePopupCard({
   status,
+  siteName,
   loading,
   onDetail,
 }: GatePopupCardProps) {
@@ -51,7 +53,7 @@ export function GatePopupCard({
   return (
     <div data-testid="gate-popup" className="w-[280px]">
       <h2 className="mb-1 text-sm font-bold text-fg">
-        {status?.name ?? "Waste Way"}
+        {status?.name ?? siteName ?? "—"}
       </h2>
       {loading && !status ? (
         <p role="status" className="py-2 text-xs text-fg-muted">

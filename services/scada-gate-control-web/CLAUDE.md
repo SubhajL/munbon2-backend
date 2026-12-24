@@ -27,13 +27,21 @@ Gate before PR: `npm run typecheck && npm run lint && npm test && npm run build`
 Vitest (`npm test`). Add colocated tests alongside components/routes.
 
 ## Integration
-- Talks to `scada-gate-control` REST API (`/api/gates/:id/status`, `/command-level`, `/horn`) and `services/auth` (login → JWT used against the backend).
+- Browser screens talk exclusively to same-origin Next.js App Router proxies:
+  - `/api/scada/sites` (`GET`)
+  - `/api/scada/gates/:id/status` (`GET`)
+  - `/api/scada/gates/:id/command-level` (`POST`, default-deny unless `SCADA_WEB_ALLOW_OPERATOR_COMMANDS="true"`)
+  - `/api/scada/gates/:id/horn` (`POST`, default-deny unless `SCADA_WEB_ALLOW_OPERATOR_COMMANDS="true"`)
+  - `/api/read-only/gates/:id/status` (`GET`, read-only screen — unchanged)
+  - `/api/auth/*` (`services/auth` login → JWT used against the backend)
+- Browser SCADA requests use the same-origin route handlers. `NEXT_PUBLIC_DEV_TOKEN` is disabled when `NODE_ENV === "production"`.
 - The plan authority panel talks only to the same-origin `/api/control-authority`
   route. That server route reads Scheduler applicability/grants and SCADA
   health/capability evidence via fixed paths. It never calls a SCADA command
   endpoint. Scheduler, not the web proxy, re-enforces confirmation, TOTP, RBAC,
   lifecycle state, and live capability matching.
-- `SCHEDULER_URL` and `SCADA_GATE_CONTROL_URL` are server-only host origins.
+- `SCHEDULER_URL`, `SCADA_GATE_CONTROL_URL`, and `SCADA_WEB_ALLOW_OPERATOR_COMMANDS`
+  are server-only.
   Grant/renew/activate/resume fail closed on SCADA evidence; hold/revoke do not
   depend on Auth step-up or SCADA after exact confirmation.
 

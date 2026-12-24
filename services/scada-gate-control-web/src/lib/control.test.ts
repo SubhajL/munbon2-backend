@@ -35,10 +35,17 @@ describe("confirmBody", () => {
 });
 
 describe("confirmTechnical", () => {
-  test("shows the Op_gate register value and the GateCF confirmation bit", () => {
+  test("shows the default Op_gate register value and the GateCF confirmation bit", () => {
     expect(confirmTechnical(4)).toEqual({
       opGate: "Op_gate Address 108 = 4",
       gateCf: "GateCF Address 17 = 1",
+    });
+  });
+
+  test("shows custom register addresses when provided", () => {
+    expect(confirmTechnical(4, { opGate: 208, gateCf: 27 })).toEqual({
+      opGate: "Op_gate Address 208 = 4",
+      gateCf: "GateCF Address 27 = 1",
     });
   });
 });

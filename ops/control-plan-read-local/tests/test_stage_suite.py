@@ -866,6 +866,25 @@ def test_validate_go_read_runtime_environment_requires_loopback_and_dark_command
             gate_web,
         )
 
+    assert stage_suite.validate_go_read_runtime_environment(
+        scada,
+        {**gate_web, "SCADA_WEB_ALLOW_OPERATOR_COMMANDS": "false"},
+    )["legacy_direct_scada"] is False
+    assert stage_suite.validate_go_read_runtime_environment(
+        scada,
+        {**gate_web, "SCADA_WEB_ALLOW_OPERATOR_COMMANDS": ""},
+    )["legacy_direct_scada"] is False
+
+    for bad_cmd_flag in ("true", "TRUE", "1", "yes", " false "):
+        with pytest.raises(
+            stage_suite.StageGateError,
+            match="go_read_runtime_environment_invalid",
+        ):
+            stage_suite.validate_go_read_runtime_environment(
+                scada,
+                {**gate_web, "SCADA_WEB_ALLOW_OPERATOR_COMMANDS": bad_cmd_flag},
+            )
+
     for forbidden_name in (
         "SCHEDULER_SERVICE_JWT_SECRET",
         "SCADA_SITE_CANONICAL_GATE_ID",
@@ -898,6 +917,7 @@ def test_go_read_runtime_environment_removes_inherited_authority_configuration(
     )
     for name in forbidden_names:
         monkeypatch.setenv(name, "inherited-value")
+    monkeypatch.setenv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true")
     runtime_env_dir = tmp_path / "runtime"
     runtime_env_dir.mkdir()
     (runtime_env_dir / "auth.env").write_text(
@@ -923,9 +943,10 @@ def test_go_read_runtime_environment_removes_inherited_authority_configuration(
         runtime_env_dir=runtime_env_dir,
     )
 
-    scada, _gate_web, projection = stage_suite._go_read_runtime_environments(context)
+    scada, gate_web, projection = stage_suite._go_read_runtime_environments(context)
 
     assert all(name not in scada for name in forbidden_names)
+    assert gate_web["SCADA_WEB_ALLOW_OPERATOR_COMMANDS"] == "false"
     assert projection["service_auth"] == "dark"
 
 
