@@ -919,3 +919,186 @@ def test_c1_verify_lookup_classification(private, monkeypatch, fault):
     assert target.stat().st_mode == original.st_mode
     target.chmod(0o600)
     assert target.read_bytes() == b"original"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "named-missing",
+        "open-missing",
+        "open-error-missing",
+        "after-open-missing",
+        "restat-missing",
+        "open-eloop",
+        "valid-denied",
+    ],
+)
+def test_c1_publish_readback_faults(private, monkeypatch, fault):
+    import errno
+
+    real_link = os.link
+    real_listdir = os.listdir
+    real_open = os.open
+    real_stat = os.stat
+    linked = False
+    in_verify = False
+    opened = False
+    open_failed = False
+    verify_stats = 0
+    post_open_stats = 0
+
+    def intercept_link(*args, **kwargs):
+        nonlocal linked
+        result = real_link(*args, **kwargs)
+        linked = True
+        return result
+
+    def intercept_listdir(*args, **kwargs):
+        nonlocal in_verify
+        result = real_listdir(*args, **kwargs)
+        if linked:
+            in_verify = True
+        return result
+
+    def intercept_open(name, flags, *args, **kwargs):
+        nonlocal opened, open_failed
+        if in_verify and name == NAME and not (flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)):
+            if fault == "open-missing":
+                raise FileNotFoundError(2, "synthetic")
+            if fault == "open-eloop":
+                raise OSError(errno.ELOOP, "synthetic")
+            if fault in ("valid-denied", "open-error-missing"):
+                open_failed = True
+                raise PermissionError(13, "synthetic")
+            opened = True
+        return real_open(name, flags, *args, **kwargs)
+
+    def intercept_stat(name, *args, **kwargs):
+        nonlocal verify_stats, post_open_stats
+        if in_verify and name == NAME:
+            verify_stats += 1
+            if fault == "named-missing" and not opened and verify_stats == 1:
+                raise FileNotFoundError(2, "synthetic")
+            if fault == "open-error-missing" and open_failed:
+                raise FileNotFoundError(2, "synthetic")
+            if opened:
+                post_open_stats += 1
+                if (fault == "after-open-missing" and post_open_stats == 1) or (
+                    fault == "restat-missing" and post_open_stats == 2
+                ):
+                    raise FileNotFoundError(2, "synthetic")
+        return real_stat(name, *args, **kwargs)
+
+    category = "UNSAFE_PATH" if fault == "open-eloop" else "IO_FAILURE"
+    with monkeypatch.context() as m:
+        m.setattr(os, "link", intercept_link)
+        m.setattr(os, "listdir", intercept_listdir)
+        m.setattr(os, "open", intercept_open)
+        m.setattr(os, "stat", intercept_stat)
+        with pytest.raises(c1.Failure, match="^" + category + "$"):
+            c1.publish_private(private, b"first")
+    assert linked and in_verify
+    assert list(private.iterdir()) == [private / NAME]
+    assert (private / NAME).read_bytes() == b"first"
+
+
+def test_c1_process_kqueue_esrch_registration(sample, monkeypatch):
+    import errno
+    import select
+    import signal
+    from types import SimpleNamespace
+
+    repo = sample[0]
+    kq_filter_proc = getattr(select, "KQ_FILTER_PROC", -5)
+    kq_ev_add = getattr(select, "KQ_EV_ADD", 1)
+    kq_ev_oneshot = getattr(select, "KQ_EV_ONESHOT", 16)
+    kq_note_exit = getattr(select, "KQ_NOTE_EXIT", 0x80000000)
+    kq_ev_error = getattr(select, "KQ_EV_ERROR", 0x4000)
+    monkeypatch.delattr(os, "waitid", raising=False)
+    monkeypatch.setattr(c1, "_MAC", True)
+    for name, value in (
+        ("KQ_FILTER_PROC", kq_filter_proc),
+        ("KQ_EV_ADD", kq_ev_add),
+        ("KQ_EV_ONESHOT", kq_ev_oneshot),
+        ("KQ_NOTE_EXIT", kq_note_exit),
+        ("KQ_EV_ERROR", kq_ev_error),
+    ):
+        monkeypatch.setattr(select, name, value, raising=False)
+
+    events = []
+    watches = []
+    closed = 0
+    mode = ["esrch-event"]
+    owned = set()
+    real_spawn = subprocess.Popen.__init__
+    real_wait = subprocess.Popen.wait
+    real_killpg = os.killpg
+
+    def spawn(child, *args, **kwargs):
+        real_spawn(child, *args, **kwargs)
+        owned.add(child.pid)
+
+    def wait(child, *args, **kwargs):
+        status = real_wait(child, *args, **kwargs)
+        if child.pid in owned:
+            events.append("reaped")
+        return status
+
+    def signal_group(pid, sig):
+        if pid in owned:
+            assert sig == signal.SIGKILL
+            events.append("signal")
+        return real_killpg(pid, sig)
+
+    def fake_close():
+        nonlocal closed
+        closed += 1
+
+    def fake_control(changelist, maxevents, timeout=None):
+        watch, = changelist
+        assert watch.filter == kq_filter_proc
+        assert watch.flags == (kq_ev_add | kq_ev_oneshot)
+        assert watch.fflags == kq_note_exit
+        assert maxevents == 1
+        assert timeout is not None and 0 < timeout <= c1._DEADLINE
+        watches.append(watch.ident)
+        if mode[0] == "lookup-error":
+            raise ProcessLookupError
+        err = errno.ESRCH if mode[0] == "esrch-event" else errno.EINVAL
+        return [SimpleNamespace(ident=watch.ident, flags=kq_ev_error, fflags=0, data=err)]
+
+    def assert_signal_before_reap():
+        assert "reaped" in events and events.count("signal") == 1 and events[0] == "signal"
+        events.clear()
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", spawn)
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    monkeypatch.setattr(os, "killpg", signal_group)
+    monkeypatch.setattr(c1.selectors, "DefaultSelector", c1.selectors.PollSelector)
+    monkeypatch.setattr(select, "kevent", lambda ident, **kw: SimpleNamespace(ident=ident, **kw), raising=False)
+    monkeypatch.setattr(select, "kqueue", lambda: SimpleNamespace(control=fake_control, close=fake_close), raising=False)
+
+    assert c1.git_bytes(repo, ["rev-parse", "--show-toplevel"], 4096) == os.fsencode(repo) + b"\n"
+    assert_signal_before_reap()
+    with pytest.raises(c1.Failure, match="^GIT_FAILURE$"):
+        c1.git_bytes(repo, ["cat-file", "blob", "0" * 40], 4096)
+    assert_signal_before_reap()
+    with monkeypatch.context() as m:
+        m.setattr(c1, "_SOURCE", "0" * 40)
+        with pytest.raises(c1.Failure, match="^SOURCE_MISMATCH$"):
+            c1.git_bytes(repo, ["rev-parse", "--verify", "--quiet", "0" * 40 + "^{commit}"], 4096)
+    assert_signal_before_reap()
+
+    mode[0] = "lookup-error"
+    assert c1.git_bytes(repo, ["rev-parse", "--show-toplevel"], 4096) == os.fsencode(repo) + b"\n"
+    assert_signal_before_reap()
+    with pytest.raises(c1.Failure, match="^GIT_FAILURE$"):
+        c1.git_bytes(repo, ["cat-file", "blob", "0" * 40], 4096)
+    assert_signal_before_reap()
+
+    mode[0] = "other-error"
+    with pytest.raises(c1.Failure, match="^GIT_FAILURE$"):
+        c1.git_bytes(repo, ["rev-parse", "--show-toplevel"], 4096)
+    assert_signal_before_reap()
+    assert len(watches) == 6
+    assert closed == 6

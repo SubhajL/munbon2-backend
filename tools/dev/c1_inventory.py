@@ -326,11 +326,11 @@ def _private(directory: Path, *, publishing: bool = False) -> Iterator[tuple[int
             raise Failure("IO_FAILURE") from exc
 
 
-def _named_file(fd: int, name: str) -> os.stat_result:
+def _named_file(fd: int, name: str, *, missing: str = "UNSAFE_PATH") -> os.stat_result:
     try:
         return os.stat(name, dir_fd=fd, follow_symlinks=False)
     except (FileNotFoundError, NotADirectoryError) as exc:
-        raise Failure("UNSAFE_PATH") from exc
+        raise Failure(missing) from exc
 
 
 def _require_private_file(info: os.stat_result, links: int) -> None:
@@ -339,10 +339,10 @@ def _require_private_file(info: os.stat_result, links: int) -> None:
         raise Failure("UNSAFE_PATH")
 
 
-def _check_file(fd: int, name: str, file: int, links: int) -> os.stat_result:
+def _check_file(fd: int, name: str, file: int, links: int, *, missing: str = "UNSAFE_PATH") -> os.stat_result:
     info = os.fstat(file)
     _require_private_file(info, links)
-    if not os.path.samestat(info, _named_file(fd, name)):
+    if not os.path.samestat(info, _named_file(fd, name, missing=missing)):
         raise Failure("UNSAFE_PATH")
     return info
 
@@ -381,31 +381,35 @@ def publish_private(directory: Path, payload: bytes) -> None:
                 os.unlink(temp, dir_fd=fd)
             finally:
                 os.close(out)
-        _verify_at(fd, payload, mismatch="IO_FAILURE")
+        _verify_at(fd, payload, mismatch="IO_FAILURE", missing="IO_FAILURE")
 
 
-def _verify_at(fd: int, expected: bytes, *, mismatch: str = "MANIFEST_MISMATCH") -> None:
+def _verify_at(
+    fd: int, expected: bytes, *, mismatch: str = "MANIFEST_MISMATCH", missing: str = "UNSAFE_PATH"
+) -> None:
     if os.listdir(fd) != [_NAME]:
         raise Failure("UNSAFE_PATH")
-    named = _named_file(fd, _NAME)
+    named = _named_file(fd, _NAME, missing=missing)
     _require_private_file(named, 1)
     try:
         file = os.open(_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except OSError as exc:
-        if isinstance(exc, (FileNotFoundError, NotADirectoryError)) or exc.errno == errno.ELOOP:
+        if exc.errno == errno.ELOOP:
             raise Failure("UNSAFE_PATH") from exc
-        current = _named_file(fd, _NAME)
+        if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            raise Failure(missing) from exc
+        current = _named_file(fd, _NAME, missing=missing)
         _require_private_file(current, 1)
         if not os.path.samestat(named, current):
             raise Failure("UNSAFE_PATH") from exc
         raise
     try:
-        before = _check_file(fd, _NAME, file, 1)
+        before = _check_file(fd, _NAME, file, 1, missing=missing)
         if not os.path.samestat(named, before):
             raise Failure("UNSAFE_PATH")
         with os.fdopen(file, "rb", closefd=False) as stream:
             contents = stream.read(65537)
-        after = _check_file(fd, _NAME, file, 1)
+        after = _check_file(fd, _NAME, file, 1, missing=missing)
         if (before.st_ctime_ns, before.st_mtime_ns) != (after.st_ctime_ns, after.st_mtime_ns):
             raise Failure("UNSAFE_PATH")
         if contents != expected:

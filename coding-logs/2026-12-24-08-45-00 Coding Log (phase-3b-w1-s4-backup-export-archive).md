@@ -140,3 +140,39 @@ Both interpreters passed 16 targeted cases including timeout, status and drift a
 - Offline inventory and manifest-verification tool only. The 59-member (25,657,354-byte) Track C1 archive and deletion hold remains active.
 - Dirty primary checkout at dab16304768fa9fd1e9ff8fea461886b6ea1488f, August Coding Log pointer, prior W1-S3 log, both fallback tags, and exact-SHA LOCAL-RC-1/P06-L evidence remain untouched.
 - Stop after local commit and the four security gates. No push, PR, merge, tag, cloud operation, database access, asset deletion, or deployment is authorized.
+
+
+## Review (2026-12-24 16:26:03 +0700) - W1-S4a LOW follow-ups
+
+### Reviewed
+- Owner requested Option 2 (address the three R4 non-blocking LOW follow-ups) then Option 1 (push branch and open PR; stop before admin merge).
+- Base commit on branch feat/w1-s4a-c1-inventory: 2dd32281b556646a3058bc5a1e0c628796dcf7ea (parent 37700d521f841693e420cc3416ab788293053f95). Modified files: F1 tools/dev/c1_inventory.py (sha256 20e7997b3a213abc6328d0e6970b6d31d8b1839ceb7afc89893c5821d136856a), F2 tests/dev/test_c1_inventory.py (sha256 e279b4ef47fb922623e1a6da0b5d95eb0d50323d2cfbbeeefe72787e64440b49), F3 docs/operations/C1_ARCHIVE_HOLD.md (sha256 8a566b0a74efed026a15b3f9ae8a880c8efa3a750625c847e07d18d016aa30eb), and this log (F4). F5 .codex/coding-log.current unchanged.
+- RED proof (both Python 3.13.1 and 3.11.12): `test_c1_publish_readback_faults[open-missing]` and `[restat-missing]` failed with `UNSAFE_PATH` instead of `IO_FAILURE` (2 failed, 3 passed, 64 deselected).
+- Verification before R1 review (unchanged production F1 and runbook F3 bytes): Python 3.11.12 passed 69/69 focused tests and dual real manifest replay (11/11, 59 files / 25,657,354 bytes). Python 3.13.1 passed dual real manifest replay (11/11), 3 consecutive runs each of tests/dev/test_c1_inventory.py (69/69), tests/planning/ tests/dev/ (194/194), npm --prefix infra/pm2 run lint (exit 0), and npm --prefix infra/pm2 run verify (10 suites / 99 tests), plus tests/security/ with default SIGHUP (1,461/1,461), 6 ops modules with isolated PYTHONPATH (845/845), and campaign ledger validation (PASS campaign_ledger). After removing a trailing EOF blank line in F2, `git diff --check` passed and focused suite passed 69/69 on both 3.13.1 and 3.11.12.
+- Verification after R1 test-tightening batch (F1 and F3 byte-identical): `git diff --check` passed; Python 3.13.1 passed 72/72 focused tests; Python 3.11.12 passed 72/72 focused tests; 6/6 in-memory mutation probes failed as intended (`named-missing`, `open-missing`, `open-error-missing`, `after-open-missing`, `restat-missing`, `lookup-error-return`, all `rc=1`). Runtime verification remains Darwin only; Linux is not runtime-qualified.
+- Fresh read-only `g2-agy-qcheck` R1 reviewers (same Gemini family as session implementer; distinct frontier model for Tier 2, static review only):
+  - Tier 1 (`g2-agy-check`, research subagent, Model `pro`): 0 CRITICAL, 0 HIGH, 1 MEDIUM, 2 LOW (all test-assertion tightening; F1 and F3 clean).
+  - Tier 2 (research subagent, Model `Gemini Carbon (High)` / `gemini-4-carbon-high`): PASS, 0 CRITICAL, 0 HIGH, 0 MEDIUM, 1 non-blocking LOW (shared with Tier 1: covering all five `missing=missing` sites in `test_c1_publish_readback_faults`).
+- Scoped R2 confirmation (Tier 1 research subagent, Model `pro`, fixed test delta only; F1 and F3 byte-identical): **No findings** — all 3 R1 findings (and Tier 2's shared LOW) resolved; zero new defects.
+
+### Changes Made
+- F1 `tools/dev/c1_inventory.py:329-418`: Added keyword `missing: str = "UNSAFE_PATH"` to `_named_file`, `_check_file`, and `_verify_at`; passed `missing="IO_FAILURE"` only from `publish_private`'s post-link readback (`:384`). Kept `errno.ELOOP` checked strictly before missing-name errors so symlinks stay `UNSAFE_PATH`, kept valid-file `PermissionError` as `IO_FAILURE`, and kept `verify_private` and pre-readback custody checks at default `UNSAFE_PATH`.
+- F2 `tests/dev/test_c1_inventory.py:924-1104`: Added `test_c1_publish_readback_faults` (7 cases pinning all 5 `missing=missing` sites in `_verify_at` plus `open-eloop` and `valid-denied`) and `test_c1_process_kqueue_esrch_registration` (deterministic `EV_ERROR`/`ESRCH`, `ProcessLookupError`, and `EINVAL` cases asserting `maxevents`, bounded `timeout`, `SIGKILL`, `kqueue.close()`, `signal`-before-reap ordering on all 6 calls, and `wait()` status propagation including `SOURCE_MISMATCH`).
+- F3 `docs/operations/C1_ARCHIVE_HOLD.md:9`: Clarified that the CLI checks the `SIGCHLD` disposition visible to the CLI (noting a parent's caught handler normally resets across `exec`) and qualified that group signaling occurs on timeout, overrun, nonzero exit, or unobserved exit status (skipped on a known-successful `waitid` exit).
+
+### Findings
+- R1 Tier 1 [MEDIUM] — `test_c1_process_kqueue_esrch_registration` did not assert signal-before-reap ordering on `SOURCE_MISMATCH` and `ProcessLookupError` calls. **Disposition: Fixed** (`assert_signal_before_reap()` now runs after all 6 calls; verified by `lookup-error-return` mutation probe and R2 confirm).
+- R1 Tier 1 [LOW] / Tier 2 [LOW] — `test_c1_publish_readback_faults` did not individually pin `named-missing`, `open-error-missing`, and `restat-missing` (`after`). **Disposition: Fixed** (expanded to 7 cases covering all 5 `missing=missing` sites; verified by 5 mutation probes and R2 confirm).
+- R1 Tier 1 [LOW] — Minor stub-assertion tightening (`maxevents`, `timeout`, `SIGKILL`, `close()`). **Disposition: Fixed** (asserted inline and confirmed in R2).
+- R2 — **No findings.**
+
+### Open Questions / Assumptions
+- Shared Gemini model family between session implementer (Neon) and independent reviewers (`pro` / `Gemini Carbon (High)`) is recorded per `g2-agy-qcheck` policy.
+- Same trusted-local, standalone Git (`--no-lazy-fetch`), exclusive mode-0700 directory, and Darwin-only runtime limits apply as in R4.
+
+### Recommended Tests / Validation
+- Stage F1–F4, run `git diff --cached --check`, base-pinned index secret scan against `37700d521f841693e420cc3416ab788293053f95`, commit, and run all four post-commit base-pinned security gates (`diff pull_request`, `diff push`, `full-tree pull_request`, `range` scan).
+
+### Rollout Notes
+- Push `feat/w1-s4a-c1-inventory` over SSH and open a PR against `main`. Stop before admin merge pending explicit owner authorization on the exact head SHA.
+- Offline tool only; 59-member (25,657,354-byte) Track C1 archive and deletion hold remains active. Primary checkout, both fallback tags, and exact-SHA LOCAL-RC-1/P06-L evidence remain untouched.
