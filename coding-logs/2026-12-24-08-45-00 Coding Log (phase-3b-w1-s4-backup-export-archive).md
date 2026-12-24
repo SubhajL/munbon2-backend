@@ -224,3 +224,45 @@ Both rounds used fresh read-only `research` subagents with zero write/network to
 - **Protocol verification only.** Synthetic tests in `F3` do **not** execute `pg_dump`/`pg_restore`, contact GCS, verify encryption/key custody, or prove database recoverability. `W1-S4c` (DB lab, GCS create-only/retention, KMS/signing, isolated restore) remains separate and requires its own DREP and owner authorizations.
 - Track C1 archive and deletion hold (59 assets, `25,657,354` bytes pinned to `37700d521f841693e420cc3416ab788293053f95`), both fallback tags (`v0.9-dark-pm2-hardened`, `v0.9.1-dark-pm2-hardened`), exact-SHA `LOCAL-RC-1`/`P06-L` evidence, all 6 protected lockfiles, and the dirty primary checkout at `dab16304` remain untouched.
 - Stop after push and PR creation; **no merge** is authorized here.
+
+
+## W1-S4b follow-up polish (`fix/w1-s4b-r2-polish`) · 2026-12-24
+
+PR #251 (`e70c0402c3395c47ae47d38ddf57ddcd532d128c`) merged to `main` at `30a6d25595877a5eb5115087c5becb664d21cfa1` (`2026-12-24T13:18:48Z`), and the user requested closing all remaining R1/R2 `MEDIUM` and `LOW` items. This follow-up PR runs from a clean linked feature worktree `/private/tmp/munbon2-backend-w1-s4b-polish` on branch `fix/w1-s4b-r2-polish` based on `30a6d25595877a5eb5115087c5becb664d21cfa1`. The merged `feat/w1-s4b-backup-set-protocol` worktree and local/remote branches were removed cleanly; `.codex/coding-log.current` stayed unchanged; primary checkout `/Users/subhajlimanond/dev/munbon2-backend` (`dab16304`, 147 status entries) remained untouched.
+
+Modified files (only these 3 paths):
+- `tools/dev/w1_s4/backup_set.py` (1,185 lines, sha256 `285759cbd888007e54c94c63af8410632aa7df18fc578f55c8f94d32d6fe317d`)
+- `tests/dev/test_w1_s4_backup_set.py` (2,337 lines, sha256 `76f50e3a599b23d93cb197445b88030ea3e1ba14b35a0e7aaf0b4c9d26305575`)
+- this Coding Log (append only)
+
+### Changes & RED/GREEN verification (Darwin only; Linux not runtime-qualified)
+
+- **RED:** Added `test_s4b_r2_polish_regressions` before editing `backup_set.py`; failed with expected behavioral RED (`AssertionError: RUN_CONFLICT != CAPTURE_FAILED`, exit `1`).
+- **Implementation:** Closed every remaining R1/R2 `MEDIUM` and `LOW` item, plus all findings surfaced during polish R1/R2:
+  1. Added private `_ProtocolAbort` sentinel so adapter-raised `BackupProtocolError` (and subclasses with arbitrary `args` or bogus `.code`) cannot spoof error codes or leak strings across `open_member`, `__enter__`, `__exit__`, chunk-0 pre-pull, `ObjectStore.create_object`/`read_object`, `stream.generation`, `created.generation`, or `MemberMetadata`.
+  2. Converted `ObjectStore.store_id`, `ReceiptSigner.algorithm`/`key_id`, and `StoredObjectStream.key`/`generation`/`size_bytes` to read-only `@property` Protocol declarations, and matched `encode_canonical_json(obj: dict[str, Any]) -> bytes`.
+  3. Replaced `with store.read_object(...)` in `_verify_pinned_object` and `_read_bounded_receipt` with explicit `cm.__enter__()` / `cm.__exit__(*exc_info_for_exit)` so truthy `__exit__` cannot swallow aborts, snapshotted `declared_size = stream.size_bytes` once, cleared `exc_info_for_exit` in `finally:`, preserved primary `body_error_code` over secondary `__exit__` errors, propagated `BaseException`, and passed a fresh traceback-free `(BackupProtocolError, marker, None)` marker at all 3 adapter `__exit__` sites.
+  4. Enforced exact `type(metadata) is MemberMetadata`, `type(metadata.run_id) is str`, and `type(metadata.database) is str` in `_validate_member_metadata`, isolated `guarded_chunks()` errors via `stream_error_code`, checked `stream_error_code` / `finalize_completed` inside `try:` before `cm.__exit__`, moved `_validate_created_object` outside `open_member.__exit__`, and isolated receipt `store.create_object` in `capture_pair`.
+  5. Hardened `".."` rejection in `generation` and `source_label`, case-insensitive `AGE-SECRET-KEY-` rejection in `_validate_recipient_or_key_id`, trailing `"\n"` / `str`-subclass / `read_pair` `store_id` checks, non-vacuous `FlippingSizeStream`, `RaisingCreatedObject`, `SwallowingReadStore` (asserting `failing_events == [(expected_fail_key, BackupProtocolError, None)]`), `SpoofGenStream`, `EvilMetadata`, `DirectOpenRaiseCapture`, `CleanupReraiseCapture`, `SwallowingExitCapture`, early-return `seen_exit_types`, secondary `RUN_CONFLICT` precedence, and `BaseException` propagation.
+- **Verification on exact final bytes:**
+  - `ruff check --no-cache` (`__init__.py`, `backup_set.py`, `test_w1_s4_backup_set.py`): `All checks passed!`
+  - `mypy --explicit-package-bases --strict --python-version 3.11 --no-incremental --cache-dir=/dev/null`: `Success: no issues found in 3 source files`
+  - Python 3.13.1 `tests/dev/test_w1_s4_backup_set.py`: `10/10` × 3; bare `pytest`: `10/10`
+  - Python 3.11.12 (private scratch venv, auto-removed): `10/10` × 3
+  - Clean uncontended `tests/planning/ tests/dev/` (Python 3.13.1): `207/207` × 3 (one earlier run had the known `0.5s` timing flake in untouched `tests/dev/test_c1_inventory.py::test_c1_process_helper_timeout`)
+  - Pre-R2 unchanged-surface checks in this worktree: `infra/pm2` `npm ci` (lockfile unchanged; 13 pre-existing advisories) + `lint` & `verify` (`10 suites / 99 tests` × 3); `tests/security/` (default `SIGHUP`) `1,461/1,461`; `PASS campaign_ledger` (byte-identical to `30a6d25595877a5eb5115087c5becb664d21cfa1`).
+
+### Review (`g2-agy-qcheck` Polish R1, R2 & R3)
+
+All rounds used fresh read-only `research` subagents: Tier 1 (`g2-agy-check`, Model `pro`) and Tier 2 semantic review (Model `Gemini Carbon (High)` / `gemini-4-carbon-high`). Shared Gemini model family with Neon implementer recorded per `g2-agy-qcheck`.
+
+- **Polish R1:** Tier 1 reported 2 `HIGH`, 2 `MEDIUM`, 2 `LOW`; Tier 2 reported 1 `HIGH` (truthy `read_object.__exit__`), 3 `MEDIUM`, 2 `LOW`. All accepted and batch-fixed in one pass.
+- **Polish R2:** Both tiers confirmed all 6 R1 fix groups resolved (`0 CRITICAL`, `0 HIGH`); surfaced one shared item (Tier 1 `MEDIUM` / Tier 2 `LOW`: `_verify_pinned_object` and `_read_bounded_receipt` passing private `_ProtocolAbort` + live traceback instead of a fresh traceback-free `BackupProtocolError` marker to `cm.__exit__`) plus Tier 1 `LOW` (`SwallowingReadStore` assertions). Fixed via 2-site production edit + tightened `SwallowingReadStore` assertions.
+- **Polish R3 (scoped confirmation):**
+  - **Tier 1 (`pro`): `PASS / NO FINDINGS`**
+  - **Tier 2 (`Gemini Carbon (High)`): `PASS — NO FINDINGS`**
+
+### Boundary
+
+- **Protocol verification only.** No `pg_dump`/`pg_restore`, GCS/cloud calls, KMS/encryption keys, DB access, Parquet export, deployment, or Track C1 upload/deletion. Track C1 hold (59 assets), 6 protected lockfiles, both fallback tags, exact-SHA `LOCAL-RC-1`/`P06-L` evidence, and dirty primary checkout (`dab16304`) remain untouched.
+- Stop after SSH push and opening the polish PR against `main` (**no merge** authorized).

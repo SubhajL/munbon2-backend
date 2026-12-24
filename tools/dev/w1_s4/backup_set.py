@@ -6,7 +6,7 @@ perform network or cloud I/O, or establish database recoverability.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -109,6 +109,14 @@ class BackupProtocolError(Exception):
         super().__init__(code.value)
 
 
+class _ProtocolAbort(Exception):
+    """Private internal sentinel separating protocol checks from adapter errors."""
+
+    def __init__(self, code: ErrorCode) -> None:
+        self.code = code
+        super().__init__(code.value)
+
+
 class CaptureError(Exception):
     """Adapter error raised by a CaptureProvider; message is never propagated."""
 
@@ -193,16 +201,22 @@ class VerifiedBackupPair:
 
 @runtime_checkable
 class StoredObjectStream(Protocol):
-    key: str
-    generation: str
-    size_bytes: int | None
+    @property
+    def key(self) -> str: ...
+
+    @property
+    def generation(self) -> str: ...
+
+    @property
+    def size_bytes(self) -> int | None: ...
 
     def chunks(self) -> Iterator[bytes]: ...
 
 
 @runtime_checkable
 class ObjectStore(Protocol):
-    store_id: str
+    @property
+    def store_id(self) -> str: ...
 
     def create_object(self, key: str, chunks: Iterable[bytes]) -> CreatedObject: ...
 
@@ -227,8 +241,11 @@ class CaptureProvider(Protocol):
 
 @runtime_checkable
 class ReceiptSigner(Protocol):
-    algorithm: str
-    key_id: str
+    @property
+    def algorithm(self) -> str: ...
+
+    @property
+    def key_id(self) -> str: ...
 
     def sign(self, message: bytes) -> str: ...
 
@@ -267,7 +284,11 @@ def _validate_store_id(store_id: Any) -> str:
 
 
 def _validate_generation(generation: Any) -> str:
-    if type(generation) is not str or not _GENERATION_RE.fullmatch(generation):
+    if (
+        type(generation) is not str
+        or not _GENERATION_RE.fullmatch(generation)
+        or ".." in generation
+    ):
         raise BackupProtocolError(ErrorCode.GENERATION_MISMATCH)
     return generation
 
@@ -314,7 +335,7 @@ def _validate_json_value(value: Any) -> None:
     raise BackupProtocolError(ErrorCode.RECEIPT_CORRUPT)
 
 
-def encode_canonical_json(obj: Mapping[str, Any]) -> bytes:
+def encode_canonical_json(obj: dict[str, Any]) -> bytes:
     if type(obj) is not dict:
         raise BackupProtocolError(ErrorCode.RECEIPT_CORRUPT)
     try:
@@ -416,6 +437,7 @@ def _validate_recipient_or_key_id(value: Any, *, error_code: ErrorCode) -> str:
         or not _RECIPIENT_ID_RE.fullmatch(value)
         or "://" in value
         or ".." in value
+        or value.lower().startswith("age-" + "sec" + "ret-key-")
     ):
         raise BackupProtocolError(error_code)
     return value
@@ -432,7 +454,11 @@ def _validate_member_fields(
     encryption_recipient_id: Any,
     error_code: ErrorCode,
 ) -> None:
-    if type(source_label) is not str or not _SOURCE_LABEL_RE.fullmatch(source_label):
+    if (
+        type(source_label) is not str
+        or not _SOURCE_LABEL_RE.fullmatch(source_label)
+        or ".." in source_label
+    ):
         raise BackupProtocolError(error_code)
     started_dt = _parse_utc_rfc3339(capture_started_at, error_code=error_code)
     completed_dt = _parse_utc_rfc3339(capture_completed_at, error_code=error_code)
@@ -444,15 +470,27 @@ def _validate_member_fields(
     _validate_recipient_or_key_id(encryption_recipient_id, error_code=error_code)
 
 
+def _validate_generation_abort(raw_generation: Any) -> str:
+    try:
+        return _validate_generation(raw_generation)
+    except BackupProtocolError:
+        raise _ProtocolAbort(ErrorCode.GENERATION_MISMATCH) from None
+
+
 def _validate_member_metadata(
     metadata: Any,
     *,
     expected_run_id: str,
     expected_database: DatabaseName,
 ) -> MemberMetadata:
-    if not isinstance(metadata, MemberMetadata):
+    if type(metadata) is not MemberMetadata:
         raise BackupProtocolError(ErrorCode.INVALID_METADATA)
-    if metadata.run_id != expected_run_id or metadata.database != expected_database:
+    if (
+        type(metadata.run_id) is not str
+        or type(metadata.database) is not str
+        or metadata.run_id != expected_run_id
+        or metadata.database != expected_database
+    ):
         raise BackupProtocolError(ErrorCode.INVALID_METADATA)
     _validate_member_fields(
         source_label=metadata.source_label,
@@ -478,34 +516,72 @@ def _verify_pinned_object(
     key_mismatch_code: ErrorCode = ErrorCode.STORE_READ_FAILED,
 ) -> str:
     try:
-        with store.read_object(key, expected_generation=expected_generation) as stream:
-            if stream.key != key:
-                raise BackupProtocolError(key_mismatch_code)
-            generation = _validate_generation(stream.generation)
-            if expected_generation is not None and generation != expected_generation:
-                raise BackupProtocolError(ErrorCode.GENERATION_MISMATCH)
-            if stream.size_bytes is not None and (
-                type(stream.size_bytes) is not int or stream.size_bytes != expected_bytes
-            ):
-                raise BackupProtocolError(mismatch_code)
-            hasher = hashlib.sha256()
-            total = 0
-            for chunk in stream.chunks():
-                if type(chunk) is not bytes:
-                    raise BackupProtocolError(ErrorCode.STORE_READ_FAILED)
-                total += len(chunk)
-                if total > expected_bytes:
-                    raise BackupProtocolError(mismatch_code)
-                hasher.update(chunk)
-            if total != expected_bytes or hasher.hexdigest() != expected_sha256:
-                raise BackupProtocolError(mismatch_code)
-            return generation
-    except BackupProtocolError:
-        raise
+        cm = store.read_object(key, expected_generation=expected_generation)
+        stream = cm.__enter__()
     except ObjectNotFoundError:
         raise BackupProtocolError(ErrorCode.OBJECT_MISSING) from None
     except Exception:
         raise BackupProtocolError(ErrorCode.STORE_READ_FAILED) from None
+
+    body_error_code: ErrorCode | None = None
+    body_base_exc: BaseException | None = None
+    exc_info_for_exit: tuple[Any, Any, Any] = (None, None, None)
+    result_generation: str | None = None
+    try:
+        if stream.key != key:
+            raise _ProtocolAbort(key_mismatch_code)
+        raw_generation = stream.generation
+        generation = _validate_generation_abort(raw_generation)
+        if expected_generation is not None and generation != expected_generation:
+            raise _ProtocolAbort(ErrorCode.GENERATION_MISMATCH)
+        declared_size = stream.size_bytes
+        if declared_size is not None and (
+            type(declared_size) is not int or declared_size != expected_bytes
+        ):
+            raise _ProtocolAbort(mismatch_code)
+        hasher = hashlib.sha256()
+        total = 0
+        for chunk in stream.chunks():
+            if type(chunk) is not bytes:
+                raise _ProtocolAbort(ErrorCode.STORE_READ_FAILED)
+            total += len(chunk)
+            if total > expected_bytes:
+                raise _ProtocolAbort(mismatch_code)
+            hasher.update(chunk)
+        if total != expected_bytes or hasher.hexdigest() != expected_sha256:
+            raise _ProtocolAbort(mismatch_code)
+        result_generation = generation
+    except _ProtocolAbort as abort:
+        body_error_code = abort.code
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except ObjectNotFoundError:
+        body_error_code = ErrorCode.OBJECT_MISSING
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except Exception:
+        body_error_code = ErrorCode.STORE_READ_FAILED
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except BaseException as base_exc:
+        body_base_exc = base_exc
+        exc_info_for_exit = (type(base_exc), base_exc, base_exc.__traceback__)
+    finally:
+        try:
+            cm.__exit__(*exc_info_for_exit)
+        except Exception:
+            if body_error_code is None and body_base_exc is None:
+                body_error_code = ErrorCode.STORE_READ_FAILED
+        finally:
+            exc_info_for_exit = (None, None, None)
+
+    if body_base_exc is not None:
+        raise body_base_exc
+    if body_error_code is not None:
+        raise BackupProtocolError(body_error_code) from None
+    if result_generation is None:
+        raise BackupProtocolError(ErrorCode.STORE_READ_FAILED) from None
+    return result_generation
 
 
 def _read_bounded_receipt(
@@ -519,33 +595,71 @@ def _read_bounded_receipt(
     read_error_code: ErrorCode,
 ) -> tuple[str, bytes]:
     try:
-        with store.read_object(key, expected_generation=expected_generation) as stream:
-            if stream.key != key:
-                raise BackupProtocolError(read_error_code)
-            generation = _validate_generation(stream.generation)
-            if expected_generation is not None and generation != expected_generation:
-                raise BackupProtocolError(ErrorCode.GENERATION_MISMATCH)
-            if stream.size_bytes is not None:
-                if type(stream.size_bytes) is not int or stream.size_bytes < 0:
-                    raise BackupProtocolError(read_error_code)
-                if stream.size_bytes > max_bytes:
-                    raise BackupProtocolError(too_large_code)
-            collected = bytearray()
-            for chunk in stream.chunks():
-                if type(chunk) is not bytes:
-                    raise BackupProtocolError(read_error_code)
-                if len(collected) + len(chunk) > max_bytes:
-                    raise BackupProtocolError(too_large_code)
-                collected.extend(chunk)
-            if stream.size_bytes is not None and len(collected) != stream.size_bytes:
-                raise BackupProtocolError(read_error_code)
-            return generation, bytes(collected)
-    except BackupProtocolError:
-        raise
+        cm = store.read_object(key, expected_generation=expected_generation)
+        stream = cm.__enter__()
     except ObjectNotFoundError:
         raise BackupProtocolError(missing_code) from None
     except Exception:
         raise BackupProtocolError(read_error_code) from None
+
+    body_error_code: ErrorCode | None = None
+    body_base_exc: BaseException | None = None
+    exc_info_for_exit: tuple[Any, Any, Any] = (None, None, None)
+    result: tuple[str, bytes] | None = None
+    try:
+        if stream.key != key:
+            raise _ProtocolAbort(read_error_code)
+        raw_generation = stream.generation
+        generation = _validate_generation_abort(raw_generation)
+        if expected_generation is not None and generation != expected_generation:
+            raise _ProtocolAbort(ErrorCode.GENERATION_MISMATCH)
+        declared_size = stream.size_bytes
+        if declared_size is not None:
+            if type(declared_size) is not int or declared_size < 0:
+                raise _ProtocolAbort(read_error_code)
+            if declared_size > max_bytes:
+                raise _ProtocolAbort(too_large_code)
+        collected = bytearray()
+        for chunk in stream.chunks():
+            if type(chunk) is not bytes:
+                raise _ProtocolAbort(read_error_code)
+            if len(collected) + len(chunk) > max_bytes:
+                raise _ProtocolAbort(too_large_code)
+            collected.extend(chunk)
+        if declared_size is not None and len(collected) != declared_size:
+            raise _ProtocolAbort(read_error_code)
+        result = (generation, bytes(collected))
+    except _ProtocolAbort as abort:
+        body_error_code = abort.code
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except ObjectNotFoundError:
+        body_error_code = missing_code
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except Exception:
+        body_error_code = read_error_code
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except BaseException as base_exc:
+        body_base_exc = base_exc
+        exc_info_for_exit = (type(base_exc), base_exc, base_exc.__traceback__)
+    finally:
+        try:
+            cm.__exit__(*exc_info_for_exit)
+        except Exception:
+            if body_error_code is None and body_base_exc is None:
+                body_error_code = read_error_code
+        finally:
+            exc_info_for_exit = (None, None, None)
+
+    if body_base_exc is not None:
+        raise body_base_exc
+    if body_error_code is not None:
+        raise BackupProtocolError(body_error_code) from None
+    if result is None:
+        raise BackupProtocolError(read_error_code) from None
+    return result
 
 
 def _member_to_dict(member: VerifiedMember) -> dict[str, Any]:
@@ -596,6 +710,24 @@ def _confirm_ambiguous_receipt(
         raise BackupProtocolError(ErrorCode.RECEIPT_AMBIGUOUS_UNCONFIRMED) from None
 
 
+def _validate_created_object(
+    created: Any, *, expected_key: str, expected_bytes: int
+) -> str:
+    try:
+        if not isinstance(created, CreatedObject) or created.key != expected_key:
+            raise _ProtocolAbort(ErrorCode.STORE_WRITE_FAILED)
+        raw_generation = created.generation
+        generation = _validate_generation_abort(raw_generation)
+        size_bytes = created.size_bytes
+        if type(size_bytes) is not int or size_bytes != expected_bytes:
+            raise _ProtocolAbort(ErrorCode.INTEGRITY_MISMATCH)
+        return generation
+    except _ProtocolAbort as abort:
+        raise BackupProtocolError(abort.code) from None
+    except Exception:
+        raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED) from None
+
+
 def _capture_and_verify_member(
     *,
     run_id: str,
@@ -605,110 +737,132 @@ def _capture_and_verify_member(
     max_member_bytes: int,
 ) -> VerifiedMember:
     key = member_object_key(run_id, database)
-    stream_error: BackupProtocolError | None = None
+    stream_error_code: ErrorCode | None = None
     metadata_holder: list[MemberMetadata] = []
     finalize_completed = False
     hasher = hashlib.sha256()
     total = 0
+    created: Any = None
+    body_error_code: ErrorCode | None = None
+    body_base_exc: BaseException | None = None
 
     try:
-        with capture.open_member(run_id, database) as stream:
-            try:
-                raw_iter = iter(stream.chunks())
-                first_chunk: bytes | None = None
-                for chunk in raw_iter:
-                    if type(chunk) is not bytes:
-                        raise BackupProtocolError(ErrorCode.CAPTURE_FAILED)
-                    if chunk:
-                        first_chunk = chunk
-                        break
-            except BackupProtocolError:
-                raise
-            except Exception:
-                raise BackupProtocolError(ErrorCode.CAPTURE_FAILED) from None
-
-            if first_chunk is None:
-                try:
-                    stream.finalize()
-                except Exception:
-                    raise BackupProtocolError(ErrorCode.CAPTURE_FAILED) from None
-                raise BackupProtocolError(ErrorCode.EMPTY_MEMBER)
-
-            if len(first_chunk) > max_member_bytes:
-                raise BackupProtocolError(ErrorCode.MEMBER_TOO_LARGE)
-
-            def guarded_chunks() -> Iterator[bytes]:
-                nonlocal total, finalize_completed, stream_error
-                hasher.update(first_chunk)
-                total += len(first_chunk)
-                yield first_chunk
-                while True:
-                    try:
-                        chunk = next(raw_iter)
-                    except StopIteration:
-                        break
-                    except Exception:
-                        stream_error = BackupProtocolError(ErrorCode.CAPTURE_FAILED)
-                        raise stream_error from None
-                    if type(chunk) is not bytes:
-                        stream_error = BackupProtocolError(ErrorCode.CAPTURE_FAILED)
-                        raise stream_error
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > max_member_bytes:
-                        stream_error = BackupProtocolError(ErrorCode.MEMBER_TOO_LARGE)
-                        raise stream_error
-                    hasher.update(chunk)
-                    yield chunk
-                try:
-                    raw_metadata = stream.finalize()
-                except Exception:
-                    stream_error = BackupProtocolError(ErrorCode.CAPTURE_FAILED)
-                    raise stream_error from None
-                try:
-                    validated_meta = _validate_member_metadata(
-                        raw_metadata,
-                        expected_run_id=run_id,
-                        expected_database=database,
-                    )
-                except BackupProtocolError as exc:
-                    stream_error = exc
-                    raise
-                metadata_holder.append(validated_meta)
-                finalize_completed = True
-
-            try:
-                created = store.create_object(key, guarded_chunks())
-            except BackupProtocolError:
-                if stream_error is not None:
-                    raise stream_error from None
-                raise
-            except ObjectAlreadyExistsError:
-                if stream_error is not None:
-                    raise stream_error from None
-                raise BackupProtocolError(ErrorCode.RUN_CONFLICT) from None
-            except Exception:
-                if stream_error is not None:
-                    raise stream_error from None
-                raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED) from None
-
-            if stream_error is not None:
-                raise stream_error
-            if not finalize_completed or len(metadata_holder) != 1:
-                raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED)
-            if not isinstance(created, CreatedObject) or created.key != key:
-                raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED)
-            generation = _validate_generation(created.generation)
-            if type(created.size_bytes) is not int or created.size_bytes != total:
-                raise BackupProtocolError(ErrorCode.INTEGRITY_MISMATCH)
-            digest = hasher.hexdigest()
-            meta = metadata_holder[0]
-    except BackupProtocolError:
-        raise
+        cm = capture.open_member(run_id, database)
+        stream = cm.__enter__()
     except Exception:
         raise BackupProtocolError(ErrorCode.CAPTURE_FAILED) from None
 
+    exc_info_for_exit: tuple[Any, Any, Any] = (None, None, None)
+    try:
+        try:
+            raw_iter = iter(stream.chunks())
+            first_chunk: bytes | None = None
+            for chunk in raw_iter:
+                if type(chunk) is not bytes:
+                    raise _ProtocolAbort(ErrorCode.CAPTURE_FAILED)
+                if chunk:
+                    first_chunk = chunk
+                    break
+        except Exception:
+            raise _ProtocolAbort(ErrorCode.CAPTURE_FAILED) from None
+
+        if first_chunk is None:
+            try:
+                stream.finalize()
+            except Exception:
+                raise _ProtocolAbort(ErrorCode.CAPTURE_FAILED) from None
+            raise _ProtocolAbort(ErrorCode.EMPTY_MEMBER)
+
+        if len(first_chunk) > max_member_bytes:
+            raise _ProtocolAbort(ErrorCode.MEMBER_TOO_LARGE)
+
+        def guarded_chunks() -> Iterator[bytes]:
+            nonlocal total, finalize_completed, stream_error_code
+            hasher.update(first_chunk)
+            total += len(first_chunk)
+            yield first_chunk
+            while True:
+                try:
+                    chunk = next(raw_iter)
+                except StopIteration:
+                    break
+                except Exception:
+                    stream_error_code = ErrorCode.CAPTURE_FAILED
+                    raise _ProtocolAbort(stream_error_code) from None
+                if type(chunk) is not bytes:
+                    stream_error_code = ErrorCode.CAPTURE_FAILED
+                    raise _ProtocolAbort(stream_error_code)
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_member_bytes:
+                    stream_error_code = ErrorCode.MEMBER_TOO_LARGE
+                    raise _ProtocolAbort(stream_error_code)
+                hasher.update(chunk)
+                yield chunk
+            try:
+                raw_metadata = stream.finalize()
+            except Exception:
+                stream_error_code = ErrorCode.CAPTURE_FAILED
+                raise _ProtocolAbort(stream_error_code) from None
+            try:
+                validated_meta = _validate_member_metadata(
+                    raw_metadata,
+                    expected_run_id=run_id,
+                    expected_database=database,
+                )
+            except BackupProtocolError as exc:
+                stream_error_code = exc.code
+                raise _ProtocolAbort(stream_error_code) from None
+            except Exception:
+                stream_error_code = ErrorCode.INVALID_METADATA
+                raise _ProtocolAbort(stream_error_code) from None
+            metadata_holder.append(validated_meta)
+            finalize_completed = True
+
+        try:
+            created = store.create_object(key, guarded_chunks())
+        except ObjectAlreadyExistsError:
+            raise _ProtocolAbort(
+                stream_error_code if stream_error_code is not None else ErrorCode.RUN_CONFLICT
+            ) from None
+        except Exception:
+            raise _ProtocolAbort(
+                stream_error_code if stream_error_code is not None else ErrorCode.STORE_WRITE_FAILED
+            ) from None
+
+        if stream_error_code is not None:
+            raise _ProtocolAbort(stream_error_code)
+        if not finalize_completed or len(metadata_holder) != 1:
+            raise _ProtocolAbort(ErrorCode.STORE_WRITE_FAILED)
+    except _ProtocolAbort as abort:
+        body_error_code = abort.code
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except Exception:
+        body_error_code = ErrorCode.CAPTURE_FAILED
+        marker = BackupProtocolError(body_error_code)
+        exc_info_for_exit = (type(marker), marker, None)
+    except BaseException as base_exc:
+        body_base_exc = base_exc
+        exc_info_for_exit = (type(base_exc), base_exc, base_exc.__traceback__)
+    finally:
+        try:
+            cm.__exit__(*exc_info_for_exit)
+        except Exception:
+            if body_error_code is None and body_base_exc is None:
+                body_error_code = ErrorCode.CAPTURE_FAILED
+        finally:
+            exc_info_for_exit = (None, None, None)
+
+    if body_base_exc is not None:
+        raise body_base_exc
+    if body_error_code is not None:
+        raise BackupProtocolError(body_error_code) from None
+
+    generation = _validate_created_object(created, expected_key=key, expected_bytes=total)
+    digest = hasher.hexdigest()
+    meta = metadata_holder[0]
     verified_gen = _verify_pinned_object(
         store,
         key=key,
@@ -811,16 +965,30 @@ def capture_pair(
 
     receipt_key = receipt_object_key(validated_run_id)
     receipt_sha256 = hashlib.sha256(envelope_bytes).hexdigest()
+    ambiguous_receipt = False
+    created_receipt: Any = None
     try:
         created_receipt = store.create_object(receipt_key, (envelope_bytes,))
-        if not isinstance(created_receipt, CreatedObject) or created_receipt.key != receipt_key:
-            raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED)
-        receipt_gen = _validate_generation(created_receipt.generation)
-        if (
-            type(created_receipt.size_bytes) is not int
-            or created_receipt.size_bytes != len(envelope_bytes)
-        ):
-            raise BackupProtocolError(ErrorCode.INTEGRITY_MISMATCH)
+    except ObjectAlreadyExistsError:
+        raise BackupProtocolError(ErrorCode.RUN_CONFLICT) from None
+    except AmbiguousWriteError:
+        ambiguous_receipt = True
+    except Exception:
+        raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED) from None
+
+    if ambiguous_receipt:
+        verified_receipt_gen = _confirm_ambiguous_receipt(
+            store,
+            receipt_key=receipt_key,
+            expected_bytes=envelope_bytes,
+            expected_sha256=receipt_sha256,
+        )
+    else:
+        receipt_gen = _validate_created_object(
+            created_receipt,
+            expected_key=receipt_key,
+            expected_bytes=len(envelope_bytes),
+        )
         verified_receipt_gen = _verify_pinned_object(
             store,
             key=receipt_key,
@@ -828,19 +996,6 @@ def capture_pair(
             expected_bytes=len(envelope_bytes),
             expected_sha256=receipt_sha256,
         )
-    except BackupProtocolError:
-        raise
-    except ObjectAlreadyExistsError:
-        raise BackupProtocolError(ErrorCode.RUN_CONFLICT) from None
-    except AmbiguousWriteError:
-        verified_receipt_gen = _confirm_ambiguous_receipt(
-            store,
-            receipt_key=receipt_key,
-            expected_bytes=envelope_bytes,
-            expected_sha256=receipt_sha256,
-        )
-    except Exception:
-        raise BackupProtocolError(ErrorCode.STORE_WRITE_FAILED) from None
 
     return PublishedBackupPair(
         run_id=validated_run_id,

@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from functools import partial
 import hashlib
 import hmac
-import inspect
 import json
 from pathlib import Path
 import subprocess
@@ -44,7 +43,9 @@ from tools.dev.w1_s4 import (  # noqa: E402
     ObjectNotFoundError,
     ObjectStore,
     PublishedBackupPair,
+    ReceiptSigner,
     StoreError,
+    StoredObjectStream,
     VerifiedBackupPair,
     capture_pair,
     decode_canonical_json,
@@ -155,7 +156,7 @@ class HmacTestVerifier:
         if self._fail_with is not None:
             raise self._fail_with
         if self._forced_return is not None:
-            return self._forced_return
+            return self._forced_return  # type: ignore[no-any-return]
         if algorithm != self._expected_algorithm or key_id != self._expected_key_id:
             return False
         expected = base64.b64encode(
@@ -281,7 +282,7 @@ class SyntheticObjectStore:
     @contextmanager
     def read_object(
         self, key: str, *, expected_generation: str | None = None
-    ) -> Iterator[_SyntheticReadStream]:
+    ) -> Iterator[StoredObjectStream]:
         with self._lock:
             self.read_calls.append((key, expected_generation))
             self._trace.append(("read_object", key, expected_generation))
@@ -467,7 +468,7 @@ def test_s4b_run_id_and_keys() -> None:
     )
     assert receipt_object_key(DEFAULT_RUN_ID) == f"runs/{DEFAULT_RUN_ID}/receipt.json"
 
-    invalid_run_ids = [
+    invalid_run_ids: list[Any] = [
         "",
         "short77",
         "r" + "0" * 128,
@@ -486,14 +487,23 @@ def test_s4b_run_id_and_keys() -> None:
         "last_2026",
         "_leading1",
         "nonascii-\u0e01",
-        12345,  # type: ignore[list-item]
+        "valid-run-id\n",
+        12345,
     ]
     for bad in invalid_run_ids:
-        _assert_protocol_error(ErrorCode.INVALID_RUN_ID, lambda b=bad: validate_run_id(b))
+        _assert_protocol_error(ErrorCode.INVALID_RUN_ID, partial(validate_run_id, bad))
 
     _assert_protocol_error(
         ErrorCode.MEMBER_SET_INVALID,
         lambda: member_object_key(DEFAULT_RUN_ID, "other_db"),  # type: ignore[arg-type]
+    )
+
+    class _DbStrSubclass(str):
+        pass
+
+    _assert_protocol_error(
+        ErrorCode.MEMBER_SET_INVALID,
+        lambda: member_object_key(DEFAULT_RUN_ID, _DbStrSubclass("munbon_dev")),  # type: ignore[arg-type]
     )
 
     invalid_store_ids = [
@@ -506,26 +516,38 @@ def test_s4b_run_id_and_keys() -> None:
         "gcs://bucket/trailing/",
         "gcs://bucket//double",
         "GCS://upper",
+        "gcs://bucket\n",
     ]
     for bad_store_id in invalid_store_ids:
         bad_store = SyntheticObjectStore(store_id=bad_store_id)
         _assert_protocol_error(
             ErrorCode.INVALID_STORE_ID,
-            lambda s=bad_store: capture_pair(
+            partial(
+                capture_pair,
                 DEFAULT_RUN_ID,
                 SyntheticCaptureProvider(),
-                s,
+                bad_store,
                 signer=HmacTestSigner(),
             ),
         )
+        _assert_protocol_error(
+            ErrorCode.INVALID_STORE_ID,
+            partial(
+                read_pair,
+                DEFAULT_RUN_ID,
+                bad_store,
+                verifier=HmacTestVerifier(),
+            ),
+        )
 
-    store_methods = {
-        name
-        for name, val in vars(ObjectStore).items()
-        if not name.startswith("_") and callable(val)
-    }
-    assert store_methods == {"create_object", "read_object"}
-    assert "store_id" in ObjectStore.__annotations__
+    non_dunder_members = {name for name in vars(ObjectStore) if not name.startswith("_")}
+    assert non_dunder_members == {"store_id", "create_object", "read_object"}
+    assert isinstance(vars(ObjectStore).get("store_id"), property)
+    assert isinstance(vars(ReceiptSigner).get("algorithm"), property)
+    assert isinstance(vars(ReceiptSigner).get("key_id"), property)
+    assert isinstance(vars(StoredObjectStream).get("key"), property)
+    assert isinstance(vars(StoredObjectStream).get("generation"), property)
+    assert isinstance(vars(StoredObjectStream).get("size_bytes"), property)
 
 
 def test_s4b_capture_happy_path_and_trace() -> None:
@@ -621,14 +643,20 @@ def test_s4b_member_failure_and_retry() -> None:
     assert store_a.create_calls == []
     assert cap_a.opened == [(DEFAULT_RUN_ID, "munbon_dev")]
 
-    # (b) 0-byte munbon_dev (including empty b"" chunks) -> EMPTY_MEMBER, zero store writes.
-    store_b = SyntheticObjectStore()
-    cap_b = SyntheticCaptureProvider(member_chunks={"munbon_dev": (b"", b""), "sensor_data": IRREGULAR_SENSOR})
+    # (b) 0-byte munbon_dev (including empty b"" chunks) -> finalize called, EMPTY_MEMBER, zero store writes.
+    trace_b: list[tuple[Any, ...]] = []
+    store_b = SyntheticObjectStore(trace=trace_b)
+    cap_b = SyntheticCaptureProvider(
+        trace=trace_b,
+        member_chunks={"munbon_dev": (b"", b""), "sensor_data": IRREGULAR_SENSOR},
+    )
     _assert_protocol_error(
         ErrorCode.EMPTY_MEMBER,
         lambda: capture_pair(DEFAULT_RUN_ID, cap_b, store_b, signer=HmacTestSigner()),
     )
     assert store_b.create_calls == []
+    assert ("finalize", "munbon_dev") in trace_b
+    cap_b.assert_all_streams_closed()
 
     # (c) Mid-stream CaptureError after chunk 1 -> CAPTURE_FAILED, uncommitted.
     store_c = SyntheticObjectStore()
@@ -852,8 +880,12 @@ def test_s4b_concurrent_writers_and_lost_acks() -> None:
         s_conflict.put_raw_for_test(preseeded_key, b"existing-object-bytes")
         _assert_protocol_error(
             ErrorCode.RUN_CONFLICT,
-            lambda s=s_conflict: capture_pair(
-                DEFAULT_RUN_ID, SyntheticCaptureProvider(), s, signer=HmacTestSigner()
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                SyntheticCaptureProvider(),
+                s_conflict,
+                signer=HmacTestSigner(),
             ),
         )
         assert s_conflict.raw_entry(preseeded_key).data == b"existing-object-bytes"
@@ -870,8 +902,12 @@ def test_s4b_concurrent_writers_and_lost_acks() -> None:
         s_amb_m.create_hook = amb_member_hook
         _assert_protocol_error(
             ErrorCode.STORE_WRITE_FAILED,
-            lambda s=s_amb_m: capture_pair(
-                DEFAULT_RUN_ID, SyntheticCaptureProvider(), s, signer=HmacTestSigner()
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                SyntheticCaptureProvider(),
+                s_amb_m,
+                signer=HmacTestSigner(),
             ),
         )
         assert s_amb_m.has_key(amb_key)
@@ -913,8 +949,12 @@ def test_s4b_concurrent_writers_and_lost_acks() -> None:
         s_amb_bad.create_hook = amb_bad_hook
         _assert_protocol_error(
             ErrorCode.RECEIPT_AMBIGUOUS_UNCONFIRMED,
-            lambda s=s_amb_bad: capture_pair(
-                DEFAULT_RUN_ID, SyntheticCaptureProvider(), s, signer=HmacTestSigner()
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                SyntheticCaptureProvider(),
+                s_amb_bad,
+                signer=HmacTestSigner(),
             ),
         )
         assert s_amb_bad.create_calls.count(r_key) == 1
@@ -988,7 +1028,8 @@ def test_s4b_read_pair_adversarial() -> None:
 
     # Signed tampered payloads checked after auth
     def clone_with_members() -> dict[str, Any]:
-        return json.loads(json.dumps(valid_payload))
+        copied: dict[str, Any] = json.loads(json.dumps(valid_payload))
+        return copied
 
     wrong_run = clone_with_members()
     wrong_run["run_id"] = ALT_RUN_ID
@@ -1166,8 +1207,12 @@ def test_s4b_redaction_and_metadata_validation() -> None:
         cap_bad = SyntheticCaptureProvider(metadata_overrides={"munbon_dev": factory})
         err = _assert_protocol_error(
             ErrorCode.INVALID_METADATA,
-            lambda c=cap_bad: capture_pair(
-                DEFAULT_RUN_ID, c, SyntheticObjectStore(), signer=HmacTestSigner()
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                cap_bad,
+                SyntheticObjectStore(),
+                signer=HmacTestSigner(),
             ),
         )
         _assert_no_canary(cred_a, err, require_suppressed=False)
@@ -1317,21 +1362,32 @@ def test_s4b_r1_review_regressions() -> None:
     for delta in (1, -1):
         s_sz = SyntheticObjectStore()
         s_sz.put_raw_for_test(r_key, good_receipt)
-        s_sz.read_transform = lambda e, _exp, d=delta: (e.generation, len(e.data) + d, [e.data])
+
+        def size_delta_transform(
+            e: _StoredEntry, _exp: str | None, d: int = delta
+        ) -> tuple[str, int | None, Iterable[bytes]]:
+            return e.generation, len(e.data) + d, [e.data]
+
+        s_sz.read_transform = size_delta_transform
         _assert_protocol_error(
             ErrorCode.STORE_READ_FAILED,
-            lambda s=s_sz: read_pair(DEFAULT_RUN_ID, s, verifier=HmacTestVerifier()),
+            partial(read_pair, DEFAULT_RUN_ID, s_sz, verifier=HmacTestVerifier()),
         )
         assert all(k == r_key for k, _ in s_sz.read_calls)
         s_sz.assert_all_streams_closed()
 
-    # 4. Streaming receipt cap (size_bytes=None) in read_pair and ambiguous recovery
+    # 4. Streaming receipt cap (size_bytes=None) with trailing-chunk sentinel
+    def cap_sentinel_chunks(part1: bytes, part2: bytes) -> Iterator[bytes]:
+        yield part1
+        yield part2
+        pytest.fail("read exceeded streaming cap without aborting")
+
     s_stream_cap = SyntheticObjectStore()
     s_stream_cap.put_raw_for_test(r_key, b"{" + b"a" * (MAX_RECEIPT_BYTES + 16))
     s_stream_cap.read_transform = lambda e, _exp: (
         e.generation,
         None,
-        [e.data[:32768], e.data[32768:]],
+        cap_sentinel_chunks(e.data[:32768], e.data[32768:]),
     )
     v_cap = HmacTestVerifier()
     _assert_protocol_error(
@@ -1349,7 +1405,11 @@ def test_s4b_r1_review_regressions() -> None:
             raise AmbiguousWriteError(dsn_p)
 
     s_amb_plus1.create_hook = amb_plus1_hook
-    s_amb_plus1.read_transform = lambda e, _exp: (e.generation, None, [e.data[:-1], e.data[-1:]])
+    s_amb_plus1.read_transform = lambda e, _exp: (
+        (e.generation, None, cap_sentinel_chunks(e.data[:-1], e.data[-1:]))
+        if e.key == r_key
+        else (e.generation, len(e.data), [e.data])
+    )
     err_amb_plus1 = _assert_protocol_error(
         ErrorCode.RECEIPT_AMBIGUOUS_UNCONFIRMED,
         lambda: capture_pair(
@@ -1513,7 +1573,7 @@ def test_s4b_r1_review_regressions() -> None:
         v_bad = HmacTestVerifier()
         _assert_protocol_error(
             ErrorCode.RECEIPT_CORRUPT,
-            lambda s=s_bad, v=v_bad: read_pair(DEFAULT_RUN_ID, s, verifier=v),
+            partial(read_pair, DEFAULT_RUN_ID, s_bad, verifier=v_bad),
         )
         assert v_bad.calls == 0
 
@@ -1533,7 +1593,7 @@ def test_s4b_r1_review_regressions() -> None:
         s_mod.put_raw_for_test(r_key, _build_signed_receipt(p_mod))
         _assert_protocol_error(
             expected_err,
-            lambda s=s_mod: read_pair(DEFAULT_RUN_ID, s, verifier=HmacTestVerifier()),
+            partial(read_pair, DEFAULT_RUN_ID, s_mod, verifier=HmacTestVerifier()),
         )
         assert all(k == r_key for k, _ in s_mod.read_calls)
 
@@ -1544,7 +1604,7 @@ def test_s4b_r1_review_regressions() -> None:
         pass
 
     @contextmanager
-    def wrong_key_read(key: str, *, expected_generation: str | None = None) -> Iterator[_SyntheticReadStream]:
+    def wrong_key_read(key: str, *, expected_generation: str | None = None) -> Iterator[StoredObjectStream]:
         if key == r_key:
             st = WrongKeyStream(key="wrong/key", generation="1", size_bytes=10, chunk_list=[b"x" * 10])
             s_bad_rkey.opened_streams.append(st)
@@ -1570,7 +1630,7 @@ def test_s4b_r1_review_regressions() -> None:
 
     _assert_protocol_error(
         ErrorCode.RECEIPT_CORRUPT,
-        lambda: encode_canonical_json(MappingProxyType({"a": 1})),
+        lambda: encode_canonical_json(MappingProxyType({"a": 1})),  # type: ignore[arg-type]
     )
 
     # 11. created.key / created.size_bytes mismatch & read_object DSN redaction
@@ -1598,21 +1658,27 @@ def test_s4b_r1_review_regressions() -> None:
     )
     _assert_no_canary(cred_p, err_rd)
 
-    # 12. Envelope-level RECEIPT_SCHEMA_INVALID & AST forbidden function names
+    # 12. Envelope-level RECEIPT_SCHEMA_INVALID & verifier call count
     s_env = SyntheticObjectStore()
     s_env.put_raw_for_test(r_key, encode_canonical_json({"schema": ENVELOPE_SCHEMA, "payload": {}}))
+    v_env = HmacTestVerifier()
     _assert_protocol_error(
         ErrorCode.RECEIPT_SCHEMA_INVALID,
-        lambda: read_pair(DEFAULT_RUN_ID, s_env, verifier=HmacTestVerifier()),
+        lambda: read_pair(DEFAULT_RUN_ID, s_env, verifier=v_env),
     )
+    assert v_env.calls == 0
+    s_env.assert_all_streams_closed()
     # 13. Non-bytes chunk rejection in capture and read streams & hyphenated secret markers
+    s_nb_cap = SyntheticObjectStore()
     cap_nb = SyntheticCaptureProvider(member_chunks={"munbon_dev": ("not-bytes",), "sensor_data": IRREGULAR_SENSOR})  # type: ignore[dict-item]
     _assert_protocol_error(
         ErrorCode.CAPTURE_FAILED,
         lambda: capture_pair(
-            DEFAULT_RUN_ID, cap_nb, SyntheticObjectStore(), signer=HmacTestSigner()
+            DEFAULT_RUN_ID, cap_nb, s_nb_cap, signer=HmacTestSigner()
         ),
     )
+    assert s_nb_cap.create_calls == []
+    cap_nb.assert_all_streams_closed()
     s_nb = SyntheticObjectStore()
     s_nb.put_raw_for_test(r_key, good_receipt)
     s_nb.read_transform = lambda e, _exp: (e.generation, None, ["not-bytes"])  # type: ignore[list-item]
@@ -1621,16 +1687,651 @@ def test_s4b_r1_review_regressions() -> None:
         lambda: read_pair(DEFAULT_RUN_ID, s_nb, verifier=HmacTestVerifier()),
     )
     s_nb.assert_all_streams_closed()
-    cap_hdr = SyntheticCaptureProvider(
+    for marker in ("api" + "-key=123", "access" + "-key=123"):
+        cap_hdr = SyntheticCaptureProvider(
+            metadata_overrides={
+                "munbon_dev": partial(
+                    _make_metadata,
+                    database="munbon_dev",
+                    db_engine_version=f"pg {marker}",
+                )
+            }
+        )
+        _assert_protocol_error(
+            ErrorCode.INVALID_METADATA,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                cap_hdr,
+                SyntheticObjectStore(),
+                signer=HmacTestSigner(),
+            ),
+        )
+
+
+def test_s4b_r2_polish_regressions() -> None:
+    cred_p, dsn_p = _dynamic_dsn_canary("r2polish")
+    r_key = receipt_object_key(DEFAULT_RUN_ID)
+    m1_key = member_object_key(DEFAULT_RUN_ID, "munbon_dev")
+
+    class SpoofProtocolError(BackupProtocolError):
+        def __init__(self, code: ErrorCode, detail: str) -> None:
+            super().__init__(code)
+            self.args = (detail,)
+
+    # 1. open_member, __exit__, and chunk-0 pre-pull spoofing/redaction
+    for open_exc in (
+        BackupProtocolError(ErrorCode.RUN_CONFLICT),
+        SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p),
+    ):
+        cap_open = SyntheticCaptureProvider(open_errors={"munbon_dev": open_exc})
+        err_open = _assert_protocol_error(
+            ErrorCode.CAPTURE_FAILED,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                cap_open,
+                SyntheticObjectStore(),
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_open)
+        cap_open.assert_all_streams_closed()
+
+    class Chunk0RaiseStream:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def chunks(self) -> Iterator[bytes]:
+            raise self._exc
+            yield b""  # pragma: no cover
+
+        def finalize(self) -> MemberMetadata:
+            raise AssertionError("finalize should not run")
+
+    class Chunk0RaiseCapture:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+            self.closed = 0
+
+        @contextmanager
+        def open_member(
+            self, _run_id: str, _database: DatabaseName
+        ) -> Iterator[Chunk0RaiseStream]:
+            try:
+                yield Chunk0RaiseStream(self._exc)
+            finally:
+                self.closed += 1
+
+    for c0_exc in (
+        BackupProtocolError(ErrorCode.RUN_CONFLICT),
+        SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p),
+    ):
+        cap_c0 = Chunk0RaiseCapture(c0_exc)
+        err_c0 = _assert_protocol_error(
+            ErrorCode.CAPTURE_FAILED,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                cap_c0,
+                SyntheticObjectStore(),
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_c0)
+        assert cap_c0.closed == 1
+
+    class ExitRaiseCapture:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def open_member(self, run_id: str, database: DatabaseName) -> Any:
+            exc_to_raise = self._exc
+
+            class _CM:
+                def __enter__(self) -> _SyntheticMemberStream:
+                    return _SyntheticMemberStream(
+                        database=database,
+                        chunks=IRREGULAR_MUNBON if database == "munbon_dev" else IRREGULAR_SENSOR,
+                        metadata_factory=partial(_make_metadata, run_id, database),
+                        trace=[],
+                    )
+
+                def __exit__(self, _t: Any, _v: Any, _tb: Any) -> bool:
+                    raise exc_to_raise
+
+            return _CM()
+
+    for exit_exc in (
+        BackupProtocolError(ErrorCode.RUN_CONFLICT),
+        SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p),
+    ):
+        err_exit = _assert_protocol_error(
+            ErrorCode.CAPTURE_FAILED,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                ExitRaiseCapture(exit_exc),
+                SyntheticObjectStore(),
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_exit)
+
+    # Truthy __exit__ must not swallow a protocol error raised by the body
+    class SwallowingExitCapture:
+        def __init__(self) -> None:
+            self.exit_called = 0
+
+        def open_member(self, run_id: str, database: DatabaseName) -> Any:
+            outer = self
+
+            class _CM:
+                def __enter__(self) -> _SyntheticMemberStream:
+                    return _SyntheticMemberStream(
+                        database=database,
+                        chunks=(b"",),
+                        metadata_factory=partial(_make_metadata, run_id, database),
+                        trace=[],
+                    )
+
+                def __exit__(self, _t: Any, _v: Any, _tb: Any) -> bool:
+                    outer.exit_called += 1
+                    return True
+
+            return _CM()
+
+    cap_swallow = SwallowingExitCapture()
+    _assert_protocol_error(
+        ErrorCode.EMPTY_MEMBER,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID,
+            cap_swallow,
+            SyntheticObjectStore(),
+            signer=HmacTestSigner(),
+        ),
+    )
+    assert cap_swallow.exit_called == 1
+
+    # Direct open_member() raise before returning a context manager
+    class DirectOpenRaiseCapture:
+        def open_member(self, _run_id: str, _database: DatabaseName) -> Any:
+            raise SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p)
+
+    err_direct_open = _assert_protocol_error(
+        ErrorCode.CAPTURE_FAILED,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID,
+            DirectOpenRaiseCapture(),
+            SyntheticObjectStore(),
+            signer=HmacTestSigner(),
+        ),
+    )
+    _assert_no_canary(cred_p, err_direct_open)
+
+    # Cleanup re-raising active body_error inside except OSError(dsn) must NOT leak DSN
+    class CleanupReraiseCapture:
+        @contextmanager
+        def open_member(self, run_id: str, database: DatabaseName) -> Iterator[_SyntheticMemberStream]:
+            try:
+                yield _SyntheticMemberStream(
+                    database=database,
+                    chunks=(b"",),
+                    metadata_factory=partial(_make_metadata, run_id, database),
+                    trace=[],
+                )
+            except BaseException as active:
+                try:
+                    raise OSError(dsn_p)
+                except OSError:
+                    raise active
+
+    err_cleanup = _assert_protocol_error(
+        ErrorCode.EMPTY_MEMBER,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID,
+            CleanupReraiseCapture(),
+            SyntheticObjectStore(),
+            signer=HmacTestSigner(),
+        ),
+    )
+    _assert_no_canary(cred_p, err_cleanup)
+
+    # Secondary cm.__exit__ exception must not mask primary RUN_CONFLICT
+    s_preseeded = SyntheticObjectStore()
+    s_preseeded.put_raw_for_test(m1_key, b"already-present")
+    err_secondary = _assert_protocol_error(
+        ErrorCode.RUN_CONFLICT,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID,
+            ExitRaiseCapture(CaptureError(dsn_p)),
+            s_preseeded,
+            signer=HmacTestSigner(),
+        ),
+    )
+    _assert_no_canary(cred_p, err_secondary)
+
+    # Early-returning store must pass abort exc_info to open_member.__exit__
+    seen_exit_types: list[Any] = []
+
+    class RecordingExitCapture:
+        def open_member(self, run_id: str, database: DatabaseName) -> Any:
+            class _CM:
+                def __enter__(self) -> _SyntheticMemberStream:
+                    return _SyntheticMemberStream(
+                        database=database,
+                        chunks=IRREGULAR_MUNBON if database == "munbon_dev" else IRREGULAR_SENSOR,
+                        metadata_factory=partial(_make_metadata, run_id, database),
+                        trace=[],
+                    )
+
+                def __exit__(self, exc_type: Any, _v: Any, _tb: Any) -> None:
+                    seen_exit_types.append(exc_type)
+
+            return _CM()
+
+    s_early_rec = SyntheticObjectStore()
+    s_early_rec.early_return_keys.add(m1_key)
+    _assert_protocol_error(
+        ErrorCode.STORE_WRITE_FAILED,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID,
+            RecordingExitCapture(),
+            s_early_rec,
+            signer=HmacTestSigner(),
+        ),
+    )
+    assert seen_exit_types == [BackupProtocolError]
+
+    # BaseException during capture must pass (type, exc, tb) to cm.__exit__ and propagate
+    class _CustomBase(BaseException):
+        pass
+
+    class _BaseRaiseStore(SyntheticObjectStore):
+        def create_object(self, key: str, chunks: Iterable[bytes]) -> CreatedObject:
+            raise _CustomBase("abort-now")
+
+    with pytest.raises(_CustomBase):
+        capture_pair(
+            DEFAULT_RUN_ID,
+            RecordingExitCapture(),
+            _BaseRaiseStore(),
+            signer=HmacTestSigner(),
+        )
+    assert seen_exit_types[-1] is _CustomBase
+
+    # 2. ObjectStore spoofing (member create, receipt create, read_object in capture_pair & read_pair)
+    for target_key in (m1_key, r_key):
+        for store_exc in (
+            BackupProtocolError(ErrorCode.CAPTURE_FAILED),
+            SpoofProtocolError(ErrorCode.CAPTURE_FAILED, dsn_p),
+        ):
+            s_spoof_w = SyntheticObjectStore()
+
+            def spoof_write_hook(
+                k: str, _p: bytes, tgt: str = target_key, ex: Exception = store_exc
+            ) -> None:
+                if k == tgt:
+                    raise ex
+
+            s_spoof_w.create_hook = spoof_write_hook
+            err_sw = _assert_protocol_error(
+                ErrorCode.STORE_WRITE_FAILED,
+                partial(
+                    capture_pair,
+                    DEFAULT_RUN_ID,
+                    SyntheticCaptureProvider(),
+                    s_spoof_w,
+                    signer=HmacTestSigner(),
+                ),
+            )
+            _assert_no_canary(cred_p, err_sw)
+
+    for read_exc in (
+        BackupProtocolError(ErrorCode.RUN_CONFLICT),
+        SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p),
+    ):
+        def raise_read(_k: str, _g: str | None, ex: Exception = read_exc) -> None:
+            raise ex
+
+        s_spoof_r = SyntheticObjectStore()
+        s_spoof_r.read_hook = raise_read
+        err_sr = _assert_protocol_error(
+            ErrorCode.STORE_READ_FAILED,
+            partial(read_pair, DEFAULT_RUN_ID, s_spoof_r, verifier=HmacTestVerifier()),
+        )
+        _assert_no_canary(cred_p, err_sr)
+
+        s_spoof_rb = SyntheticObjectStore()
+        s_spoof_rb.read_hook = raise_read
+        err_srb = _assert_protocol_error(
+            ErrorCode.STORE_READ_FAILED,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                SyntheticCaptureProvider(),
+                s_spoof_rb,
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_srb)
+
+    # 3. _read_bounded_receipt snapshots stream.size_bytes once (non-vacuous: reads 1-3 mismatch, read 4 None)
+    good_store = SyntheticObjectStore()
+    pub = capture_pair(
+        DEFAULT_RUN_ID, SyntheticCaptureProvider(), good_store, signer=HmacTestSigner()
+    )
+    good_receipt = good_store.raw_entry(r_key).data
+
+    class FlippingSizeStream:
+        def __init__(self, key: str, generation: str, data: bytes) -> None:
+            self._key = key
+            self._generation = generation
+            self._data = data
+            self._reads = 0
+            self.closed = False
+
+        @property
+        def key(self) -> str:
+            return self._key
+
+        @property
+        def generation(self) -> str:
+            return self._generation
+
+        @property
+        def size_bytes(self) -> int | None:
+            self._reads += 1
+            return len(self._data) + 1 if self._reads <= 3 else None
+
+        def chunks(self) -> Iterator[bytes]:
+            yield self._data
+
+    class FlippingSizeStore(SyntheticObjectStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.created_stream: FlippingSizeStream | None = None
+
+        @contextmanager
+        def read_object(
+            self, key: str, *, expected_generation: str | None = None
+        ) -> Iterator[StoredObjectStream]:
+            if key == r_key:
+                st = FlippingSizeStream(key, pub.receipt_generation, good_receipt)
+                self.created_stream = st
+                try:
+                    yield st
+                finally:
+                    st.closed = True
+                return
+            with super().read_object(key, expected_generation=expected_generation) as st2:
+                yield st2
+
+    flip_store = FlippingSizeStore()
+    v_flip = HmacTestVerifier()
+    _assert_protocol_error(
+        ErrorCode.STORE_READ_FAILED,
+        lambda: read_pair(DEFAULT_RUN_ID, flip_store, verifier=v_flip),
+    )
+    assert flip_store.created_stream is not None
+    assert flip_store.created_stream._reads == 1
+    assert flip_store.created_stream.closed is True
+    assert v_flip.calls == 0
+
+    # 3b. Truthy store.read_object(...).__exit__ must NOT swallow generation/integrity/size aborts,
+    #     and must receive a fresh traceback-free BackupProtocolError marker (never _ProtocolAbort).
+    class SwallowingReadStore(SyntheticObjectStore):
+        def __init__(
+            self,
+            *,
+            bad_gen_member: bool = False,
+            corrupt_bytes_member: bool = False,
+            oversize_receipt: bool = False,
+        ) -> None:
+            super().__init__()
+            self._bad_gen_member = bad_gen_member
+            self._corrupt_bytes_member = corrupt_bytes_member
+            self._oversize_receipt = oversize_receipt
+            self.exit_events: list[tuple[str, Any, Any]] = []
+
+        def read_object(
+            self, key: str, *, expected_generation: str | None = None
+        ) -> Any:
+            entry = self.raw_entry(key)
+            bad_gen = self._bad_gen_member and key == m1_key
+            corrupt_bytes = self._corrupt_bytes_member and key == m1_key
+            oversize = self._oversize_receipt and key == r_key
+            outer = self
+
+            class _CM:
+                def __enter__(self) -> _SyntheticReadStream:
+                    data = (
+                        b"TRASH"
+                        if (bad_gen or corrupt_bytes)
+                        else (b"X" * (MAX_RECEIPT_BYTES + 10) if oversize else entry.data)
+                    )
+                    gen = "999999" if bad_gen else entry.generation
+                    return _SyntheticReadStream(
+                        key=entry.key,
+                        generation=gen,
+                        size_bytes=len(data),
+                        chunk_list=[data],
+                    )
+
+                def __exit__(self, exc_type: Any, _v: Any, exc_tb: Any) -> bool:
+                    outer.exit_events.append((key, exc_type, exc_tb))
+                    return True
+
+            return _CM()
+
+    s2_key = member_object_key(DEFAULT_RUN_ID, "sensor_data")
+    for kwargs, expected_code, expected_fail_key in (
+        ({"bad_gen_member": True}, ErrorCode.GENERATION_MISMATCH, m1_key),
+        ({"corrupt_bytes_member": True}, ErrorCode.INTEGRITY_MISMATCH, m1_key),
+        ({"oversize_receipt": True}, ErrorCode.RECEIPT_TOO_LARGE, r_key),
+    ):
+        s_sw = SwallowingReadStore(**kwargs)
+        s_sw.put_raw_for_test(r_key, good_receipt, generation=pub.receipt_generation)
+        s_sw.put_raw_for_test(
+            m1_key, good_store.raw_entry(m1_key).data, generation=pub.members[0].generation
+        )
+        s_sw.put_raw_for_test(
+            s2_key, good_store.raw_entry(s2_key).data, generation=pub.members[1].generation
+        )
+        _assert_protocol_error(
+            expected_code,
+            partial(read_pair, DEFAULT_RUN_ID, s_sw, verifier=HmacTestVerifier()),
+        )
+        failing_events = [ev for ev in s_sw.exit_events if ev[0] == expected_fail_key]
+        assert failing_events == [(expected_fail_key, BackupProtocolError, None)]
+
+    # 3c. stream.generation descriptor spoofing (including non-ErrorCode .code)
+    class _EvilCode:
+        value = "SECRET_" + "CODE_" + dsn_p
+
+    class _SpoofBadCodeError(BackupProtocolError):
+        def __init__(self) -> None:
+            Exception.__init__(self, "spoof")
+            self.code = _EvilCode()  # type: ignore[assignment]
+
+    for gen_exc in (
+        SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p),
+        _SpoofBadCodeError(),
+    ):
+        class _SpoofGenStream:
+            def __init__(self, k: str, exc_obj: Exception = gen_exc) -> None:
+                self._k = k
+                self._exc = exc_obj
+
+            @property
+            def key(self) -> str:
+                return self._k
+
+            @property
+            def generation(self) -> str:
+                raise self._exc
+
+            @property
+            def size_bytes(self) -> int | None:
+                return None
+
+            def chunks(self) -> Iterator[bytes]:
+                yield b""
+
+        class _SpoofGenStore(SyntheticObjectStore):
+            @contextmanager
+            def read_object(
+                self, key: str, *, expected_generation: str | None = None
+            ) -> Iterator[StoredObjectStream]:
+                yield _SpoofGenStream(key)
+
+        err_sg_r = _assert_protocol_error(
+            ErrorCode.STORE_READ_FAILED,
+            partial(read_pair, DEFAULT_RUN_ID, _SpoofGenStore(), verifier=HmacTestVerifier()),
+        )
+        _assert_no_canary(cred_p, err_sg_r)
+        err_sg_c = _assert_protocol_error(
+            ErrorCode.STORE_READ_FAILED,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                SyntheticCaptureProvider(),
+                _SpoofGenStore(),
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_sg_c)
+
+    # 4. CreatedObject validation runs outside capture.open_member (non-vacuous via object.__setattr__)
+    for created_exc in (
+        RuntimeError(dsn_p),
+        SpoofProtocolError(ErrorCode.RECEIPT_AUTH_FAILED, dsn_p),
+        _SpoofBadCodeError(),
+    ):
+        cap_after = SyntheticCaptureProvider()
+        gen_checked = {"closed_before": False}
+
+        class _RaisingCreatedObject(CreatedObject):
+            def __init__(self, key: str, size_bytes: int, ex: Exception = created_exc) -> None:
+                object.__setattr__(self, "key", key)
+                object.__setattr__(self, "size_bytes", size_bytes)
+                object.__setattr__(self, "_ex", ex)
+
+            @property
+            def generation(self) -> str:
+                gen_checked["closed_before"] = cap_after.closed_count == cap_after.open_count
+                ex: Exception = object.__getattribute__(self, "_ex")
+                raise ex
+
+        s_bad_created = SyntheticObjectStore()
+
+        def bad_created_hook(
+            k: str, p: bytes, cls: type[_RaisingCreatedObject] = _RaisingCreatedObject
+        ) -> CreatedObject:
+            return cls(k, len(p))
+
+        s_bad_created.create_hook = bad_created_hook
+        err_after = _assert_protocol_error(
+            ErrorCode.STORE_WRITE_FAILED,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                cap_after,
+                s_bad_created,
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_after)
+        assert gen_checked["closed_before"] is True
+        cap_after.assert_all_streams_closed()
+
+    # 4b. MemberMetadata subclass spoofing / DSN leak must fail closed with zero canary
+    for meta_exc in (
+        SpoofProtocolError(ErrorCode.RUN_CONFLICT, dsn_p),
+        RuntimeError(dsn_p),
+    ):
+        class _EvilMetadata(MemberMetadata):
+            def __init__(self, rid: str, db: DatabaseName, ex: Exception = meta_exc) -> None:
+                object.__setattr__(self, "run_id", rid)
+                object.__setattr__(self, "database", db)
+                object.__setattr__(self, "_ex", ex)
+
+            @property
+            def source_label(self) -> str:
+                ex: Exception = object.__getattribute__(self, "_ex")
+                raise ex
+
+        cap_evil_meta = SyntheticCaptureProvider(
+            metadata_overrides={
+                "munbon_dev": lambda rid, cls=_EvilMetadata: cls(rid, "munbon_dev")  # type: ignore[misc]
+            }
+        )
+        err_em = _assert_protocol_error(
+            ErrorCode.INVALID_METADATA,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                cap_evil_meta,
+                SyntheticObjectStore(),
+                signer=HmacTestSigner(),
+            ),
+        )
+        _assert_no_canary(cred_p, err_em)
+        cap_evil_meta.assert_all_streams_closed()
+
+    # 5. Minor validation hardening: ".." in generation/source_label, trailing "\n", age secret-key prefix
+    for bad_gen in ("gen..1", "gen-1\n"):
+        s_bg = SyntheticObjectStore()
+
+        def make_bad_gen(k: str, p: bytes, g: str = bad_gen) -> CreatedObject:
+            return CreatedObject(key=k, generation=g, size_bytes=len(p))
+
+        s_bg.create_hook = make_bad_gen
+        _assert_protocol_error(
+            ErrorCode.GENERATION_MISMATCH,
+            partial(
+                capture_pair,
+                DEFAULT_RUN_ID,
+                SyntheticCaptureProvider(),
+                s_bg,
+                signer=HmacTestSigner(),
+            ),
+        )
+
+    cap_dotdot_src = SyntheticCaptureProvider(
         metadata_overrides={
-            "munbon_dev": lambda rid: _make_metadata(
-                rid, "munbon_dev", db_engine_version="pg api" + "-key=123"
+            "munbon_dev": partial(
+                _make_metadata, database="munbon_dev", source_label="src..label"
             )
         }
     )
     _assert_protocol_error(
         ErrorCode.INVALID_METADATA,
         lambda: capture_pair(
-            DEFAULT_RUN_ID, cap_hdr, SyntheticObjectStore(), signer=HmacTestSigner()
+            DEFAULT_RUN_ID, cap_dotdot_src, SyntheticObjectStore(), signer=HmacTestSigner()
+        ),
+    )
+
+    age_sk_shape = "AGE-" + "SEC" + "RET-KEY-1" + ("q" * 58)
+    cap_sk = SyntheticCaptureProvider(
+        metadata_overrides={
+            "munbon_dev": partial(
+                _make_metadata, database="munbon_dev", encryption_recipient_id=age_sk_shape
+            )
+        }
+    )
+    _assert_protocol_error(
+        ErrorCode.INVALID_METADATA,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID, cap_sk, SyntheticObjectStore(), signer=HmacTestSigner()
+        ),
+    )
+    _assert_protocol_error(
+        ErrorCode.RECEIPT_SIGN_FAILED,
+        lambda: capture_pair(
+            DEFAULT_RUN_ID,
+            SyntheticCaptureProvider(),
+            SyntheticObjectStore(),
+            signer=HmacTestSigner(key_id=age_sk_shape),
         ),
     )
