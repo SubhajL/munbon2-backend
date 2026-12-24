@@ -176,3 +176,51 @@ Both interpreters passed 16 targeted cases including timeout, status and drift a
 ### Rollout Notes
 - Push `feat/w1-s4a-c1-inventory` over SSH and open a PR against `main`. Stop before admin merge pending explicit owner authorization on the exact head SHA.
 - Offline tool only; 59-member (25,657,354-byte) Track C1 archive and deletion hold remains active. Primary checkout, both fallback tags, and exact-SHA LOCAL-RC-1/P06-L evidence remain untouched.
+
+
+## W1-S4b contract lock · 2026-12-24
+
+The owner approved DREP `munbon2-backend-3B-W1-S4b-20261224-r1` (`§§0–10`) for `g2-agy-coding` through local commit, four base-pinned security gates, SSH push, and PR creation against `main` (stopping before merge). Base commit: `e29133f20f783ff76905d4fbca0046eb648e1d85` (PR #250 W1-S4a merge; SSH `refs/heads/main` and `origin/main` matched). Clean linked feature worktree: `/private/tmp/munbon2-backend-w1-s4b` on branch `feat/w1-s4b-backup-set-protocol`. Worktree `.codex/coding-log.current` already selects this log and remained unchanged. Primary checkout `/Users/subhajlimanond/dev/munbon2-backend` (`dab16304`, 147 status entries, August pointer) remained untouched.
+
+Planning used active Antigravity Gemini Neon (Draft A & synthesis) plus a fresh read-only Draft B adversarial planner on `Gemini Carbon (High)` (`gemini-4-carbon-high`, shared Gemini model family recorded per `g2-agy-planning`). All 10 Draft B findings (`B1`–`B10`) were accepted into `R1`–`R8`, including removal of `iter_verified_member` (no streaming-before-verification), pre-pull first non-empty chunk + pre-commit `stream.finalize()`, `from None` redaction, context-managed `read_object` with bounded receipt recovery, NUL-delimited domain separation + `store_id` binding, strict UTC RFC3339 + distinct pair checks, and dynamic `urlunsplit` test canaries.
+
+Candidate allowlist (`F1`–`F5`, zero dependency/lockfile changes, zero Track C1 or service changes):
+- `F1` `tools/dev/w1_s4/__init__.py` (73 lines, sha256 `879ebb108cf73eb8f8a07fa3ef745d9cfe2f21413a2496fe5a75b515b12dc324`)
+- `F2` `tools/dev/w1_s4/backup_set.py` (1,030 lines, sha256 `2164c336c94969863f573361c8fbbab5e62e6a51032e4b1cd58d68f425dc36be`)
+- `F3` `tests/dev/test_w1_s4_backup_set.py` (1,636 lines, sha256 `1ae4bbcf49eb065c7be3de87b1a177df0394b2d56e2178400c69aaeff2c19aff`)
+- `F4` `docs/operations/W1_S4B_BACKUP_SET_PROTOCOL.md` (60 lines, sha256 `bcd41325caa86aa868684bb58dc5728af6682dafb734787e750d8052f16646e0`)
+- `F5` this Coding Log (append only)
+
+### RED evidence
+
+With `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3` against the `NotImplementedError("W1-S4b stub")` scaffold and absent `F4`, all 8 selectors exited `1` with zero collection or import errors: `test_s4b_run_id_and_keys`, `test_s4b_capture_happy_path_and_trace`, `test_s4b_member_failure_and_retry`, `test_s4b_readback_integrity_and_substitution`, `test_s4b_concurrent_writers_and_lost_acks`, `test_s4b_read_pair_adversarial`, `test_s4b_redaction_and_metadata_validation` (`NotImplementedError: W1-S4b stub`), and `test_s4b_operations_doc_and_hygiene_contract` (`Missing protocol doc`).
+
+### Implementation & verification matrix (Darwin only; Linux not runtime-qualified)
+
+- Pre-R1 test-harness adjustments: gated the 2-thread `Barrier(2)` on `before_commit_barrier_key` (`munbon_dev`) so the winning thread proceeds past member 2; added `require_suppressed=False` in `_assert_no_canary` only for direct non-`except` validation raises (still enforcing `__cause__ is None` and `__context__ is None or __suppress_context__ is True`).
+- Pre-R1 gates: Python 3.13.1 `8/8` focused selectors, `8/8` × 3, bare `pytest` `8/8`; Python 3.11.12 scratch venv `8/8` × 3; clean uncontended `tests/planning/ tests/dev/` `205/205` × 3 (an earlier run overlapped `npm ci`/Jest and hit one transient timeout in untouched `tests/dev/test_c1_inventory.py::test_c1_process_helper_timeout`); `npm --prefix infra/pm2 ci` (worktree-only, lockfile unchanged, 13 pre-existing dependency advisories retained unchanged) + `lint` and `verify` (10 suites / 99 tests × 3); `tests/security/` with default `SIGHUP` `1,461/1,461`; six `ops/` modules `844/845` under Python 3.13.1 + `1/1` `test_apply_bff_migration.py` under a private Python 3.11.12 scratch venv with pinned `asyncpg==0.29.0`, `sqlalchemy==2.0.23`, and `packages/water-planning-core/src` on `PYTHONPATH`; `campaign_ledger` byte-identical to `e29133f20f783ff76905d4fbca0046eb648e1d85` (`PASS campaign_ledger`).
+- Post-R1 verification on final frozen `F1`–`F4`: Python 3.13.1 `9/9` × 3; bare `pytest` `9/9`; Python 3.11.12 private scratch venv `9/9` × 3 (venv removed on exit); clean uncontended `tests/planning/ tests/dev/` `206/206` × 3.
+
+### Review (`g2-agy-qcheck` R1 & R2)
+
+Both rounds used fresh read-only `research` subagents with zero write/network tools: Tier 1 (`g2-agy-check`, Model `pro`) and Tier 2 semantic review (Model `Gemini Carbon (High)` / `gemini-4-carbon-high`). Shared Gemini model family between the Gemini Neon implementer and both review tiers is recorded per `g2-agy-qcheck` policy.
+
+- **R1:** Tier 1 reported `0 CRITICAL`, `0 HIGH`, `4 MEDIUM`, `4 LOW`; Tier 2 reported `0 CRITICAL`, `0 HIGH`, `4 MEDIUM`, `3 LOW` (zero findings from `_classify_blob` on `F1`–`F4`, `ruff` 0 errors, `mypy --strict` 0 errors on `F1`/`F2`). Accepted and batch-fixed:
+  1. Guarded adapter property reads (`_read_store_id`, `_read_signer_identity`) wrapping `store.store_id`, `signer.algorithm`, and `signer.key_id` with `from None`.
+  2. Added `len(collected) != stream.size_bytes` check in `_read_bounded_receipt`.
+  3. Isolated capture vs. store exceptions (`stream_error`, `next(raw_iter)`, `stream.finalize()`, `signer.sign()`), finalized 0-byte capture streams before `EMPTY_MEMBER`, checked `len(first_chunk) > max_member_bytes` before `store.create_object`, and moved `_verify_pinned_object` outside `with capture.open_member(...)`.
+  4. Hardened `key_mismatch_code=STORE_READ_FAILED`, `"api-key"`/`"access-key"` forbidden version markers, `type(database) is str`, and strict `type(...) is dict`/`list` in canonical JSON.
+  5. Updated `F4` with exact `max_bytes` accumulator cap wording, `ReceiptVerifier` `(algorithm, key_id)` allowlist requirement, `pg_capture.py` non-empty plaintext verification, and unconditional `open_member.__exit__` child reaping on early abort.
+  6. Added `test_s4b_r1_review_regressions`, `SyntheticCaptureProvider.assert_all_streams_closed()`, exact `ObjectStore` method allowlist, and expanded AST forbidden names.
+- **R2 (scoped confirmation; 2-round cap honored, frozen `F1`–`F4` preserved):**
+  - **Tier 2 (`Gemini Carbon (High)`): `PASS WITH LOW`** (`0 CRITICAL`, `0 HIGH`, `0 MEDIUM`, `2 LOW`). Confirmed all R1 findings fixed; noted non-blocking `LOW-R2-1` (optional trailing-chunk sentinel in streaming receipt cap sub-test `#4`) and `LOW-R2-2` (shared with Tier 1 below).
+  - **Tier 1 (`pro`): `0 CRITICAL`, `0 HIGH`, `2 MEDIUM`, `3 LOW`.** Explicitly dispositioned as **non-blocking deferred follow-ups** for `W1-S4c` adapter integration (conforming adapters raise `CaptureError`/`StoreError`, never `BackupProtocolError`):
+    - Deferred `MEDIUM`: isolating adversarial in-process `BackupProtocolError` subclasses raised directly by `capture.open_member`, chunk-0 pre-pull, or `ObjectStore` methods via a private internal sentinel exception (same as Tier 2 `LOW-R2-2`).
+    - Deferred `LOW`: snapshotting `stream.size_bytes` once in `_read_bounded_receipt`; moving post-`create_object` `CreatedObject` field checks outside `with capture.open_member(...)`; minor `F3` precision tightenings (0-byte case closure/finalize assert, `access-key` case, `str` subclass test, descriptor check on `ObjectStore`, trailing-chunk sentinel in `#4`).
+    - Also deferred from R1: `LOW-3` (`mypy` lambda inference annotations in `F3` only) and `T1-L4` (`_GENERATION_RE`/`_SOURCE_LABEL_RE` `".."` check, age secret-key prefix rejection in `_validate_recipient_or_key_id`).
+
+### Boundary & rollout notes
+
+- **Protocol verification only.** Synthetic tests in `F3` do **not** execute `pg_dump`/`pg_restore`, contact GCS, verify encryption/key custody, or prove database recoverability. `W1-S4c` (DB lab, GCS create-only/retention, KMS/signing, isolated restore) remains separate and requires its own DREP and owner authorizations.
+- Track C1 archive and deletion hold (59 assets, `25,657,354` bytes pinned to `37700d521f841693e420cc3416ab788293053f95`), both fallback tags (`v0.9-dark-pm2-hardened`, `v0.9.1-dark-pm2-hardened`), exact-SHA `LOCAL-RC-1`/`P06-L` evidence, all 6 protected lockfiles, and the dirty primary checkout at `dab16304` remain untouched.
+- Stop after push and PR creation; **no merge** is authorized here.
