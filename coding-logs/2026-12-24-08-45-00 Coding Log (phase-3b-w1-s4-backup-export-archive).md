@@ -1,0 +1,178 @@
+# Phase 3B W1-S4 backup, export and archive
+
+## W1-S4a contract lock · 2026-12-24
+
+The owner approved DREP munbon2-backend-3B-W1-S4-20261224-r1 §§2–10 for S4a through local commit and four security checks, including F4 creation and F5 switch here only. Base and immutable preservation source 37700d521f841693e420cc3416ab788293053f95 (PR #249). The SSH main ref and origin/main matched. Branch feat/w1-s4a-c1-inventory in /private/tmp/munbon2-backend-w1-s4a began clean. The prior W1-S3 log remains intact. The primary at dab16304 retains the August pointer. No remote delivery or operations authorized.
+
+Current Codex session (OpenAI, precise model variant and effort unavailable) owns T1–T8, production, verification and disposition. RepoPrompt unavailable. Targeted Git and file reads covered both pointers, repository policy, register, supersession index, context, Makefile, scanner and hygiene hold. No nested rules apply. F1 tools/dev/c1_inventory.py is the sole production path. F2 tests/dev/test_c1_inventory.py and F3 docs/operations/C1_ARCHIVE_HOLD.md own acceptance and the operator call site. Only these and F4/F5 may change.
+
+R1–R8 lock the two immutable snapshots, 59 exact paths and 25,657,354 bytes checked against the private appendix, canonical manifest v1, byte verification, redacted CLI and permanent hold. Use raw Git blobs, trusted Git with bounded children and an allowlisted environment (existing scanner helpers inherit unrelated variables). Require descriptor-relative private publication with exclusive creation and atomic no-replace linking, even with concurrent writers. Only a local trusted operator and trusted repository are in scope. No tenant, service, database, migration, network, execution of held files, extraction, archive or deletion. Keep all other paths, tags, release and acceptance evidence unchanged. Control-plan aggregation and S4b–e remain separate. Production and file security require fresh Tier 1 and Tier 2 before commit.
+
+## RED
+
+With the §5 interpreter and suite, ran python -m pytest -q "$SUITE" -k test_c1_<selector> separately for source, selection, bytes, publish, verify, process, cli, runbook. All exited 1. Failed case counts were 1, 6, 1, 2, 1, 2, 1, 2 respectively. The importable stub raised NOT_IMPLEMENTED or returned 1 instead of the specified CLI result. The runbook was missing. No fixture or collection failure. Test and stub snapshots and per-selector evidence retained privately outside Git.
+
+## Candidate verification scope
+
+All eight §5 selectors passed separately (16 cases) after implementation. Two further probes reproduced acceptance of a noncanonical path spelling and malformed unselected Git size. Original option text and tree metadata are now checked before normalization and filtering. Both regressions pass. Removing the length comparison or single-link guard in memory caused its new test to fail as intended. Four edge cases passed together. npm ci installed the PM2 development dependencies in this worktree only and reported 13 existing dependency advisories (1 low, 4 moderate, 6 high, 2 critical). No dependency or lock change is authorized. Retain the audit for separate maintainer assessment.
+
+## R1 review and verified remediation
+
+The original five-file digest was 17b0dfaf908c283d3d645c9c8d796c617544e50d4e32bcbb75d41ee28b6cde4e. Each of three runs passed 20 focused, 145 planning/dev, PM2 lint and verify with 99 tests. Security passed 1461. Initial operations result was 844 passed and one missing import. The negative DSN test imports asyncpg and the local water-planning core before validation. Python 3.13 has no matching 0.29.0 wheel here. Scratch-only asyncpg 0.30.0 plus the tracked core import path passed all 845 with the specified interpreter. A separate Python 3.11 venv with pinned asyncpg 0.29.0 and SQLAlchemy 2.0.23 passed that exact negative test. No service dependencies or database changed. The ledger matched and validated. Both real outputs matched independently and were removed.
+
+Fresh Pi-Bolt packet bd56c9b2c4f27ccf7663873b340f66e8b6cd0ecbe2a4c4a47a7e835fd500e954 covered R1–R8, F1–F5, the exact changes, calls and supplied evidence. Tier 1 used the g2-check substitute (no /code-review workflow) on openai-codex/gpt-6.2-sol max. Claude Code 2.1.348 isolated status showed loggedIn=false and authMethod=none. Mandatory Tier 2 used a single fresh openai-codex/gpt-6.2-astra high subscription fallback, same-family assurance without cross-family independence. Both exited 0, normal stop, settled without abort or tool errors, with confirmed effort and full static coverage of the three lenses. Astra rated implementation coverage PARTIAL and reported adverse findings on the full packet. Neither reviewer certified runtime evidence. No planner reused. No separate Tier 3 selected for the offline tool.
+
+Primary verified and batched these findings before implementation. R1 references below use original lines.
+
+- Tier 1 HIGH 1–2, F1 lines 223–269. Fixed observed replacement and verification races. Tests forced a foreign temp after sync, target rebinding, new hard link, chmod and directory rename. Cooperating callers now lock the private directory. Check opened and named identities, links, permissions and timestamps through use and only unlink a demonstrably owned temp. Trusted operator custody remains essential against hostile same-UID changes between syscalls.
+- Tier 1 HIGH 3 and Tier 2 HIGH 2 and MEDIUM 4, F2 lines 372–393. Fixed. Synthetic nested pytest reproduced leaked markers for count, state and malformed output, a timeout diagnostic and a FIFO hang. The real test now bounds descriptor reads, checks the private file first and suppresses rewritten private comparisons and exception context. Added an oversized input and positive control.
+- Tier 1 MEDIUM 4, F1 lines 194–212. Fixed observed directory drift and explicitly bound the selected worktree, Git directory and common directory. Preserve the empty-directory and ancestor checks. The test with relocated metadata already failed closed on the original nonempty-directory guard. The trusted operator must use new exclusive directories outside any externally designated location. Arbitrary external configuration of unrelated repositories cannot be globally enumerated.
+- Tier 1 MEDIUM 5, F1 lines 70–107. Fixed. A synthetic child left a surviving helper before the change. Use a separate process group and kill on failure. Require explicit Git no-lazy-fetch support with protocols denied. Unsupported installations fail closed.
+- Tier 1 MEDIUM 6 and Tier 2 MEDIUM 3, F1 lines 97–144 and 199–231. Fixed. Reproduced an operational 128 and malformed type being reported as source mismatch, malformed header acceptance and incorrect I/O classification. Quiet verification distinguishes unavailable objects. Generic errors remain Git or I/O failures.
+- Tier 1 MEDIUM 7 and Tier 2 HIGH 1, F3 lines 14–24. Fixed the demonstrated ambient repository redirect. The runbook derives the physical path of the current directory and the CLI validates it. This hardens the shell example while retaining the exact pinned source. The regression exercises the actual shell line with two synthetic repositories.
+- Tier 1 MEDIUM 8, F1 lines 289–310. Fixed. Broken stdout now exits 4 quietly. A failed output device cannot receive JSON. Reverify any ambiguous publication.
+
+R2 evidence remains private. The first regression batch had 18 expected failures and two passes. The refined helper test confirmed the helper started and survived before remediation. The other pass was the independently guarded nonempty metadata layout. Scoped checks passed after fixes. R2 is limited to the corrective delta and its callers.
+
+## Review (2026-12-24 13:19:41 +0700) - W1-S4a R2 working tree
+
+### Reviewed
+- SubhajL/munbon2-backend, feat/w1-s4a-c1-inventory, parent 37700d521f841693e420cc3416ab788293053f95. F1–F5 manifest 33fe82a99c15e9071353b16d536573d7a739851aa7b92e7e321c480c2452a098 before lifecycle-only redaction and this disposition. A preliminary classifier hit on shell wording in F4 prompted rewording. The freeze guard detected the edit and I restarted all repetitions.
+- Used Git status including ignored files, unstaged and cached diff inspection, complete untracked source, corrective patches, hashes and protected tree checks. RepoPrompt and Auggie unavailable. Targeted file reads confirmed F3 → F1 main → source and both snapshots → raw encoding → private publication or verification. No service, tenant, dependency manifest or schema changed.
+- Three runs each passed python -m pytest -q tests/dev/test_c1_inventory.py (41), tests/planning/ tests/dev/ (166), npm --prefix infra/pm2 run lint and run verify (99). Security with default SIGHUP passed 1461. Six §9 ops modules passed 845 using the recorded isolated import path. Campaign ledger comparison and validation passed. Two real manifests matched and verified, 10 runbook cases passed and 59/59 matched the private appendix. Removed both scratch manifests and their empty directories.
+- R2 packet 00f48ce5d6464bcf99af8ca6fcb9099e853df5604c8b88f05de3a99356e1a73c. Fresh read-only Tier 1 openai-codex/gpt-6.2-sol max using g2-check and Tier 2 openai-codex/gpt-6.2-astra high after renewed isolated Claude status loggedIn false and authMethod none. One fallback attempt, same family as author. Both exited 0, effort verified, normal stop and settled, no abort, errors or tool calls. Both covered contract, adversarial and merged wiring lenses on the fix delta and callers. Static inspection only. No specialist selected. Neither confirmed all contract corrections.
+
+### Findings
+- CRITICAL and HIGH — None open from R1 or newly reported in R2. Review confirmed the observed inode, read-drift, disclosure and ambient Git cases were corrected under trusted operator custody.
+- MEDIUM, Tier 1 M1 and Tier 2 cleanup LOW — Accepted, unresolved. F1 lines 100–111 can signal a group after reaping its leader on nonzero exit. A simulated lifecycle showed wait, signal, wait. No actual PID reuse was attempted. Keep identity pinned until cleanup and assert no signal after reap.
+- MEDIUM, Tier 1 M2 and Tier 2 framing LOW — Accepted, unresolved. F1 lines 353–361 split newline-containing metadata paths. Resolution exceptions may escape redaction. A synthetic embedded newline returned GIT_FAILURE. Query each path separately, remove only the record terminator and test resolution failures with synthetic markers.
+- MEDIUM, Tier 1 M3 and Tier 2 classification — Accepted, unresolved. F1 lines 219–244 and 257–309. Injected link denial gave UNSAFE_PATH instead of IO_FAILURE. A locked directory with a complete result gave UNSAFE_PATH instead of EXISTS. Separate custody, contention, publication and readback errors. Test both cases and same-size readback failure.
+- MEDIUM, Tier 1 M4 — Accepted, unresolved. F1 lines 100–103 and 128–139 treat quiet HEAD status 1 like the missing pin. Distinguish the missing-source probe and test unavailable HEAD after successful pin resolution.
+- MEDIUM, Tier 2 provenance — Accepted, unresolved. F3 lines 16–19. A synthetic directory ending in newline resolved to a different sibling after shell substitution. Require physical identity or reject the spelling and add a two-sibling regression.
+- MEDIUM, Tier 2 output — Accepted, unresolved. F1 lines 335–348. Help started with closed stdout returned 0 and emitted nothing. Reject an absent output stream and test both help and normal modes.
+- MEDIUM, Tier 2 lifecycle locator — Fixed in this disposition. Removed both private scratch locators from F4.
+
+### Open Questions / Assumptions
+- The two-round review limit is reached. Local commit withheld under the owner's instruction to stop on unresolved findings. The current implementation owner retains the open corrections pending a scoped extension. No waivers or automatic extra round.
+- Operator custody and Git no-lazy-fetch capability remain prerequisites. The metadata and oversized-input tests also have other rejection paths. Isolate those assertions in the correction batch.
+
+### Recommended Tests / Validation
+- Lock the above regressions, rerun §§7 and 9 with three affected repetitions and obtain fresh independent confirmation limited to the corrections. The base scan returned 2660 blocked rows and zero errors. Staged comparison and all four post-commit checks remain pending.
+
+### Rollout Notes
+- Retain this uncommitted worktree. Archive and deletion hold active. No remote delivery or operations. Primary status matched the read-only baseline. Existing acceptance evidence and both fallback tags remain untouched.
+
+## Owner-authorized R3 · corrective scope
+
+The owner explicitly authorized one R3 correction and scoped independent confirmation round before local commit and four security gates. The retained five files, the clean index, primary status and SSH main at 37700d521f841693e420cc3416ab788293053f95 matched at pickup. Current session retains implementation and test ownership. The six R2 findings govern this batch. Reserve the group identity through cleanup, separate the exact pin from HEAD errors, preserve metadata path bytes and reject resolution failures quietly, distinguish custody from publication failures, validate physical checkout identity and reject absent output before any write. Preserve prior tests and add independent checks for the size and metadata guards. No wider scope.
+
+### R3 implementation and RED evidence
+
+All 14 new cases failed on the retained R2 implementation with the §5 interpreter and suite. The selector joined reaped_group, missing_head, metadata_framing, metadata_binding, operation_failure, existing_during_lock, trailing_newline and absent_stdout with pytest -k or. The size probe now supplies matching oversized expected bytes to isolate the size limit. The metadata tests exercise both directories independently of contents.
+
+The current session changed F1–F3 and this log. Observe final child status via waitid with WNOWAIT before any failure signal and reap only afterward. Only quiet failure for the exact pinned object maps to source mismatch. Query each metadata path separately, remove its terminal LF only and contain resolution errors. Separate directory custody and lock contention from file I/O. A failed publication readback remains distinct from a verification mismatch. The runbook checks directory identity before invoking the tool. Absent standard output stops the CLI with exit 4 before dispatch.
+
+Focused GREEN passed all 14. The first complete run exposed two regressions in prior assertions. On this Mac a group with only an exited leader returned EPERM for both true and false executables. Limit that handling to the observed exited Darwin child. A missing directory name during the postcheck again returns UNSAFE_PATH. All eight related cases passed and the full suite passed 55/55. No assertions removed. Preserve the original 59-member hold and local-only authority.
+
+## Review (2026-12-24 13:53:29 +0700) - W1-S4a R3 local working tree
+
+### Reviewed
+- SubhajL/munbon2-backend on feat/w1-s4a-c1-inventory at parent 37700d521f841693e420cc3416ab788293053f95. The five-file manifest before this review entry was 50a1196178c1c17ba3ccb983eb89b4e1ec21e7264b12758349e603dd679252ee. Compared the prior retained file hashes, corrective patches, untracked and ignored paths, index tree, current caller and all affected assertions. RepoPrompt and Auggie unavailable. Targeted reads covered F1–F5 and the §4 operator contract.
+- Python 3.13.1 passed three consecutive runs of python -m pytest -q tests/dev/test_c1_inventory.py (55 each), planning and dev (180 each), and PM2 lint and verify (99 tests each). Python security with default SIGHUP passed 1461 and the six operations modules passed 845 with the R1 isolated dependencies. Ledger comparison and validation passed. Both real CLI runs produced identical private manifests and verified successfully. The independent Git oracle, 11 runbook tests and 59-member appendix check passed. Both generated results and empty directories were removed. The fresh base scanner returned 1 with 2660 blocked rows and zero errors, identical to the previous base report.
+- Owner-authorized scoped confirmation used packet d524f608067a79334e0413bcdaf217c2fe6d311391041a3756ff6653e5033cf4. Fresh read-only Tier 1 g2-check substitute openai-codex/gpt-6.2-sol max and Tier 2 openai-codex/gpt-6.2-astra high each exited 0, normal stop, settled without abort, no tool calls or errors. Confirmed actual effort. Isolated Claude subscription status returned loggedIn false and authMethod none. One subscription fallback, shared OpenAI family with the current session. Both completed all three static lenses for all six corrections. Neither certified the whole candidate. No separate specialist selected.
+
+### Findings
+- CRITICAL and HIGH — No new findings. Prior R2 metadata framing, HEAD classification, checkout identity and absent stdout findings confirmed fixed. On the designated runtime, the original R2 signal ordering, link denial, lock contention and publication readback regressions also passed. The following remaining issues prevent full confirmation.
+- MEDIUM, Tier 1 runtime compatibility — Accepted, blocking. F1 lines 101–134 call os.waitid without checking availability. On local macOS Python 3.11.12, the documented minimum, the command returned GIT_FAILURE and exit 4 on the same repository that passed with 3.13.1 and 3.13.5. The exception chain confirmed missing waitid followed by a permission error during cleanup. No raw traceback was observed in that run. Successful cleanup could expose the original AttributeError. Retain Python 3.11 support and identity-safe cleanup, then prove redacted behavior on missing capabilities.
+- MEDIUM, Tier 2 inherited disposition — Accepted as a portability concern for the process-lifecycle correction. F1 lines 91–132 assume a waitable child on early timeout or overrun. An isolated local child inherited ignored SIGCHLD and remained waitable on the tested Mac. The possible auto-reap and group ID reuse on other runtimes was not reproduced. Do not signal any unrelated process to test this. Establish the prerequisite before spawning and cover the ignored disposition in a controlled child.
+- MEDIUM, both tiers on verifier lookup — Confirmed behavior. F1 lines 271–284 and 325–350 reject a mode 000 result with IO_FAILURE when opening fails. Synthetic file remained unchanged. FN6 requires fail-closed behavior and the original tests allow either category. The previous UNSAFE_PATH distinction for demonstrably unsafe or missing names is worth preserving separately from permission errors during link, read or write operations. Add independent lookup and re-stat cases.
+
+### Open Questions / Assumptions
+- R3 was the last authorized confirmation round. The current-session owner retains the candidate and these findings. Do not lower the Python minimum, waive compatibility or infer another correction round. No staging or commit while compatibility is unresolved.
+
+### Recommended Tests / Validation
+- Verify the command under both 3.11 and 3.13, including the wait capability and signal cases, no group signals after reap, missing and unreadable verifier inputs, no changes to existing results and no raw diagnostic leakage. Retain the full §7 replay and §9 repetition and review requirements.
+
+### Rollout Notes
+- Keep the linked feature worktree, private evidence and original assets. No remote delivery, activation, archive or deletion. Staged scan, local commit and all four post-commit security checks remain pending.
+
+## Owner-authorized R4 · compatibility and verification
+
+The owner approved one scoped R4 correction and independent confirmation round, preserving Python 3.11, through local commit and four security gates on clearance. All five retained hashes, the primary status inventory, the active log and SSH main matched. The current session owns all edits. Preserve all prior assertions and protected paths.
+
+Lock three corrections. Observe exit without reaping on macOS with a kqueue process event when waitid is unavailable. Require a supported wait strategy and normal SIGCHLD handling before spawn. Retain bounded cleanup and explicit child ownership. Classify missing and observably unsafe verifier names as UNSAFE_PATH, preserve real I/O failures, keep descriptor checks through the read and preserve all publication behavior. No runtime, external delivery or operational expansion.
+
+### R4 acceptance and implementation
+
+Python 3.11.12 and 3.13.1 each produced seven expected failures and two passing controls using the focused pytest selector wait_capabilities or ignored_sigchld or exit_before_registration or lookup_classification. The absent waitid and ignored disposition cases exposed the process assumptions. Missing verifier names and a mode 000 input were misclassified. A private in-memory mutation changing real file I/O errors to unsafe-path failures broke both controls as expected.
+
+The current session implemented the two wait strategies in F1. The CLI requires default SIGCHLD and a supported strategy before spawning Git. Observe exit without releasing the PID, handle a pre-registration exit on Darwin, clean up the dedicated group before reaping, and preserve the actual exit status. On the kqueue path the exit event does not carry a reliable status, so group cleanup precedes status retrieval for every command. The verifier checks non-followed name metadata and then confirms the opened descriptor identity and privacy through comparison. F3 explains prerequisites. F2 retains all earlier cases.
+
+Both interpreters passed 16 targeted cases including timeout, status and drift and all 64 focused tests. The Python 3.11 environment is private scratch. No change to package manifests, primary settings or the operational runtime.
+
+
+## Review (2026-12-24 15:15:33 +0700) - W1-S4a R4 local working tree
+
+### Reviewed
+- SubhajL/munbon2-backend on feat/w1-s4a-c1-inventory at parent 37700d521f841693e420cc3416ab788293053f95. Five-file candidate manifest before this review entry was f6fdf1cb07b48cf63a5b6f7a51d32f082c8ae0439c9af248eff46612de8cfa7e (F1–F5, all mode 100644). All five file hashes matched the frozen R4 manifest and the working-tree status matched the pre-review snapshot.
+- Verification on Python 3.11.12 (private scratch venv) passed 64/64 focused tests, dual real manifest replay with independent Git oracle (11/11) and 59/59 private appendix metadata match, and standalone inherited ignored SIGCHLD check returning exit 4 GIT_FAILURE with empty stderr. Verification on Python 3.13.1 passed three consecutive runs of tests/dev/test_c1_inventory.py (64/64 each), tests/planning/ tests/dev/ (189/189 each), npm --prefix infra/pm2 run lint (exit 0 each), and npm --prefix infra/pm2 run verify (10 suites / 99 tests each); dual real manifest replay with independent oracle (11/11) and 59/59 appendix match; standalone inherited ignored SIGCHLD check (exit 4 GIT_FAILURE, empty stderr); tests/security/ with default SIGHUP (1461/1461); six ops modules with isolated PYTHONPATH (845/845); campaign ledger comparison and validation (PASS campaign_ledger); and base secret scan at 37700d521f841693e420cc3416ab788293053f95 (exit 1, 2660 blocked rows, 0 errors). Runtime verification covers Darwin only; Linux is not runtime-qualified by this evidence.
+- Scoped R4 independent confirmation used packet 025fd34a8cae9a2d48741054aeddf1dbd7eaf4247632a95b72bacdc936e15678. Fresh read-only Tier 1 (g2-check substitute) openai-codex/gpt-6.2-sol at max effort and Tier 2 openai-codex/gpt-6.2-astra at high effort each exited 0, stopped normally, settled with aborted=False, and reported zero tool errors. Isolated Claude Code status returned loggedIn=false and authMethod=none, triggering the single OpenAI subscription fallback; both reviewers share the OpenAI family with the Codex author (assurance limit noted; final disposition recorded in the Antigravity Gemini session). Both completed static inspection across contract, adversarial security/provenance, and combined wiring lenses for the three R3 corrections and their direct callers. Primary-owned runtime evidence was not independently re-executed by the reviewers.
+
+### Findings
+- CRITICAL, HIGH, and MEDIUM — None open. Both tiers confirmed all three R3 MEDIUM findings fixed within the stated standalone Darwin scope:
+  1. Python 3.11 wait compatibility (tools/dev/c1_inventory.py:74-123,148-185; tests/dev/test_c1_inventory.py:828-839,860-875).
+  2. Inherited SIGCHLD disposition refused before Popen (tools/dev/c1_inventory.py:74-76,139-179; tests/dev/test_c1_inventory.py:842-857).
+  3. Verifier lookup UNSAFE_PATH vs IO_FAILURE classification (tools/dev/c1_inventory.py:322-347,387-421; tests/dev/test_c1_inventory.py:878-921).
+- LOW (both tiers) — Publication post-link readback diagnostic changed. `publish_private` calls shared `_verify_at` (`tools/dev/c1_inventory.py:384,388-396`), so a manifest disappearing between directory listing and open now returns `UNSAFE_PATH` (exit 4) instead of R3's `IO_FAILURE` (exit 4). **Disposition: Noted, non-blocking.** Verified against source: both paths fail closed with exit 4, never overwrite an existing file, and loss of a newly linked file in an exclusive 0700 directory reflects custody loss. Left unchanged to preserve the frozen R4 candidate; optional follow-up if exact R3 diagnostic parity and a publisher-specific fault test are later desired.
+- LOW (Tier 1) — `test_c1_process_exit_before_registration` (`tests/dev/test_c1_inventory.py:860-875`) relies on a post-EOF delay rather than deterministically forcing kqueue `EV_ERROR`/`ESRCH`. **Disposition: Noted, non-blocking.** Primary separately observed `ESRCH` on Darwin Python 3.11; optional future test hardening.
+- LOW (Tier 2) — `docs/operations/C1_ARCHIVE_HOLD.md:9` describes helper cleanup without qualifying that known-successful `waitid` exits skip group signaling (`tools/dev/c1_inventory.py:97-99,174-179`) and refers to launcher `SIGCHLD` handling rather than the disposition visible to the CLI. **Disposition: Noted, non-blocking.** Optional future doc wording polish.
+
+### Open Questions / Assumptions
+- Trusted local operator, trusted standalone Git supporting `--no-lazy-fetch`, exclusive 0700 private temporary directories, and no competing child reaper or external mutation between syscalls remain prerequisites.
+- Linux runtime qualification is not established by the Darwin test runs.
+- Shared OpenAI model family between Codex author and both R4 reviewers is recorded as an assurance limit.
+
+### Recommended Tests / Validation
+- R4 clears local commit under the owner-authorized R4 scope. Proceed with staging F1–F5, staged whitespace check, base-pinned index secret scan and freeze verification, local Conventional Commit, and all four post-commit base-pinned security gates (diff pull_request, diff push, full-tree pull_request, and range scan).
+- Optional non-blocking follow-ups: publisher-specific readback fault test / diagnostic parity, deterministic kqueue `ESRCH` unit test, and runbook paragraph precision.
+
+### Rollout Notes
+- Offline inventory and manifest-verification tool only. The 59-member (25,657,354-byte) Track C1 archive and deletion hold remains active.
+- Dirty primary checkout at dab16304768fa9fd1e9ff8fea461886b6ea1488f, August Coding Log pointer, prior W1-S3 log, both fallback tags, and exact-SHA LOCAL-RC-1/P06-L evidence remain untouched.
+- Stop after local commit and the four security gates. No push, PR, merge, tag, cloud operation, database access, asset deletion, or deployment is authorized.
+
+
+## Review (2026-12-24 16:26:03 +0700) - W1-S4a LOW follow-ups
+
+### Reviewed
+- Owner requested Option 2 (address the three R4 non-blocking LOW follow-ups) then Option 1 (push branch and open PR; stop before admin merge).
+- Base commit on branch feat/w1-s4a-c1-inventory: 2dd32281b556646a3058bc5a1e0c628796dcf7ea (parent 37700d521f841693e420cc3416ab788293053f95). Modified files: F1 tools/dev/c1_inventory.py (sha256 20e7997b3a213abc6328d0e6970b6d31d8b1839ceb7afc89893c5821d136856a), F2 tests/dev/test_c1_inventory.py (sha256 e279b4ef47fb922623e1a6da0b5d95eb0d50323d2cfbbeeefe72787e64440b49), F3 docs/operations/C1_ARCHIVE_HOLD.md (sha256 8a566b0a74efed026a15b3f9ae8a880c8efa3a750625c847e07d18d016aa30eb), and this log (F4). F5 .codex/coding-log.current unchanged.
+- RED proof (both Python 3.13.1 and 3.11.12): `test_c1_publish_readback_faults[open-missing]` and `[restat-missing]` failed with `UNSAFE_PATH` instead of `IO_FAILURE` (2 failed, 3 passed, 64 deselected).
+- Verification before R1 review (unchanged production F1 and runbook F3 bytes): Python 3.11.12 passed 69/69 focused tests and dual real manifest replay (11/11, 59 files / 25,657,354 bytes). Python 3.13.1 passed dual real manifest replay (11/11), 3 consecutive runs each of tests/dev/test_c1_inventory.py (69/69), tests/planning/ tests/dev/ (194/194), npm --prefix infra/pm2 run lint (exit 0), and npm --prefix infra/pm2 run verify (10 suites / 99 tests), plus tests/security/ with default SIGHUP (1,461/1,461), 6 ops modules with isolated PYTHONPATH (845/845), and campaign ledger validation (PASS campaign_ledger). After removing a trailing EOF blank line in F2, `git diff --check` passed and focused suite passed 69/69 on both 3.13.1 and 3.11.12.
+- Verification after R1 test-tightening batch (F1 and F3 byte-identical): `git diff --check` passed; Python 3.13.1 passed 72/72 focused tests; Python 3.11.12 passed 72/72 focused tests; 6/6 in-memory mutation probes failed as intended (`named-missing`, `open-missing`, `open-error-missing`, `after-open-missing`, `restat-missing`, `lookup-error-return`, all `rc=1`). Runtime verification remains Darwin only; Linux is not runtime-qualified.
+- Fresh read-only `g2-agy-qcheck` R1 reviewers (same Gemini family as session implementer; distinct frontier model for Tier 2, static review only):
+  - Tier 1 (`g2-agy-check`, research subagent, Model `pro`): 0 CRITICAL, 0 HIGH, 1 MEDIUM, 2 LOW (all test-assertion tightening; F1 and F3 clean).
+  - Tier 2 (research subagent, Model `Gemini Carbon (High)` / `gemini-4-carbon-high`): PASS, 0 CRITICAL, 0 HIGH, 0 MEDIUM, 1 non-blocking LOW (shared with Tier 1: covering all five `missing=missing` sites in `test_c1_publish_readback_faults`).
+- Scoped R2 confirmation (Tier 1 research subagent, Model `pro`, fixed test delta only; F1 and F3 byte-identical): **No findings** — all 3 R1 findings (and Tier 2's shared LOW) resolved; zero new defects.
+
+### Changes Made
+- F1 `tools/dev/c1_inventory.py:329-418`: Added keyword `missing: str = "UNSAFE_PATH"` to `_named_file`, `_check_file`, and `_verify_at`; passed `missing="IO_FAILURE"` only from `publish_private`'s post-link readback (`:384`). Kept `errno.ELOOP` checked strictly before missing-name errors so symlinks stay `UNSAFE_PATH`, kept valid-file `PermissionError` as `IO_FAILURE`, and kept `verify_private` and pre-readback custody checks at default `UNSAFE_PATH`.
+- F2 `tests/dev/test_c1_inventory.py:924-1104`: Added `test_c1_publish_readback_faults` (7 cases pinning all 5 `missing=missing` sites in `_verify_at` plus `open-eloop` and `valid-denied`) and `test_c1_process_kqueue_esrch_registration` (deterministic `EV_ERROR`/`ESRCH`, `ProcessLookupError`, and `EINVAL` cases asserting `maxevents`, bounded `timeout`, `SIGKILL`, `kqueue.close()`, `signal`-before-reap ordering on all 6 calls, and `wait()` status propagation including `SOURCE_MISMATCH`).
+- F3 `docs/operations/C1_ARCHIVE_HOLD.md:9`: Clarified that the CLI checks the `SIGCHLD` disposition visible to the CLI (noting a parent's caught handler normally resets across `exec`) and qualified that group signaling occurs on timeout, overrun, nonzero exit, or unobserved exit status (skipped on a known-successful `waitid` exit).
+
+### Findings
+- R1 Tier 1 [MEDIUM] — `test_c1_process_kqueue_esrch_registration` did not assert signal-before-reap ordering on `SOURCE_MISMATCH` and `ProcessLookupError` calls. **Disposition: Fixed** (`assert_signal_before_reap()` now runs after all 6 calls; verified by `lookup-error-return` mutation probe and R2 confirm).
+- R1 Tier 1 [LOW] / Tier 2 [LOW] — `test_c1_publish_readback_faults` did not individually pin `named-missing`, `open-error-missing`, and `restat-missing` (`after`). **Disposition: Fixed** (expanded to 7 cases covering all 5 `missing=missing` sites; verified by 5 mutation probes and R2 confirm).
+- R1 Tier 1 [LOW] — Minor stub-assertion tightening (`maxevents`, `timeout`, `SIGKILL`, `close()`). **Disposition: Fixed** (asserted inline and confirmed in R2).
+- R2 — **No findings.**
+
+### Open Questions / Assumptions
+- Shared Gemini model family between session implementer (Neon) and independent reviewers (`pro` / `Gemini Carbon (High)`) is recorded per `g2-agy-qcheck` policy.
+- Same trusted-local, standalone Git (`--no-lazy-fetch`), exclusive mode-0700 directory, and Darwin-only runtime limits apply as in R4.
+
+### Recommended Tests / Validation
+- Stage F1–F4, run `git diff --cached --check`, base-pinned index secret scan against `37700d521f841693e420cc3416ab788293053f95`, commit, and run all four post-commit base-pinned security gates (`diff pull_request`, `diff push`, `full-tree pull_request`, `range` scan).
+
+### Rollout Notes
+- Push `feat/w1-s4a-c1-inventory` over SSH and open a PR against `main`. Stop before admin merge pending explicit owner authorization on the exact head SHA.
+- Offline tool only; 59-member (25,657,354-byte) Track C1 archive and deletion hold remains active. Primary checkout, both fallback tags, and exact-SHA LOCAL-RC-1/P06-L evidence remain untouched.
