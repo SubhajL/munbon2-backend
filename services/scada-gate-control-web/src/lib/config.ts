@@ -1,13 +1,14 @@
 /**
- * Public (browser-visible) client config. Server-only config (the upstream auth
- * service URL, cookie name) lives in `auth-proxy.ts` so it is never bundled into
- * client code.
+ * Public (browser-visible) client config. Server-only upstream origins and the
+ * operator-command kill switch live exclusively in `*-proxy.ts` modules and
+ * App Router handlers so they are never bundled into client code.
  */
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3030";
 
 /**
- * Dev-only escape hatch: when set, the app skips the login flow and uses this
- * token as the Bearer for SCADA calls. Never set in production.
+ * Dev-only escape hatch: when set outside production, the app skips the login
+ * flow and uses this token as the Bearer for SCADA calls. Disabled in production.
  */
-export const DEV_TOKEN = process.env.NEXT_PUBLIC_DEV_TOKEN || undefined;
+export const DEV_TOKEN =
+  process.env.NODE_ENV === "production"
+    ? undefined
+    : process.env.NEXT_PUBLIC_DEV_TOKEN || undefined;

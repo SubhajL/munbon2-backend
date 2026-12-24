@@ -1640,6 +1640,8 @@ def validate_go_read_runtime_environment(
             or gate_web["SCADA_GATE_CONTROL_URL"] != "http://127.0.0.1:3030"
             or gate_web.get("NEXT_PUBLIC_DEV_TOKEN") not in (None, "")
             or gate_web.get("NEXT_PUBLIC_API_BASE_URL") not in (None, "")
+            or gate_web.get("SCADA_WEB_ALLOW_OPERATOR_COMMANDS")
+            not in (None, "", "false")
         ):
             raise ValueError
         return {
@@ -3652,6 +3654,7 @@ def _go_read_runtime_environments(
         "SCADA_GATE_CONTROL_URL": "http://127.0.0.1:3030",
         "NEXT_PUBLIC_DEV_TOKEN": "",
         "NEXT_PUBLIC_API_BASE_URL": "",
+        "SCADA_WEB_ALLOW_OPERATOR_COMMANDS": "false",
     }
     projection = validate_go_read_runtime_environment(scada, gate_web)
     return scada, gate_web, projection

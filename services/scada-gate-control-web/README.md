@@ -8,9 +8,12 @@ HMI styling from a Stitch-generated "Industrial SCADA Interface" design system.
 ## Status (sliced)
 
 - [x] Slice 4 — Screen 1 Main Map: full-screen MapLibre map, floating system
-      status panel (online/stale/offline summary), gate markers coloured by
-      status, click-to-open popup with decoded Gate_Level/Door_SW/Horn + a
-      "ดูรายละเอียด / ควบคุม" button. Polls `/api/sites` (+ gate status) every 3s.
+      status panel (online/stale/offline summary + multi-gate list with direct
+      control links), gate markers coloured by status (`site.coords` with
+      `GATE_COORDS` fallback), click-to-open popup (or docked card when a gate
+      has no coordinates) with decoded Gate_Level/Door_SW/Horn + a
+      "ดูรายละเอียด / ควบคุม" button. Polls same-origin `/api/scada/sites` (+
+      `/api/scada/gates/:id/status`) every 3s.
 - [x] Slice 5 — Screen 2 Gate Detail / Control (`/gates/[id]`): header with
       back + connection badge + last-updated, framed gate illustration with 4
       level sensors (current ON/green, click/right-click an OFF level to
@@ -24,7 +27,8 @@ HMI styling from a Stitch-generated "Industrial SCADA Interface" design system.
       guard (redirects unauthenticated users with `?next=`), account badge with
       role + log out, silent refresh on mount and on a 401 (coalesced so
       concurrent pollers can't double-spend the rotating refresh token). The
-      `NEXT_PUBLIC_DEV_TOKEN` escape hatch still bypasses login for local dev.
+      `NEXT_PUBLIC_DEV_TOKEN` escape hatch bypasses login only outside
+      production (`NODE_ENV !== "production"`).
 - [x] PR 7.1b — the exact plan/version screen shows Scheduler authority
       applicability, release/capability evidence, receipt coverage, scope, and
       the grant event ledger. Admin-only lifecycle/grant controls require exact
@@ -43,20 +47,37 @@ npm run build
 
 ## Configuration (env)
 
-| Var                        | Default                 | Scope      | Meaning                                                                         |
-| -------------------------- | ----------------------- | ---------- | ------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:3030` | client     | legacy command-capable screens' direct scada-gate-control base URL              |
-| `AUTH_SERVICE_URL`         | `http://localhost:3001` | **server** | `services/auth` base URL the auth BFF proxies to (never exposed to the browser) |
-| `SCHEDULER_URL`            | `http://localhost:3021` | **server** | Scheduler base URL for authority applicability and lifecycle/grant mutations    |
-| `SCADA_GATE_CONTROL_URL`   | `http://localhost:3030` | **server** | SCADA base URL for health, capability, and the GET-only gate-status proxy       |
-| `NEXT_PUBLIC_DEV_TOKEN`    | —                       | client     | dev-only JWT (Bearer); when set, skips the login flow entirely                  |
+| Var                                 | Default                 | Scope      | Meaning                                                                                     |
+| ----------------------------------- | ----------------------- | ---------- | ------------------------------------------------------------------------------------------- |
+| `AUTH_SERVICE_URL`                  | `http://localhost:3001` | **server** | `services/auth` base URL the auth BFF proxies to (never exposed to the browser)             |
+| `SCHEDULER_URL`                     | `http://localhost:3021` | **server** | Scheduler base URL for authority applicability and lifecycle/grant mutations                |
+| `SCADA_GATE_CONTROL_URL`            | `http://localhost:3030` | **server** | SCADA base URL for health, capability, and the same-origin `/api/scada/*` / read-only proxy |
+| `SCADA_WEB_ALLOW_OPERATOR_COMMANDS` | `false`                 | **server** | Default-deny kill switch; only exact `"true"` enables operator command POST proxies         |
+| `NEXT_PUBLIC_DEV_TOKEN`             | —                       | client     | dev-only JWT (Bearer); ignored when `NODE_ENV === "production"`                             |
 
-The three server URLs are used only by App Router handlers; do not give them a
-`NEXT_PUBLIC_` prefix. All must be host-only HTTP(S) origins.
+All server env vars are used only by App Router handlers; do not give them a
+`NEXT_PUBLIC_` prefix. Server URLs must be host-only HTTP(S) origins.
 
-`/read-only/gates/[id]` uses the same-origin
-`/api/read-only/gates/[id]/status` GET proxy and never uses the public direct
-SCADA URL.
+All browser SCADA traffic goes through same-origin `/api/scada/*` route
+handlers (`GET /api/scada/sites`, `GET /api/scada/gates/:id/status`,
+`POST /api/scada/gates/:id/command-level`, `POST /api/scada/gates/:id/horn`).
+Operator command POST routes require a syntactically valid Bearer header, validate
+`gateId`, require `SCADA_WEB_ALLOW_OPERATOR_COMMANDS === "true"`, check the JSON
+media type, enforce a 2048-byte body cap and five-second body-read deadline,
+and validate the exact primitive schema. The upstream SCADA service verifies the
+JWT and command permissions. `/read-only/gates/[id]` continues to use the GET-only
+`/api/read-only/gates/[id]/status` proxy.
+
+Before level confirmation, the operator screen requires matching gate status
+and displays the configured registers. An ambiguous response or a structured
+execution error may represent a command that took effect in whole or in part.
+The web UI keeps that gate locked during pending and uncertain commands, even
+when navigating between gate views in the same running browser tab. A successful
+matching status read started after the failure and an explicit operator
+acknowledgement are required before another command for that gate. Other gates
+retain independent command state. A command POST is retried once after token
+refresh only when the first 401 response establishes a pre-write authentication
+denial. An ambiguous response requires the uncertainty recovery flow.
 
 ## Notes
 
@@ -64,7 +85,8 @@ SCADA URL.
   real Waste Way lat/lng (and other Phase-2 gates) when RID provides them.
 - Sign in at `/login` with a `services/auth` account; protected screens redirect
   there when unauthenticated. For local dev without the auth service running, set
-  `NEXT_PUBLIC_DEV_TOKEN` to a valid access token to bypass login.
+  `NEXT_PUBLIC_DEV_TOKEN` (ignored in production builds) to a valid access token
+  to bypass login.
 - The refresh token lives only in the same-origin httpOnly `sgc_refresh` cookie
   (scoped to `/api/auth`); the access token is held in memory and refreshed
   silently. Run `services/auth` (port 3001) alongside this app for the real flow.

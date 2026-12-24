@@ -1,8 +1,29 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useParams } from "next/navigation";
-import { createApiClient, type CommandResult, type GateLevel } from "@/lib/api";
+import {
+  ApiError,
+  createApiClient,
+  type CommandResult,
+  type GateLevel,
+  type GateStatus,
+} from "@/lib/api";
+import { validateGateId } from "@/lib/gates";
+import {
+  acknowledgeGateCommand,
+  beginGateCommand,
+  getGateCommand,
+  settleGateCommand,
+  startGateStatusRead,
+  subscribeGateCommands,
+} from "@/lib/gate-command-interlock";
 import { usePolling } from "@/hooks/usePolling";
 import { canCommand as canCommandRole } from "@/lib/role";
 import { useAuth } from "@/components/AuthProvider";
@@ -11,7 +32,6 @@ import { GateDetailHeader } from "@/components/GateDetailHeader";
 import { LevelSensors } from "@/components/LevelSensors";
 import { SidePanel } from "@/components/SidePanel";
 import { ConfirmCommandModal } from "@/components/ConfirmCommandModal";
-import { API_BASE } from "@/lib/config";
 
 const POLL_MS = 3000;
 
@@ -26,62 +46,154 @@ function resultMessage(result: CommandResult): string {
   return `ผิดพลาด (error): ${result.error}`;
 }
 
+function registerEvidence(status: GateStatus): string {
+  return status.registers
+    ? `configured:${status.registers.opGate}:${status.registers.gateCf}`
+    : "legacy";
+}
+
 export default function GateDetailPage() {
+  const params = useParams<{ id: string }>();
+  let gateId: string | null = null;
+  try {
+    gateId = validateGateId(decodeURIComponent(params.id));
+  } catch {
+    gateId = null;
+  }
   return (
     <RequireAuth>
-      <GateDetailContent />
+      {gateId ? (
+        <GateDetailContent key={gateId} gateId={gateId} />
+      ) : (
+        <main role="alert">Invalid gate ID</main>
+      )}
     </RequireAuth>
   );
 }
 
-function GateDetailContent() {
-  const params = useParams<{ id: string }>();
-  const gateId = params.id;
+function GateDetailContent({ gateId }: { gateId: string }) {
   const { session, getToken, refresh } = useAuth();
   const client = useMemo(
-    () =>
-      createApiClient({ baseUrl: API_BASE, getToken, onUnauthorized: refresh }),
+    () => createApiClient({ getToken, onUnauthorized: refresh }),
     [getToken, refresh],
   );
-  const mayCommand = canCommandRole(session?.user.role ?? "viewer");
+  const hasRole = canCommandRole(session?.user.role ?? "viewer");
 
-  const statusPoll = usePolling(() => client.getGateStatus(gateId), POLL_MS);
-  const status = statusPoll.data;
-  const gateName = status?.name ?? "Waste Way";
+  const commandState = useSyncExternalStore(
+    subscribeGateCommands,
+    useCallback(() => getGateCommand(gateId), [gateId]),
+    () => null,
+  );
+  const latestCompletedRequest = useRef(0);
+  const latestStatus = useRef<GateStatus | null>(null);
+  const latestReadFailed = useRef(false);
+  const statusPoll = usePolling(
+    async () => {
+      const request = startGateStatusRead();
+      try {
+        const data = await client.getGateStatus(gateId);
+        if (request > latestCompletedRequest.current) {
+          latestCompletedRequest.current = request;
+          latestStatus.current = data;
+          latestReadFailed.current = false;
+        }
+        return { data, request };
+      } catch (error) {
+        if (request > latestCompletedRequest.current) {
+          latestCompletedRequest.current = request;
+          latestReadFailed.current = true;
+        }
+        throw error;
+      }
+    },
+    POLL_MS,
+    true,
+    gateId,
+  );
+  const status =
+    statusPoll.data?.data.id === gateId ? statusPoll.data.data : null;
+  const currentStatus = statusPoll.error ? null : status;
+  const gateName = status?.name ?? gateId;
   const currentLevel = (status?.gateLevel.value?.level ??
     null) as GateLevel | null;
-
-  const [selectedLevel, setSelectedLevel] = useState<GateLevel | null>(null);
-  const [commandPending, setCommandPending] = useState(false);
-  const [hornPending, setHornPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const unknownOutcome =
+    commandState?.status === "uncertain" ? commandState : null;
+  const commandPending =
+    commandState?.status === "pending" && commandState.kind === "level";
+  const hornPending =
+    commandState?.status === "pending" && commandState.kind === "horn";
+  const mayCommand = hasRole && currentStatus !== null && commandState === null;
+  const mayAcknowledge =
+    hasRole &&
+    unknownOutcome !== null &&
+    currentStatus !== null &&
+    statusPoll.data !== null &&
+    statusPoll.data.request > unknownOutcome.statusReadWatermark &&
+    currentStatus.connection === "ok";
+  const registers = currentStatus?.registers;
+  const evidenceKey =
+    !currentStatus || !hasRole
+      ? "unavailable"
+      : registerEvidence(currentStatus);
 
-  async function confirmLevel() {
-    if (selectedLevel === null) return;
-    setCommandPending(true);
+  function hasCurrentCommandEvidence(): boolean {
+    const latest = latestStatus.current;
+    return (
+      mayCommand &&
+      !latestReadFailed.current &&
+      latest?.id === gateId &&
+      registerEvidence(latest) === evidenceKey
+    );
+  }
+
+  async function executeCommand(
+    kind: "level" | "horn",
+    send: () => Promise<CommandResult>,
+  ): Promise<void> {
+    if (!hasCurrentCommandEvidence()) return;
+    const attemptId = beginGateCommand(gateId, kind);
+    if (!attemptId) return;
     try {
-      setMessage(
-        resultMessage(await client.commandLevel(gateId, selectedLevel, true)),
-      );
+      const result = await send();
+      if (result.status === "error") {
+        if (
+          settleGateCommand(gateId, attemptId, {
+            status: "uncertain",
+            diagnostic: result.error,
+          })
+        ) {
+          setMessage(null);
+        }
+      } else if (settleGateCommand(gateId, attemptId, { status: "known" })) {
+        setMessage(resultMessage(result));
+      }
     } catch (error) {
-      setMessage(`ผิดพลาด (error): ${(error as Error).message}`);
-    } finally {
-      setCommandPending(false);
-      setSelectedLevel(null);
+      if (error instanceof ApiError && error.knownCommandDenial) {
+        if (settleGateCommand(gateId, attemptId, { status: "known" })) {
+          setMessage(`ผิดพลาด (error): ${error.message}`);
+        }
+      } else if (
+        settleGateCommand(gateId, attemptId, {
+          status: "uncertain",
+          diagnostic: null,
+        })
+      ) {
+        setMessage(null);
+      }
     }
   }
 
-  async function commandHorn(enabled: boolean) {
-    setHornPending(true);
-    try {
-      setMessage(
-        resultMessage(await client.commandHorn(gateId, enabled, true)),
-      );
-    } catch (error) {
-      setMessage(`ผิดพลาด (error): ${(error as Error).message}`);
-    } finally {
-      setHornPending(false);
-    }
+  function confirmLevel(level: GateLevel): Promise<void> {
+    return executeCommand("level", () =>
+      client.commandLevel(gateId, level, true),
+    );
+  }
+
+  function commandHorn(enabled: boolean): Promise<void> {
+    return executeCommand("horn", () =>
+      client.commandHorn(gateId, enabled, true),
+    );
   }
 
   return (
@@ -106,10 +218,14 @@ function GateDetailContent() {
             command)
           </p>
           <div className="absolute right-4 top-1/2 w-[280px] -translate-y-1/2">
-            <LevelSensors
+            <GateLevelControls
+              key={evidenceKey}
+              gateName={gateName}
               currentLevel={currentLevel}
+              registers={registers}
               canCommand={mayCommand}
-              onCommand={(level) => setSelectedLevel(level)}
+              pending={commandPending}
+              onConfirm={confirmLevel}
             />
           </div>
         </section>
@@ -131,14 +247,82 @@ function GateDetailContent() {
         </div>
       ) : null}
 
+      {unknownOutcome ? (
+        <div
+          role="alert"
+          className="absolute bottom-4 right-4 max-w-sm rounded-lg border border-border bg-surface p-4 text-sm text-fg shadow-lg"
+        >
+          <p>
+            ผลการสั่งงานไม่แน่นอน (Command outcome unknown).
+            คำสั่งอาจถูกดำเนินการแล้ว กรุณาตรวจสอบสถานะประตูน้ำก่อนยืนยัน (The
+            command may have taken effect. Check gate status before
+            acknowledging.)
+          </p>
+          {unknownOutcome.diagnostic !== null ? (
+            <p className="mt-2">{unknownOutcome.diagnostic}</p>
+          ) : null}
+          <button
+            type="button"
+            disabled={!mayAcknowledge}
+            onClick={() => {
+              if (
+                mayAcknowledge &&
+                !latestReadFailed.current &&
+                latestStatus.current === currentStatus &&
+                statusPoll.data?.request === latestCompletedRequest.current
+              ) {
+                acknowledgeGateCommand(gateId, unknownOutcome);
+              }
+            }}
+            className="mt-3 rounded-md border border-border px-3 py-2 disabled:opacity-50"
+          >
+            ตรวจสอบสถานะประตูแล้ว (I checked gate status)
+          </button>
+        </div>
+      ) : null}
+    </main>
+  );
+}
+
+function GateLevelControls({
+  gateName,
+  currentLevel,
+  registers,
+  canCommand,
+  pending,
+  onConfirm,
+}: {
+  gateName: string;
+  currentLevel: GateLevel | null;
+  registers: GateStatus["registers"];
+  canCommand: boolean;
+  pending: boolean;
+  onConfirm: (level: GateLevel) => Promise<void>;
+}) {
+  const [selectedLevel, setSelectedLevel] = useState<GateLevel | null>(null);
+  async function confirm() {
+    if (selectedLevel === null || !canCommand) return;
+    await onConfirm(selectedLevel);
+    setSelectedLevel(null);
+  }
+  return (
+    <>
+      <LevelSensors
+        currentLevel={currentLevel}
+        canCommand={canCommand}
+        onCommand={(level) => {
+          if (canCommand) setSelectedLevel(level);
+        }}
+      />
       <ConfirmCommandModal
         open={selectedLevel !== null}
         gateName={gateName}
         level={selectedLevel}
-        pending={commandPending}
-        onConfirm={confirmLevel}
+        registers={registers}
+        pending={pending || !canCommand}
+        onConfirm={confirm}
         onCancel={() => setSelectedLevel(null)}
       />
-    </main>
+    </>
   );
 }

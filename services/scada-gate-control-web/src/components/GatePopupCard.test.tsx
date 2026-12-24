@@ -69,6 +69,21 @@ describe("GatePopupCard", () => {
     expect(onDetail).toHaveBeenCalledOnce();
   });
 
+  test("uses siteName fallback when status is null and em-dash when both absent", async () => {
+    const { rerender, container } = render(
+      <GatePopupCard status={null} siteName="LMC-02" onDetail={() => {}} />,
+    );
+    expect(
+      screen.getByRole("heading", { name: "LMC-02" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Waste Way")).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+
+    rerender(<GatePopupCard status={null} onDetail={() => {}} />);
+    expect(screen.getByRole("heading", { name: "—" })).toBeInTheDocument();
+    expect(screen.queryByText("Waste Way")).not.toBeInTheDocument();
+  });
+
   test("has no accessibility violations", async () => {
     const { container } = render(
       <GatePopupCard status={status} onDetail={() => {}} />,

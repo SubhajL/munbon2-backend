@@ -8,6 +8,7 @@ export type ConfirmCommandModalProps = {
   open: boolean;
   gateName: string;
   level: GateLevel | null;
+  registers?: { readonly opGate: number; readonly gateCf: number };
   pending?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -18,11 +19,12 @@ export function ConfirmCommandModal({
   open,
   gateName,
   level,
+  registers,
   pending,
   onConfirm,
   onCancel,
 }: ConfirmCommandModalProps) {
-  const technical = level !== null ? confirmTechnical(level) : null;
+  const technical = level !== null ? confirmTechnical(level, registers) : null;
   return (
     <Dialog.Root
       open={open}

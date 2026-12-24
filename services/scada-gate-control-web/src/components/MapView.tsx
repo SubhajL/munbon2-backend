@@ -5,7 +5,11 @@ import type { ReactNode } from "react";
 import Map, { Marker, Popup } from "react-map-gl/maplibre";
 import type { StyleSpecification } from "maplibre-gl";
 import type { SiteSummary } from "@/lib/api";
-import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, GATE_COORDS } from "@/lib/gates";
+import {
+  DEFAULT_MAP_CENTER,
+  DEFAULT_MAP_ZOOM,
+  siteCoordinates,
+} from "@/lib/gates";
 import { STATUS_COLOR_VAR } from "@/lib/status";
 
 // Open-source raster basemap — no Mapbox token required.
@@ -36,7 +40,7 @@ export function MapView({
   renderPopup,
 }: MapViewProps) {
   const selected = sites.find((site) => site.id === selectedId) ?? null;
-  const selectedCoords = selected ? GATE_COORDS[selected.id] : undefined;
+  const selectedCoords = selected ? siteCoordinates(selected) : undefined;
 
   return (
     <Map
@@ -49,7 +53,7 @@ export function MapView({
       style={{ position: "absolute", inset: 0 }}
     >
       {sites.map((site) => {
-        const coords = GATE_COORDS[site.id];
+        const coords = siteCoordinates(site);
         if (!coords) return null;
         const color = STATUS_COLOR_VAR[site.markerColor];
         return (
