@@ -57,10 +57,17 @@ from .crypto import (
     parse_ed25519_private_der,
     parse_ed25519_public_der,
 )
+from .gcp_auth import (
+    DEFAULT_IMPERSONATION_LIFETIME_SECONDS,
+    DEFAULT_METADATA_BASE_URL,
+    GceMetadataTokenProvider,
+    GcloudImpersonatedTokenProvider,
+)
 from .gcs_store import (
     DEFAULT_GCS_API_BASE_URL,
     DEFAULT_UPLOAD_CHUNK_BYTES,
     MIN_UPLOAD_CHUNK_BYTES,
+    GcsObjectGovernance,
     GcsObjectStore,
     GcsStoreConfig,
     StaticTokenProvider,
@@ -87,9 +94,11 @@ from .pg_restore_check import (
 __all__ = [
     "DATABASE_ORDER",
     "DEFAULT_GCS_API_BASE_URL",
+    "DEFAULT_IMPERSONATION_LIFETIME_SECONDS",
     "DEFAULT_MAX_MEMBER_BYTES",
     "DEFAULT_MAX_PAIR_SKEW_SECONDS",
     "DEFAULT_MAX_PLAINTEXT_BYTES",
+    "DEFAULT_METADATA_BASE_URL",
     "DEFAULT_UPLOAD_CHUNK_BYTES",
     "ED25519_PKCS8_PREFIX",
     "ED25519_SIGNING_ALGORITHM",
@@ -111,6 +120,9 @@ __all__ = [
     "CryptoErrorCode",
     "DatabaseName",
     "ErrorCode",
+    "GceMetadataTokenProvider",
+    "GcloudImpersonatedTokenProvider",
+    "GcsObjectGovernance",
     "GcsObjectStore",
     "GcsStoreConfig",
     "GpgStreamCipher",

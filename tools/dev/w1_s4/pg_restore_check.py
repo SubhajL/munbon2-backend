@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 import secrets
 import selectors
-import shutil
 import stat
 import subprocess
 import time
@@ -33,7 +32,14 @@ from .backup_set import (
     validate_run_id,
 )
 from .crypto import CryptoError, GpgStreamCipher
-from .pg_capture import PgConnParams, RequiredExtension, build_pg_env, build_pg_tool_argv, terminate_and_reap
+from .pg_capture import (
+    PgConnParams,
+    RequiredExtension,
+    _is_positive_finite,
+    build_pg_env,
+    build_pg_tool_argv,
+    terminate_and_reap,
+)
 
 _DISPOSABLE_DB_RE: Final[re.Pattern[str]] = re.compile(r"^w1_s4c_restore_[a-z0-9_]{3,48}$")
 _IDENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -609,6 +615,9 @@ def verify_and_restore_pair(
     timeout_seconds: float = 300.0,
 ) -> RestoreCheckResult:
     """Authenticate receipt, stage+verify ciphertext once, then decrypt and restore into isolated targets."""
+    if not _is_positive_finite(timeout_seconds):
+        raise RestoreCheckError(RestoreErrorCode.INVALID_TARGET)
+    timeout_f = float(timeout_seconds)
     try:
         validated_run_id = validate_run_id(run_id)
     except BackupProtocolError:
@@ -623,7 +632,7 @@ def verify_and_restore_pair(
         if t.conn.dbname in seen_dbs:
             raise RestoreCheckError(RestoreErrorCode.UNSAFE_TARGET)
         seen_dbs.add(t.conn.dbname)
-        _validate_disposable_target(t, timeout_seconds=timeout_seconds)
+        _validate_disposable_target(t, timeout_seconds=timeout_f)
 
     total_start = time.monotonic()
     parent_fd, stage_dir_name, stage_dir_fd = _open_verified_staging_dir(staging_parent)
@@ -673,7 +682,7 @@ def verify_and_restore_pair(
                         f"SELECT version FROM pg_available_extension_versions WHERE name = '{target.required_extension}' "
                         f"UNION SELECT default_version FROM pg_available_extensions WHERE name = '{target.required_extension}';"
                     ),
-                    timeout_seconds=min(30.0, timeout_seconds),
+                    timeout_seconds=min(30.0, timeout_f),
                 )
                 avail_versions = {
                     ln.strip() for ln in ext_avail.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()
@@ -683,7 +692,7 @@ def verify_and_restore_pair(
                 ext_create = _run_psql(
                     target.conn,
                     f"CREATE EXTENSION {target.required_extension} VERSION '{ext_ver}';",
-                    timeout_seconds=min(30.0, timeout_seconds),
+                    timeout_seconds=min(30.0, timeout_f),
                 )
                 if ext_create.returncode != 0:
                     raise RestoreCheckError(RestoreErrorCode.EXTENSION_MISMATCH)
@@ -699,7 +708,7 @@ def verify_and_restore_pair(
                     target=target,
                     cipher=cipher,
                     recovery_homedir_source=recovery_homedir_source,
-                    timeout_seconds=timeout_seconds,
+                    timeout_seconds=timeout_f,
                 )
 
                 if target.database == "sensor_data":
@@ -767,14 +776,27 @@ def verify_and_restore_pair(
     finally:
         if staging_store is not None:
             staging_store.close_all()
+        can_rmdir = False
+        try:
+            for residual in os.listdir(stage_dir_fd):
+                try:
+                    os.unlink(residual, dir_fd=stage_dir_fd)
+                except OSError:
+                    pass
+            cur_st = os.fstat(stage_dir_fd)
+            named_st = os.stat(stage_dir_name, dir_fd=parent_fd, follow_symlinks=False)
+            can_rmdir = os.path.samestat(cur_st, named_st)
+        except OSError:
+            can_rmdir = False
         try:
             os.close(stage_dir_fd)
         except OSError:
             pass
-        try:
-            os.rmdir(stage_dir_name, dir_fd=parent_fd)
-        except OSError:
-            shutil.rmtree(staging_parent / stage_dir_name, ignore_errors=True)
+        if can_rmdir:
+            try:
+                os.rmdir(stage_dir_name, dir_fd=parent_fd)
+            except OSError:
+                pass
         try:
             os.close(parent_fd)
         except OSError:
