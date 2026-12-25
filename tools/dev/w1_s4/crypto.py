@@ -80,11 +80,17 @@ def _openssl_env() -> dict[str, str]:
     return _minimal_env({"OPENSSL_CONF": "/dev/null"})
 
 
-def _read_fd_bounded(fd: int, *, max_bytes: int, size_error: CryptoErrorCode) -> bytes:
+def _read_fd_bounded(
+    fd: int,
+    *,
+    max_bytes: int,
+    size_error: CryptoErrorCode,
+    min_bytes: int = 1,
+) -> bytes:
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode):
         raise CryptoError(CryptoErrorCode.UNSAFE_PATH)
-    if st.st_size < 1 or st.st_size > max_bytes:
+    if st.st_size < min_bytes or st.st_size > max_bytes:
         raise CryptoError(size_error)
     chunks: list[bytes] = []
     total = 0
@@ -96,6 +102,8 @@ def _read_fd_bounded(fd: int, *, max_bytes: int, size_error: CryptoErrorCode) ->
         if total > max_bytes:
             raise CryptoError(size_error)
         chunks.append(buf)
+    if total < min_bytes:
+        raise CryptoError(size_error)
     return b"".join(chunks)
 
 
@@ -244,14 +252,25 @@ def _kill_gpg_homedir(homedir: Path, *, gpgconf_bin: str = "gpgconf") -> None:
         return
 
 
-def _read_dir_file_nofollow(dir_fd: int, name: str, *, max_bytes: int) -> bytes:
+def _read_dir_file_nofollow(
+    dir_fd: int,
+    name: str,
+    *,
+    max_bytes: int,
+    min_bytes: int = 1,
+) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(name, flags, dir_fd=dir_fd)
     except OSError:
         raise CryptoError(CryptoErrorCode.UNSAFE_PATH) from None
     try:
-        return _read_fd_bounded(fd, max_bytes=max_bytes, size_error=CryptoErrorCode.UNSAFE_PATH)
+        return _read_fd_bounded(
+            fd,
+            max_bytes=max_bytes,
+            size_error=CryptoErrorCode.UNSAFE_PATH,
+            min_bytes=min_bytes,
+        )
     except OSError:
         raise CryptoError(CryptoErrorCode.UNSAFE_PATH) from None
     finally:
@@ -283,10 +302,9 @@ def _copy_recovery_keyring(src: Path, dst: Path) -> None:
                 raise CryptoError(CryptoErrorCode.UNSAFE_PATH) from None
             if stat.S_ISLNK(item_st.st_mode):
                 raise CryptoError(CryptoErrorCode.UNSAFE_PATH)
-            if stat.S_ISREG(item_st.st_mode):
-                data = _read_dir_file_nofollow(src_fd, name, max_bytes=_MAX_KEYRING_FILE_BYTES)
-                _write_excl_0600(dst, name, data)
-            elif stat.S_ISDIR(item_st.st_mode):
+            if name == "private-keys-v1.d":
+                if not stat.S_ISDIR(item_st.st_mode):
+                    raise CryptoError(CryptoErrorCode.UNSAFE_PATH)
                 sub_fd = os.open(name, dir_flags, dir_fd=src_fd)
                 try:
                     sub_st = os.fstat(sub_fd)
@@ -306,12 +324,26 @@ def _copy_recovery_keyring(src: Path, dst: Path) -> None:
                         if not stat.S_ISREG(c_st.st_mode):
                             raise CryptoError(CryptoErrorCode.UNSAFE_PATH)
                         if child_name.endswith(".key"):
-                            c_data = _read_dir_file_nofollow(sub_fd, child_name, max_bytes=_MAX_KEY_FILE_BYTES)
+                            c_data = _read_dir_file_nofollow(
+                                sub_fd,
+                                child_name,
+                                max_bytes=_MAX_KEY_FILE_BYTES,
+                                min_bytes=1,
+                            )
                             _write_excl_0600(out_dir, child_name, c_data)
                 finally:
                     os.close(sub_fd)
             else:
-                raise CryptoError(CryptoErrorCode.UNSAFE_PATH)
+                if not stat.S_ISREG(item_st.st_mode):
+                    raise CryptoError(CryptoErrorCode.UNSAFE_PATH)
+                min_b = 0 if name in ("pubring.gpg", "trustdb.gpg") else 1
+                data = _read_dir_file_nofollow(
+                    src_fd,
+                    name,
+                    max_bytes=_MAX_KEYRING_FILE_BYTES,
+                    min_bytes=min_b,
+                )
+                _write_excl_0600(dst, name, data)
     except CryptoError:
         raise
     except OSError:
@@ -564,7 +596,7 @@ class GpgStreamCipher:
             if keyword in _REJECTED_STATUS_KEYWORDS:
                 raise CryptoError(CryptoErrorCode.DECRYPT_VERIFY_FAILED)
             if keyword == "BEGIN_DECRYPTION":
-                if begin_count != 0 or end_count != 0:
+                if begin_count != 0 or end_count != 0 or key_count != 1:
                     raise CryptoError(CryptoErrorCode.DECRYPT_VERIFY_FAILED)
                 begin_count += 1
             elif keyword == "END_DECRYPTION":
@@ -585,6 +617,8 @@ class GpgStreamCipher:
                 if len(parts) >= 5 and parts[4].isascii() and parts[4].isdigit() and int(parts[4]) > 0:
                     integrity_count += 1
             elif keyword == "DECRYPTION_KEY":
+                if begin_count != 0 or end_count != 0 or key_count != 0:
+                    raise CryptoError(CryptoErrorCode.DECRYPT_VERIFY_FAILED)
                 if len(parts) < 4 or parts[3].upper() != expected_fpr:
                     raise CryptoError(CryptoErrorCode.DECRYPT_VERIFY_FAILED)
                 key_count += 1

@@ -47,12 +47,13 @@ RequiredExtension = Literal["postgis", "timescaledb"]
 
 
 def _is_positive_finite(value: object) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-        and float(value) > 0.0
-    )
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        fval = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(fval) and fval > 0.0
 
 
 @dataclass(frozen=True)

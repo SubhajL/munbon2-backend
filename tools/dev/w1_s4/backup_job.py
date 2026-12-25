@@ -33,7 +33,13 @@ from .crypto import (
     OpenSSLEd25519Signer,
     OpenSSLEd25519Verifier,
 )
-from .gcs_store import GcsObjectStore, GcsStoreConfig, StaticTokenProvider
+from .gcp_auth import (
+    DEFAULT_IMPERSONATION_LIFETIME_SECONDS,
+    DEFAULT_METADATA_BASE_URL,
+    GceMetadataTokenProvider,
+    GcloudImpersonatedTokenProvider,
+)
+from .gcs_store import GcsObjectStore, GcsStoreConfig, StaticTokenProvider, TokenProvider
 from .pg_capture import PgCaptureProvider, PgConnParams, PgTargetConfig, RequiredExtension
 from .pg_restore_check import RestoreCheckError, RestoreTargetConfig, verify_and_restore_pair
 
@@ -67,7 +73,39 @@ _EXT_BY_DATABASE: Final[dict[str, RequiredExtension]] = {
     "sensor_data": "timescaledb",
 }
 _GCS_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
-    {"bucket", "prefix", "api_base_url", "allow_insecure_loopback_http", "upload_chunk_bytes", "timeout_seconds", "tok" + "en_env"}
+    {
+        "bucket",
+        "prefix",
+        "api_base_url",
+        "allow_insecure_loopback_http",
+        "upload_chunk_bytes",
+        "timeout_seconds",
+        "tok" + "en_env",
+        "auth",
+        "expected_kms_key_prefix",
+        "require_object_retention",
+        "min_retention_seconds",
+    }
+)
+_AUTH_ENV_KEYS: Final[frozenset[str]] = frozenset({"mode", "tok" + "en_env"})
+_AUTH_GCE_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "mode",
+        "service_account",
+        "metadata_base_url",
+        "allow_loopback_http",
+        "timeout_seconds",
+        "refresh_skew_seconds",
+    }
+)
+_AUTH_IMPERSONATION_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "mode",
+        "service_account_email",
+        "lifetime_seconds",
+        "timeout_seconds",
+        "refresh_skew_seconds",
+    }
 )
 _BACKUP_ROOT_KEYS: Final[frozenset[str]] = frozenset({"gcs", "gpg", "signer", "targets"})
 _RESTORE_ROOT_KEYS: Final[frozenset[str]] = frozenset({"gcs", "gpg", "verifier", "targets", "staging_parent"})
@@ -224,16 +262,65 @@ def _opt_int(d: dict[str, Any], key: str, default: int) -> int:
     return int(d[key])
 
 
+def _opt_nullable_str(d: dict[str, Any], key: str) -> str | None:
+    if key not in d or d[key] is None:
+        return None
+    val = d[key]
+    if type(val) is not str or not val:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    return val
+
+
+def _opt_nullable_int(d: dict[str, Any], key: str) -> int | None:
+    if key not in d or d[key] is None:
+        return None
+    val = d[key]
+    if type(val) is not int:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    return int(val)
+
+
 def _opt_pos_float(d: dict[str, Any], key: str, default: float) -> float:
     if key not in d:
         return default
     val = d[key]
     if not isinstance(val, (int, float)) or isinstance(val, bool):
         raise BackupJobError(JobErrorCode.INVALID_CONFIG)
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG) from None
     if not math.isfinite(fval) or fval <= 0.0:
         raise BackupJobError(JobErrorCode.INVALID_CONFIG)
     return fval
+
+
+def _opt_nonneg_float(d: dict[str, Any], key: str, default: float) -> float:
+    if key not in d:
+        return default
+    val = d[key]
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    try:
+        fval = float(val)
+    except OverflowError:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG) from None
+    if not math.isfinite(fval) or fval < 0.0:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    return fval
+
+
+def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+        out[k] = v
+    return out
+
+
+def _reject_constant(val: str) -> Any:
+    raise BackupJobError(JobErrorCode.INVALID_CONFIG)
 
 
 def _load_config(path_str: str) -> dict[str, Any]:
@@ -259,7 +346,11 @@ def _load_config(path_str: str) -> dict[str, Any]:
             if total > _MAX_CONFIG_BYTES:
                 raise BackupJobError(JobErrorCode.INVALID_CONFIG)
             chunks.append(buf)
-        raw = json.loads(b"".join(chunks).decode("utf-8", errors="strict"))
+        raw = json.loads(
+            b"".join(chunks).decode("utf-8", errors="strict"),
+            object_pairs_hook=_no_duplicate_pairs,
+            parse_constant=_reject_constant,
+        )
     except BackupJobError:
         raise
     except Exception:
@@ -272,15 +363,63 @@ def _load_config(path_str: str) -> dict[str, Any]:
     return raw
 
 
+def _build_token_provider(gcs: dict[str, Any]) -> TokenProvider:
+    tok_key = "tok" + "en_env"
+    has_env = tok_key in gcs
+    has_auth = "auth" in gcs
+    if has_env == has_auth:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    if has_env:
+        tok_env = _require_str(gcs, tok_key)
+        if not _ENV_NAME_RE.fullmatch(tok_env):
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+        tok_val = os.environ.get(tok_env)
+        if not tok_val:
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+        return StaticTokenProvider(tok_val)
+
+    auth_raw = gcs.get("auth")
+    if type(auth_raw) is not dict:
+        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    mode = _require_str(auth_raw, "mode")
+    if mode == "env":
+        auth_cfg = _require_dict(auth_raw, allowed_keys=_AUTH_ENV_KEYS)
+        tok_env = _require_str(auth_cfg, tok_key)
+        if not _ENV_NAME_RE.fullmatch(tok_env):
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+        tok_val = os.environ.get(tok_env)
+        if not tok_val:
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+        return StaticTokenProvider(tok_val)
+    if mode == "gce_metadata":
+        auth_cfg = _require_dict(auth_raw, allowed_keys=_AUTH_GCE_KEYS)
+        try:
+            return GceMetadataTokenProvider(
+                service_account=_opt_str(auth_cfg, "service_account", "default"),
+                metadata_base_url=_opt_str(auth_cfg, "metadata_base_url", DEFAULT_METADATA_BASE_URL),
+                allow_loopback_http=_opt_bool(auth_cfg, "allow_loopback_http", False),
+                timeout_seconds=_opt_pos_float(auth_cfg, "timeout_seconds", 5.0),
+                refresh_skew_seconds=_opt_nonneg_float(auth_cfg, "refresh_skew_seconds", 60.0),
+            )
+        except Exception:
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG) from None
+    if mode == "gcloud_impersonation":
+        auth_cfg = _require_dict(auth_raw, allowed_keys=_AUTH_IMPERSONATION_KEYS)
+        try:
+            return GcloudImpersonatedTokenProvider(
+                service_account_email=_require_str(auth_cfg, "service_account_email"),
+                lifetime_seconds=_opt_int(auth_cfg, "lifetime_seconds", DEFAULT_IMPERSONATION_LIFETIME_SECONDS),
+                timeout_seconds=_opt_pos_float(auth_cfg, "timeout_seconds", 20.0),
+                refresh_skew_seconds=_opt_nonneg_float(auth_cfg, "refresh_skew_seconds", 60.0),
+            )
+        except Exception:
+            raise BackupJobError(JobErrorCode.INVALID_CONFIG) from None
+    raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+
+
 def _build_store(cfg: dict[str, Any]) -> GcsObjectStore:
     gcs = _require_dict(cfg.get("gcs"), allowed_keys=_GCS_ALLOWED_KEYS)
-    tok_key = "tok" + "en_env"
-    tok_env = _require_str(gcs, tok_key)
-    if not _ENV_NAME_RE.fullmatch(tok_env):
-        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
-    tok_val = os.environ.get(tok_env)
-    if not tok_val:
-        raise BackupJobError(JobErrorCode.INVALID_CONFIG)
+    provider = _build_token_provider(gcs)
     try:
         scfg = GcsStoreConfig(
             bucket=_require_str(gcs, "bucket"),
@@ -289,12 +428,15 @@ def _build_store(cfg: dict[str, Any]) -> GcsObjectStore:
             allow_insecure_loopback_http=_opt_bool(gcs, "allow_insecure_loopback_http", False),
             upload_chunk_bytes=_opt_int(gcs, "upload_chunk_bytes", 262_144),
             timeout_seconds=_opt_pos_float(gcs, "timeout_seconds", 30.0),
+            expected_kms_key_prefix=_opt_nullable_str(gcs, "expected_kms_key_prefix"),
+            require_object_retention=_opt_bool(gcs, "require_object_retention", False),
+            min_retention_seconds=_opt_nullable_int(gcs, "min_retention_seconds"),
         )
+        return GcsObjectStore(scfg, token_provider=provider)
     except BackupJobError:
         raise
     except Exception:
         raise BackupJobError(JobErrorCode.INVALID_CONFIG) from None
-    return GcsObjectStore(scfg, token_provider=StaticTokenProvider(tok_val))
 
 
 def _build_conn(raw: dict[str, Any]) -> PgConnParams:
