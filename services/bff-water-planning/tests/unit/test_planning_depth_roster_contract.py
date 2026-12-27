@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
-from schemas.planning_depth_roster import PlanningDepthRosterProjection
+from src.schemas.planning_depth_roster import PlanningDepthRosterProjection
 
 ROOT = (
     Path(__file__).resolve().parents[4] / "contracts" / "planning-depth-roster" / "v1"

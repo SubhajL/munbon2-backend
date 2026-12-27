@@ -3,9 +3,9 @@ from typing import List, Optional
 from datetime import datetime
 from strawberry.scalars import JSON
 
-from schemas.crop_season import CropSeasonConfigType
-from context import GraphQLContext
-from core import get_logger
+from ..schemas.crop_season import CropSeasonConfigType
+from ..context import GraphQLContext
+from ..core import get_logger
 
 logger = get_logger(__name__)
 

@@ -2,11 +2,11 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from api.routes import planning_depth_roster
+from src.api.routes import planning_depth_roster
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from schemas.planning_depth import EffectivePrincipalProjection
-from schemas.planning_depth_roster import PlanningDepthRosterProjection
+from src.schemas.planning_depth import EffectivePrincipalProjection
+from src.schemas.planning_depth_roster import PlanningDepthRosterProjection
 
 CONTRACT_ROOT = (
     Path(__file__).resolve().parents[4] / "contracts" / "planning-depth-roster" / "v1"

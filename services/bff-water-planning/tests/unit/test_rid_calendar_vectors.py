@@ -9,7 +9,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import ValidationError
 
-from core.rid_calendar import (
+from src.core.rid_calendar import (
     CONTRACT_SET_SHA256,
     CropActivityState,
     crop_activity,

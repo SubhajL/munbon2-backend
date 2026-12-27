@@ -163,7 +163,7 @@ module.exports = {
       name: 'munbon-bff-water-planning',
       cwd: repoRoot,
       script: '/Users/subhajlimanond/dev/munbon2-backend/services/bff-water-planning/venv/bin/python',
-      args: ['-m', 'uvicorn', '--app-dir', '/Users/subhajlimanond/dev/munbon2-backend/services/bff-water-planning/src', 'main:app', '--host', '0.0.0.0', '--port', pick('BFF_WATER_PLANNING_PORT') || '3022'],
+      args: ['-m', 'uvicorn', '--app-dir', '/Users/subhajlimanond/dev/munbon2-backend/services/bff-water-planning', 'src.main:app', '--host', '0.0.0.0', '--port', pick('BFF_WATER_PLANNING_PORT') || '3022'],
       interpreter: 'none',
       env: {
         NODE_ENV: pick('NODE_ENV') || 'development',

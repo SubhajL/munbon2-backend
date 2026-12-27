@@ -1,7 +1,7 @@
 from typing import List, Dict, Optional
 from datetime import datetime
-from clients.awd_client import AWDControlClient
-from core import get_logger
+from ..clients.awd_client import AWDControlClient
+from ..core import get_logger
 
 logger = get_logger(__name__)
 
@@ -9,8 +9,8 @@ logger = get_logger(__name__)
 class AWDIntegrationService:
     """Service for integrating AWD data with water planning"""
     
-    def __init__(self):
-        self.client = AWDControlClient()
+    def __init__(self, *, client: Optional[AWDControlClient] = None):
+        self.client = client if client is not None else AWDControlClient()
         self.logger = logger.bind(service="awd_integration")
     
     async def get_section_awd_status(self, section_id: str) -> Dict:

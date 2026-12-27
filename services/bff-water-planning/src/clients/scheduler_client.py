@@ -3,11 +3,11 @@ Scheduler Service Client
 Handles communication with the scheduler service
 """
 
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 import httpx
-from core import get_logger
-from config import settings
+from ..core import get_logger
 
 logger = get_logger(__name__)
 
@@ -68,32 +68,57 @@ class SchedulerClient:
         *,
         transport: Optional[httpx.AsyncBaseTransport] = None,
         http_client: Optional[httpx.AsyncClient] = None,
+        settings_getter: Optional[Callable[[], Any]] = None,
     ):
-        # Use mock server URL if enabled, otherwise use actual scheduler service URL
-        if base_url is not None:
-            self.base_url = base_url
-        elif settings.use_mock_server:
-            self.base_url = f"{settings.mock_server_url}/scheduler"
-        else:
-            self.base_url = settings.scheduler_url
-        self.base_url = self.base_url.rstrip("/")
-        # An injectable transport lets tests drive httpx.MockTransport with no
-        # network or monkeypatching.
+        self._base_url_override = base_url.rstrip("/") if base_url is not None else None
+        self._settings_getter = settings_getter
         self._transport = transport
-        # A lifespan-owned pooled AsyncClient (PR 4.4a-2): when provided it is
-        # REUSED for every read (connection pooling) and never closed here — the
-        # app lifespan owns its lifecycle. Without it, each read opens its own
-        # short-lived client (the legacy path the tests still exercise).
         self._http_client = http_client
         self.logger = logger.bind(client="scheduler")
         self.timeout = httpx.Timeout(30.0, connect=5.0)
-    
+
+    @property
+    def base_url(self) -> str:
+        if self._base_url_override is not None:
+            return self._base_url_override
+        if callable(self._settings_getter):
+            cfg = self._settings_getter()
+        else:
+            from ..config import get_settings
+
+            cfg = get_settings()
+        if cfg.use_mock_server:
+            return f"{cfg.mock_server_url}/scheduler".rstrip("/")
+        return str(cfg.scheduler_url).rstrip("/")
+
+    @base_url.setter
+    def base_url(self, value: str) -> None:
+        self._base_url_override = value.rstrip("/")
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Dict[str, Any]] = None,
+        json: Optional[Dict[str, Any]] = None,
+    ) -> httpx.Response:
+        url = f"{self.base_url}{path}"
+        if self._http_client is not None:
+            return await self._http_client.request(
+                method, url, params=params, json=json, timeout=self.timeout
+            )
+        async with httpx.AsyncClient(
+            timeout=self.timeout, transport=self._transport
+        ) as client:
+            return await client.request(method, url, params=params, json=json)
+
     async def get_schedules(
-        self, 
+        self,
         section_id: Optional[str] = None,
         schedule_type: Optional[str] = None,
         status: Optional[str] = None,
-        date: Optional[str] = None
+        date: Optional[str] = None,
     ) -> Optional[List[Dict]]:
         """Get irrigation schedules"""
         try:
@@ -106,108 +131,97 @@ class SchedulerClient:
                 params["status"] = status
             if date:
                 params["date"] = date
-                
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/schedules",
-                    params=params
-                )
-                response.raise_for_status()
-                data = response.json()
-                return data.get("schedules", [])
+            response = await self._request("GET", "/api/v1/schedules", params=params)
+            response.raise_for_status()
+            return response.json().get("schedules", [])
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get schedules", error=str(e))
+            self.logger.error("Failed to get schedules", error_type=type(e).__name__)
             return None
-    
+
     async def create_schedule(self, schedule_data: Dict) -> Optional[Dict]:
         """Create a new irrigation schedule"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(
-                    f"{self.base_url}/api/v1/schedules",
-                    json=schedule_data
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._request("POST", "/api/v1/schedules", json=schedule_data)
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to create schedule", error=str(e))
+            self.logger.error("Failed to create schedule", error_type=type(e).__name__)
             return None
-    
+
     async def update_schedule(self, schedule_id: str, updates: Dict) -> Optional[Dict]:
         """Update an existing schedule"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.put(
-                    f"{self.base_url}/api/v1/schedules/{schedule_id}",
-                    json=updates
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._request(
+                "PUT", f"/api/v1/schedules/{schedule_id}", json=updates
+            )
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to update schedule", 
-                            schedule_id=schedule_id, error=str(e))
+            self.logger.error(
+                "Failed to update schedule",
+                schedule_id=schedule_id,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def get_schedule_executions(
-        self,
-        schedule_id: str,
-        start_date: str,
-        end_date: str
+        self, schedule_id: str, start_date: str, end_date: str
     ) -> Optional[List[Dict]]:
         """Get execution history for a schedule"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/schedules/{schedule_id}/executions",
-                    params={
-                        "start_date": start_date,
-                        "end_date": end_date
-                    }
-                )
-                response.raise_for_status()
-                data = response.json()
-                return data.get("executions", [])
+            response = await self._request(
+                "GET",
+                f"/api/v1/schedules/{schedule_id}/executions",
+                params={"start_date": start_date, "end_date": end_date},
+            )
+            response.raise_for_status()
+            return response.json().get("executions", [])
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get schedule executions", 
-                            schedule_id=schedule_id, error=str(e))
+            self.logger.error(
+                "Failed to get schedule executions",
+                schedule_id=schedule_id,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def check_schedule_conflicts(
-        self,
-        section_id: str,
-        start_time: str,
-        duration_minutes: int
+        self, section_id: str, start_time: str, duration_minutes: int
     ) -> Optional[Dict]:
         """Check for scheduling conflicts"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/schedules/conflicts",
-                    params={
-                        "section_id": section_id,
-                        "start_time": start_time,
-                        "duration_minutes": duration_minutes
-                    }
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._request(
+                "GET",
+                "/api/v1/schedules/conflicts",
+                params={
+                    "section_id": section_id,
+                    "start_time": start_time,
+                    "duration_minutes": duration_minutes,
+                },
+            )
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to check schedule conflicts", 
-                            section_id=section_id, error=str(e))
+            self.logger.error(
+                "Failed to check schedule conflicts",
+                section_id=section_id,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def execute_schedule_now(self, schedule_id: str) -> Optional[Dict]:
         """Execute a schedule immediately"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(
-                    f"{self.base_url}/api/v1/schedules/{schedule_id}/execute"
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._request(
+                "POST", f"/api/v1/schedules/{schedule_id}/execute"
+            )
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to execute schedule", 
-                            schedule_id=schedule_id, error=str(e))
+            self.logger.error(
+                "Failed to execute schedule",
+                schedule_id=schedule_id,
+                error_type=type(e).__name__,
+            )
             return None
     # --- Fail-closed control-plan reads (PR 4.4) ----------------------------
     async def _get_control_plan_document(
@@ -237,7 +251,7 @@ class SchedulerClient:
             self.logger.error(
                 "scheduler control-plan request failed to connect",
                 path=path,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
             raise SchedulerUnavailableError(
                 "scheduler is unavailable"
@@ -375,14 +389,87 @@ class SchedulerClient:
         )
 
 
+_ALLOWED_AUTH_DETAILS = frozenset(
+    {
+        "not authenticated",
+        "invalid token",
+        "token expired",
+        "token revoked",
+        "token rejected",
+        "token carries no subject",
+        "insufficient permissions",
+        "role revoked",
+        "authentication failed",
+    }
+)
+_ALLOWED_NOT_FOUND_DETAILS = frozenset(
+    {
+        "plan not found",
+        "control plan not found",
+        "not found",
+    }
+)
+_ALLOWED_BAD_REQUEST_DETAILS = frozenset(
+    {
+        "bad",
+        "bad request",
+        "invalid cursor",
+        "stale cursor",
+        "invalid filter",
+        "invalid list filter",
+    }
+)
+_ALLOWED_UNAVAILABLE_DETAILS = frozenset(
+    {
+        "draft store is unavailable",
+        "control-plan store is unavailable",
+        "scheduler unavailable",
+        "service unavailable",
+        "unavailable",
+    }
+)
+_NOT_FOUND_ID_RE = re.compile(
+    r"^control plan [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} v[0-9]+ not found$",
+    re.IGNORECASE,
+)
+
+
 def _extract_detail(response: httpx.Response) -> str:
-    """Best-effort extraction of the scheduler's {"detail": ...} message,
-    without leaking transport internals or the target host."""
+    """Strict status-scoped allowlist for Scheduler {"detail": ...} responses."""
+    status = response.status_code
+    if status == 401:
+        fallback = "authentication failed"
+    elif status == 403:
+        fallback = "insufficient permissions"
+    elif status == 404:
+        fallback = "control plan not found"
+    elif status == 503:
+        fallback = "scheduler service unavailable"
+    else:
+        fallback = f"scheduler error {status}"
+
     try:
         body = response.json()
     except ValueError:
-        return f"scheduler error {response.status_code}"
-    if isinstance(body, dict) and "detail" in body:
-        detail = body["detail"]
-        return detail if isinstance(detail, str) else str(detail)
-    return f"scheduler error {response.status_code}"
+        return fallback
+    if not isinstance(body, dict) or "detail" not in body:
+        return fallback
+    detail = body["detail"]
+    if not isinstance(detail, str):
+        return fallback
+    cleaned = detail.strip()
+    if not cleaned or len(cleaned) > 160 or "\n" in cleaned or "\r" in cleaned:
+        return fallback
+    lowered = cleaned.lower()
+
+    if status in (401, 403) and lowered in _ALLOWED_AUTH_DETAILS:
+        return cleaned
+    if status == 404 and (
+        lowered in _ALLOWED_NOT_FOUND_DETAILS or _NOT_FOUND_ID_RE.match(cleaned)
+    ):
+        return cleaned
+    if status in (400, 422) and lowered in _ALLOWED_BAD_REQUEST_DETAILS:
+        return cleaned
+    if status == 503 and lowered in _ALLOWED_UNAVAILABLE_DETAILS:
+        return cleaned
+    return fallback

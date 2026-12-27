@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from schemas.planning_depth_v2 import PlanningDepthSubmissionRequestV2
-from services.planning_depth_submission import canonicalize_planning_depth_request_v2
+from src.schemas.planning_depth_v2 import PlanningDepthSubmissionRequestV2
+from src.services.planning_depth_submission import canonicalize_planning_depth_request_v2
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 RID_VECTORS = (

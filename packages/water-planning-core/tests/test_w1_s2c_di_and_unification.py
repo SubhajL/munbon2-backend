@@ -1121,3 +1121,116 @@ async def test_w2_s1b_cache_manager_dynamic_db_stats_and_sanitized_error():
     assert err_stats["status"] == "error"
     assert "canary-pw" not in str(err_stats)
     assert "internal-redis" not in str(err_stats)
+
+
+@pytest.mark.asyncio
+async def test_w2_s1c_cache_manager_borrowed_binary_client_never_closed():
+    from water_planning_core.services.cache_manager import CacheManager
+
+    class _TextClient:
+        connection_pool = SimpleNamespace(connection_kwargs={"decode_responses": True})
+
+        async def ping(self):
+            return True
+
+        async def close(self):
+            raise AssertionError("must never close borrowed")
+
+    with pytest.raises(ValueError, match="decode_responses"):
+        CacheManager(redis_url="redis://127.0.0.1:6379/2", redis_client=_TextClient())
+
+    class _BinaryClient:
+        def __init__(self):
+            self.connection_pool = SimpleNamespace(
+                connection_kwargs={"decode_responses": False}
+            )
+            self.closed = False
+            self.pings = 0
+
+        async def ping(self):
+            self.pings += 1
+            return True
+
+        async def close(self):
+            self.closed = True
+
+    borrowed = _BinaryClient()
+    cm = CacheManager(redis_url="redis://127.0.0.1:6379/2", redis_client=borrowed)
+    assert await cm.connect() is True
+    assert borrowed.pings == 1
+    await cm.disconnect()
+    assert borrowed.closed is False
+    assert cm.redis_client is borrowed
+
+
+@pytest.mark.asyncio
+async def test_w2_s1c_demand_aggregator_cache_key_prevents_equal_length_collision():
+    from water_planning_core.services.demand_aggregator import DemandAggregatorService
+
+    store: dict = {}
+
+    class _MemCache:
+        async def get(self, ns, ident):
+            return store.get((ns, ident))
+
+        async def set(self, ns, ident, val, ttl=None):
+            store[(ns, ident)] = val
+            return True
+
+    class _Opt:
+        cache = _MemCache()
+
+        async def initialize(self):
+            return None
+
+        async def get_sections_batch(self, section_ids):
+            return {
+                sid: {
+                    "section_id": sid,
+                    "zone": 1,
+                    "area_rai": 10.0,
+                    "delivery_gate": f"G-{sid}",
+                }
+                for sid in section_ids
+            }
+
+    svc = DemandAggregatorService(
+        query_optimizer=_Opt(),
+        cache=_MemCache(),
+        integration_client_factory=lambda: SimpleNamespace(),
+    )
+    res_a = await svc.aggregate_demands(
+        "2026-W01",
+        [{"section_id": "S1", "volume_m3": 100.0, "area_rai": 10.0}],
+    )
+    res_b = await svc.aggregate_demands(
+        "2026-W01",
+        [{"section_id": "S2", "volume_m3": 250.0, "area_rai": 20.0}],
+    )
+    assert res_a[0].delivery_gate == "G-S1"
+    assert res_b[0].delivery_gate == "G-S2"
+    assert res_b[0].total_demand_m3 != res_a[0].total_demand_m3
+
+
+@pytest.mark.asyncio
+async def test_w2_s1c_ros_sync_get_sync_status_enforces_sync_guard():
+    from water_planning_core.services.ros_sync_service import RosSyncService
+
+    guard_calls = 0
+
+    def _guard():
+        nonlocal guard_calls
+        guard_calls += 1
+        raise RuntimeError("guard blocked status")
+
+    svc = RosSyncService(
+        integration_client_factory=lambda: SimpleNamespace(base_urls={"gis": "http://gis.invalid"}),
+        spatial_mapping_factory=lambda: SimpleNamespace(),
+        sync_guard=_guard,
+    )
+    with pytest.raises(RuntimeError, match="guard blocked status"):
+        await svc.get_sync_status(enabled=True)
+    assert guard_calls == 1
+    disabled = await svc.get_sync_status(enabled=False)
+    assert disabled["enabled"] is False
+    assert guard_calls == 1

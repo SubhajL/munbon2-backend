@@ -49,8 +49,8 @@ class WebSectionType:
     current_demand_m3: Optional[float] = None
     demand_trend: Optional[List[float]] = None
     awd_status: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
 
 @strawberry.type

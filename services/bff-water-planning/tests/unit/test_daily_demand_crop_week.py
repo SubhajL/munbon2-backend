@@ -5,8 +5,8 @@ from datetime import date
 
 import pytest
 
-from clients.ros_client import ROSClient
-from services.daily_demand_calculator import DailyDemandCalculator
+from src.clients.ros_client import ROSClient
+from src.services.daily_demand_calculator import DailyDemandCalculator
 
 PLOT = {
     "plot_id": "P-1",

@@ -15,7 +15,7 @@ from water_planning_core.api.auth import (
     require_non_empty_bearer,
 )
 
-from clients.scheduler_principal_client import SchedulerPrincipalClient
+from ..clients.scheduler_principal_client import SchedulerPrincipalClient
 
 security = HTTPBearer(auto_error=False)
 

@@ -47,20 +47,20 @@ def test_bff_w1_s2c_shims_subclass_core_and_stay_under_80_loc():
     import water_planning_core.services.ros_sync_service as wpc_sync
     import water_planning_core.services.spatial_mapping as wpc_sm
 
-    import api.auth as svc_auth
-    import clients.gis_client as svc_gis
-    import clients.ros_client as svc_ros
-    import clients.scheduler_principal_client as svc_spc
-    import services.cache_manager as svc_cache
-    import services.delivery_optimizer as svc_do
-    import services.demand_aggregator as svc_da
-    import services.feedback_manager as svc_fb
-    import services.integration_client as svc_ic
-    import services.priority_engine as svc_pe
-    import services.priority_resolution as svc_pr
-    import services.query_optimizer as svc_qo
-    import services.ros_sync_service as svc_sync
-    import services.spatial_mapping as svc_sm
+    import src.api.auth as svc_auth
+    import src.clients.gis_client as svc_gis
+    import src.clients.ros_client as svc_ros
+    import src.clients.scheduler_principal_client as svc_spc
+    import src.services.cache_manager as svc_cache
+    import src.services.delivery_optimizer as svc_do
+    import src.services.demand_aggregator as svc_da
+    import src.services.feedback_manager as svc_fb
+    import src.services.integration_client as svc_ic
+    import src.services.priority_engine as svc_pe
+    import src.services.priority_resolution as svc_pr
+    import src.services.query_optimizer as svc_qo
+    import src.services.ros_sync_service as svc_sync
+    import src.services.spatial_mapping as svc_sm
 
     assert issubclass(svc_gis.GISClient, wpc_gis.GISClient)
     assert issubclass(svc_ros.ROSClient, wpc_ros.ROSClient)
@@ -90,13 +90,15 @@ def test_bff_w1_s2c_shims_subclass_core_and_stay_under_80_loc():
 
 @pytest.mark.asyncio
 async def test_bff_integration_client_unified_fail_closed_and_monkeypatch_seams(monkeypatch):
-    import services.integration_client as ic_mod
-    import services.query_optimizer as qo_mod
+    import src.services.integration_client as ic_mod
+    import src.services.query_optimizer as qo_mod
+    from src.config import get_settings
 
+    live_settings = get_settings()
     monkeypatch.setattr(
-        ic_mod.settings, "flow_monitoring_internal_auth", SecretStr("bff-s2s-secret")
+        live_settings, "flow_monitoring_internal_auth", SecretStr("bff-s2s-secret")
     )
-    monkeypatch.setattr(ic_mod.settings, "use_mock_server", False)
+    monkeypatch.setattr(live_settings, "use_mock_server", False)
 
     seen_headers: list[dict | None] = []
 
@@ -125,8 +127,8 @@ async def test_bff_integration_client_unified_fail_closed_and_monkeypatch_seams(
     monkeypatch.setattr(ic_mod.httpx, "AsyncClient", _FakeAsyncClient)
 
     ic = ic_mod.IntegrationClient()
-    assert ic.base_urls["gis"] == ic_mod.settings.gis_service_url
-    assert ic.base_urls["ros"] == ic_mod.settings.ros_service_url
+    assert ic.base_urls["gis"] == live_settings.gis_service_url
+    assert ic.base_urls["ros"] == live_settings.ros_service_url
 
     with pytest.raises(RuntimeError, match="Failed to submit demands to scheduler"):
         await ic.post_scheduler_demands({"week": "2026-W30"})
@@ -142,7 +144,7 @@ async def test_bff_integration_client_unified_fail_closed_and_monkeypatch_seams(
     header_name = "X-Munbon-Internal-Token"
     assert seen_headers[-1] == {header_name: "bff-s2s-secret"}
 
-    monkeypatch.setattr(ic_mod.settings, "use_mock_server", True)
+    monkeypatch.setattr(live_settings, "use_mock_server", True)
     await ic.get_gate_states()
     assert seen_headers[-1] == {}
 
@@ -160,11 +162,11 @@ async def test_bff_auth_single_override_key_and_dynamic_shim_patches(monkeypatch
     from fastapi.testclient import TestClient
     from water_planning_core.schemas.auth import EffectivePrincipalProjection
 
-    import api.auth as svc_auth
-    import main as main_mod
-    import services.cache_manager as cm_mod
-    import services.query_optimizer as qo_mod
-    import services.spatial_mapping as sm_mod
+    import src.api.auth as svc_auth
+    import src.main as main_mod
+    import src.services.cache_manager as cm_mod
+    import src.services.query_optimizer as qo_mod
+    import src.services.spatial_mapping as sm_mod
 
     # T2 HIGH-1: single shared bearer override key
     assert svc_auth.get_bearer_token is svc_auth.get_bearer_credential
@@ -205,7 +207,7 @@ async def test_bff_auth_single_override_key_and_dynamic_shim_patches(monkeypatch
     assert seen_creds == ["override-cred"]
     app.dependency_overrides.clear()
 
-    # T2 MEDIUM-1: main.ros_sync_service honors monkeypatch on services.spatial_mapping
+    # T2 MEDIUM-1: main.ros_sync_service uses runtime spatial_mapping & enforces sync guard (H3)
     sm_calls: list[int] = []
 
     class _FakeSM:
@@ -213,7 +215,14 @@ async def test_bff_auth_single_override_key_and_dynamic_shim_patches(monkeypatch
             sm_calls.append(zone)
             return []
 
-    monkeypatch.setattr(sm_mod, "SpatialMappingService", _FakeSM)
+    monkeypatch.setattr(main_mod.settings, "bff_legacy_sync_enabled", True)
+    monkeypatch.setattr(
+        main_mod.settings, "ros_upstream_url", "http://ros-ext.example.com:9000"
+    )
+    monkeypatch.setattr(
+        main_mod.settings, "gis_service_url", "http://gis.internal:8000"
+    )
+    monkeypatch.setattr(main_mod.app.state.runtime, "spatial_mapping", _FakeSM())
     monkeypatch.setattr(
         main_mod.ros_sync_service.client,
         "get_crop_requirements",

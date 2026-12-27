@@ -5,9 +5,9 @@ from datetime import date
 from typing import Literal, Optional
 from uuid import UUID
 
-from core.rid_calendar import IrrigationWeek, IrrigationYear, irrigation_week_span
+from ..core.rid_calendar import IrrigationWeek, IrrigationYear, irrigation_week_span
 from pydantic import AwareDatetime, Field, model_validator
-from schemas.planning_depth import (
+from ..schemas.planning_depth import (
     DateOnly,
     PlanningDepthExpandedValue,
     PlanningDepthLevelInput,

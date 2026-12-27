@@ -4,10 +4,10 @@ from datetime import datetime
 import asyncio
 from uuid import uuid4
 
-from api.auth import require_graphql_role
-from context import GraphQLContext
-from core import get_logger
-from schemas.crop_season import (
+from ..api.auth import require_graphql_role
+from ..context import GraphQLContext
+from ..core import get_logger
+from ..schemas.crop_season import (
     CropSeasonConfigType, CropSeasonConfigInput, CropSeasonInitResult,
     CropSeasonConfig, CoverageTypeEnum
 )
@@ -117,7 +117,7 @@ class CropSeasonMutations:
                     )
                     
         except Exception as e:
-            logger.error("Failed to initialize crop season", error=str(e))
+            logger.error("Failed to initialize crop season", error_type=type(e).__name__)
             return CropSeasonInitResult(
                 success=False,
                 config_id="",
@@ -207,7 +207,7 @@ class CropSeasonMutations:
                 )
                 
         except Exception as e:
-            logger.error("Failed to update crop season", error=str(e))
+            logger.error("Failed to update crop season", error_type=type(e).__name__)
             return CropSeasonInitResult(
                 success=False,
                 config_id=config_id,
@@ -253,7 +253,7 @@ class CropSeasonMutations:
                 )
                 
         except Exception as e:
-            logger.error("Failed to activate crop season", error=str(e))
+            logger.error("Failed to activate crop season", error_type=type(e).__name__)
             return CropSeasonInitResult(
                 success=False,
                 config_id=config_id,

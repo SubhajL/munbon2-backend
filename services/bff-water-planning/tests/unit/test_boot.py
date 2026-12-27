@@ -38,16 +38,17 @@ NEVER_COMMITTED_PHANTOMS = [
 
 
 def _module_exists(module_name: str) -> bool:
-    # find_spec raises (rather than returning None) when a dotted parent
-    # package is itself missing.
-    try:
-        return importlib.util.find_spec(module_name) is not None
-    except ModuleNotFoundError:
-        return False
+    for candidate in (f"src.{module_name}", module_name):
+        try:
+            if importlib.util.find_spec(candidate) is not None:
+                return True
+        except ModuleNotFoundError:
+            continue
+    return False
 
 
 def test_main_imports_and_exposes_the_app():
-    main = importlib.import_module("main")
+    main = importlib.import_module("src.main")
     assert main.app.title == "Water Planning BFF Service"
 
 
@@ -59,7 +60,7 @@ def test_bff_schema_imports_with_pinned_strawberry():
     assert version("strawberry-graphql") == "0.322.2"
     assert version("python-multipart") == "0.0.32"
 
-    schema_module = importlib.import_module("api.schema")
+    schema_module = importlib.import_module("src.api.schema")
     graphql_app = schema_module.create_graphql_app()
     schema_sdl = schema_module.schema.as_str()
 
@@ -69,7 +70,7 @@ def test_bff_schema_imports_with_pinned_strawberry():
 
 
 def test_live_route_surface_survives_boot():
-    main = importlib.import_module("main")
+    main = importlib.import_module("src.main")
     route_paths = {route.path for route in main.app.routes}
     for expected in (
         "/health",
@@ -104,7 +105,7 @@ def _cleanup_test_app(monkeypatch, calls):
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
 
-    import api.schema as schema_module
+    import src.api.schema as schema_module
 
     async def record_cleanup(context):
         calls.append(context)

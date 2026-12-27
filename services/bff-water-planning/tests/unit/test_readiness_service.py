@@ -21,10 +21,11 @@ import httpx
 import pytest
 from fastapi.responses import JSONResponse
 
-from api.routes import control_plans
-from clients.scheduler_client import SchedulerClient
-from config import settings as app_settings
-from services.readiness_service import (
+from src.api.routes import control_plans
+from src.clients.scheduler_client import SchedulerClient
+from src.config import get_settings
+app_settings = get_settings()
+from src.services.readiness_service import (
     ProbeTarget,
     ReadinessResult,
     build_probe_timeout,
@@ -344,8 +345,8 @@ class TestReadyEndpoint:
     async def test_ready_endpoint_returns_503_when_upstream_hangs(self, monkeypatch):
         # End-to-end through main.readiness_check: a slow-drip scheduler is bounded
         # by the wall-clock and the endpoint answers 503 (never hangs).
-        import main
-        from services import readiness_service as rs
+        import src.main as main
+        from src.services import readiness_service as rs
 
         slow = _slow_client(delay=5.0)
         monkeypatch.setattr(
@@ -365,8 +366,8 @@ class TestReadyEndpoint:
 
     @pytest.mark.asyncio
     async def test_ready_endpoint_503_when_pooled_client_missing(self, monkeypatch):
-        import main
-        from services import readiness_service as rs
+        import src.main as main
+        from src.services import readiness_service as rs
 
         monkeypatch.setattr(
             rs,
@@ -382,10 +383,11 @@ class TestReadyEndpoint:
     async def test_ready_endpoint_recovers_with_same_ros_client_without_restart(
         self, monkeypatch
     ):
-        import main
-        from services import readiness_service as rs
+        from contextlib import asynccontextmanager
+        import src.main as main
+        from src.services import readiness_service as rs
 
-        state = {"ready": False}
+        state = {"ready": False, "db_probes": 0}
 
         def handler(request):
             if not state["ready"]:
@@ -394,6 +396,17 @@ class TestReadyEndpoint:
                 )
             return httpx.Response(200, json=READY_BODY, request=request)
 
+        class _RecordingDb:
+            @asynccontextmanager
+            async def get_connection(self):
+                state["db_probes"] += 1
+
+                class _C:
+                    async def fetchval(self, query):
+                        return 1
+
+                yield _C()
+
         pooled, captured = _pooled_client(handler)
         monkeypatch.setattr(
             rs,
@@ -401,7 +414,9 @@ class TestReadyEndpoint:
             lambda s: [_ros_target("http://ros/ready")],
         )
         request = SimpleNamespace(
-            app=SimpleNamespace(state=SimpleNamespace(http_client=pooled))
+            app=SimpleNamespace(
+                state=SimpleNamespace(http_client=pooled, db_manager=_RecordingDb())
+            )
         )
 
         failed = await main.readiness_check(request)
@@ -411,8 +426,9 @@ class TestReadyEndpoint:
 
         assert isinstance(failed, JSONResponse)
         assert failed.status_code == 503
-        assert recovered == {"status": "ready", "checks": {"ros": "ok"}}
+        assert recovered == {"status": "ready", "checks": {"ros": "ok", "database": "ok"}}
         assert [request.url.path for request in captured] == ["/ready", "/ready"]
+        assert state["db_probes"] == 2
 
 
 # --- timeout + target builders ----------------------------------------------
@@ -485,7 +501,7 @@ class TestLifespanCleanup:
         # FIX 7: the pooled client is created BEFORE the fallible startup steps; a
         # raise from one of them must still close it (cleanup in `finally`), not
         # leak a live connection pool.
-        import main
+        import src.main as main
 
         fake_client = _FakeAsyncClient()
 
@@ -520,7 +536,7 @@ class TestLifespanCleanup:
 class TestHealthLivenessOnly:
     @pytest.mark.asyncio
     async def test_bff_health_makes_no_dependency_claim(self):
-        import main
+        import src.main as main
 
         body = await main.health_check()
         assert body["status"] == "healthy"

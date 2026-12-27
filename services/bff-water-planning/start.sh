@@ -12,5 +12,4 @@ export USE_MOCK_SERVER=false
 # Use PORT from environment or default to 3022
 PORT=${PORT:-3022}
 
-export PYTHONPATH="${PYTHONPATH}:$(pwd)/src"
 ./venv/bin/uvicorn src.main:app --host 0.0.0.0 --port $PORT

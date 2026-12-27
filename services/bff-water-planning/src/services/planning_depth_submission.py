@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Sequence
 
-from schemas.planning_depth import (
+from ..schemas.planning_depth import (
     PlanningDepthExpandedValue,
     PlanningDepthLevelInput,
     PlanningDepthSubmissionRequest,
 )
 
 if TYPE_CHECKING:
-    from schemas.planning_depth_v2 import PlanningDepthSubmissionRequestV2
+    from ..schemas.planning_depth_v2 import PlanningDepthSubmissionRequestV2
 
 
 class PlanningDepthValidationError(ValueError):

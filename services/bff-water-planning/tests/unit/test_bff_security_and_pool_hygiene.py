@@ -10,8 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from config.settings import Settings
-from schemas.planning_depth import EffectivePrincipalProjection
+from src.config.settings import Settings
+from src.schemas.planning_depth import EffectivePrincipalProjection
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = SERVICE_ROOT / "src"
@@ -49,7 +49,7 @@ class _StubPrincipalClient:
         if self.reject_error is not None:
             raise self.reject_error
         if bearer_credential not in ROLE_MAP:
-            from clients.scheduler_principal_client import SchedulerPrincipalAuthError
+            from src.clients.scheduler_principal_client import SchedulerPrincipalAuthError
 
             raise SchedulerPrincipalAuthError(401, "Invalid credential")
         return ROLE_MAP[bearer_credential]
@@ -112,8 +112,8 @@ def _build_main_client(
     db_manager=None,
     principal_client=None,
 ):
-    import main as main_mod
-    from api import auth as auth_mod
+    import src.main as main_mod
+    from src.api import auth as auth_mod
 
     db = db_manager if db_manager is not None else _FakeDbManager()
     p_client = (
@@ -130,7 +130,7 @@ def _build_main_client(
 
 
 def _clear_overrides():
-    import main as main_mod
+    import src.main as main_mod
 
     main_mod.app.dependency_overrides.clear()
 
@@ -145,7 +145,7 @@ def test_public_health_and_ready_remain_accessible_without_auth(monkeypatch):
         assert health_resp.json()["status"] == "healthy"
 
         monkeypatch.setattr(
-            "services.readiness_service.probe_required_upstreams",
+            "src.services.readiness_service.probe_required_upstreams",
             AsyncMock(
                 return_value=SimpleNamespace(
                     ready=True,
@@ -171,7 +171,8 @@ def test_public_health_and_ready_remain_accessible_without_auth(monkeypatch):
         assert metrics_ok.headers["cache-control"] == "no-store"
 
         # Non-development app disables /docs, /redoc, and /openapi.json
-        from config import settings
+        from src.config import get_settings
+        settings = get_settings()
 
         monkeypatch.setattr(settings, "environment", "production")
         prod_client = TestClient(main_mod.create_app())
@@ -225,7 +226,7 @@ def test_admin_and_sync_routes_require_admin_and_harden_handlers(monkeypatch):
         invalidate_zone_cache=AsyncMock(return_value=None),
     )
     monkeypatch.setattr(
-        "api.routes.admin.get_cache_manager", AsyncMock(return_value=fake_cache)
+        "src.api.routes.admin.get_cache_manager", AsyncMock(return_value=fake_cache)
     )
     monkeypatch.setattr(
         main_mod.ros_sync_service,
@@ -541,8 +542,9 @@ def test_water_demand_v1_and_v2_routes_require_operator_and_reuse_db(monkeypatch
 
 
 def test_graphql_http_auth_ide_gating_and_mutation_rbac(monkeypatch):
-    import api.schema as schema_mod
-    from config import settings
+    import src.api.schema as schema_mod
+    from src.config import get_settings
+    settings = get_settings()
 
     # IDE enabled only in development
     monkeypatch.setattr(settings, "environment", "production")
@@ -623,38 +625,36 @@ def test_graphql_http_auth_ide_gating_and_mutation_rbac(monkeypatch):
             == "supervisor-1"
         )
 
-        # AWD activate mutation sanitizes upstream exceptions
-        import api.awd_mutations as awd_mut_mod
+        # AWD activate mutation uses runtime-owned service and sanitizes exceptions
+        from src import main as main_mod
 
-        class _FailingAwdService:
-            def __init__(self):
-                self.client = SimpleNamespace(
-                    activate_awd=AsyncMock(
-                        side_effect=RuntimeError("internal-awd-secret")
-                    )
-                )
-
-            async def close(self):
-                return None
-
-        monkeypatch.setattr(awd_mut_mod, "AWDIntegrationService", _FailingAwdService)
-        awd_err = client.post(
-            "/graphql",
-            headers=SUPERVISOR_HDR,
-            json={
-                "query": 'mutation { activateAwdMode(input: {plotId: "p1"}) { success message } }'
-            },
+        activate_mock = AsyncMock(side_effect=RuntimeError("internal-awd-err"))
+        orig_awd = main_mod.app.state.runtime.awd_integration
+        main_mod.app.state.runtime.awd_integration = SimpleNamespace(
+            client=SimpleNamespace(activate_awd=activate_mock),
+            close=AsyncMock(return_value=None),
         )
-        assert awd_err.status_code == 200
-        awd_payload = awd_err.json()["data"]["activateAwdMode"]
-        assert awd_payload["success"] is False
-        assert "internal-awd-secret" not in awd_payload["message"]
+        try:
+            awd_err = client.post(
+                "/graphql",
+                headers=SUPERVISOR_HDR,
+                json={
+                    "query": 'mutation { activateAwdMode(input: {plotId: "p1"}) { success message } }'
+                },
+            )
+            assert awd_err.status_code == 200
+            awd_payload = awd_err.json()["data"]["activateAwdMode"]
+            assert awd_payload["success"] is False
+            assert "internal-awd-err" not in awd_payload["message"]
+            assert activate_mock.await_count == 1
+        finally:
+            main_mod.app.state.runtime.awd_integration = orig_awd
     finally:
         _clear_overrides()
 
 
 def test_graphql_websocket_auth_and_cleanup(monkeypatch):
-    import api.schema as schema_mod
+    import src.api.schema as schema_mod
 
     cleanup_calls = []
 
@@ -735,10 +735,10 @@ def test_graphql_websocket_auth_and_cleanup(monkeypatch):
 async def test_database_adapter_fail_closed_and_no_standalone_database_calls_in_src(
     monkeypatch,
 ):
-    from database import Database
-    from db.weekly_demand_repository import WeeklyDemandRepository
-    from services.query_optimizer import QueryOptimizer
-    from services.ros_sync_service import RosSyncService
+    from src.database import Database
+    from src.db.weekly_demand_repository import WeeklyDemandRepository
+    from src.services.query_optimizer import QueryOptimizer
+    from src.services.ros_sync_service import RosSyncService
 
     with pytest.raises(RuntimeError):
         Database()
@@ -756,7 +756,7 @@ async def test_database_adapter_fail_closed_and_no_standalone_database_calls_in_
     conn = _FakeConn()
     fake_db = _FakeDbManager(conn=conn)
     monkeypatch.setattr(
-        "services.query_optimizer.get_cache_manager",
+        "src.services.query_optimizer.get_cache_manager",
         AsyncMock(return_value=SimpleNamespace()),
     )
     opt = QueryOptimizer(db_manager=fake_db)
@@ -807,7 +807,7 @@ async def test_database_adapter_fail_closed_and_no_standalone_database_calls_in_
 
 
 def test_background_jobs_default_off_and_lifespan_respects_flags(monkeypatch):
-    import main as main_mod
+    import src.main as main_mod
 
     s = Settings(CORS_ORIGINS="http://localhost:3000")
     assert s.bff_legacy_sync_enabled is False
@@ -850,9 +850,10 @@ def test_background_jobs_default_off_and_lifespan_respects_flags(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_s2s_flow_internal_headers_and_no_mock_tokens(monkeypatch):
-    from clients.flow_monitoring_client import FlowMonitoringClient
-    from config import settings
-    from services.integration_client import IntegrationClient
+    from src.clients.flow_monitoring_client import FlowMonitoringClient
+    from src.config import get_settings
+    settings = get_settings()
+    from src.services.integration_client import IntegrationClient
 
     captured_headers = []
 

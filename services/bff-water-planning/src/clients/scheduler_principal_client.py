@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import httpx
 from water_planning_core.clients.scheduler_principal_client import (
@@ -14,7 +14,7 @@ from water_planning_core.clients.scheduler_principal_client import (
     _safe_detail,
 )
 
-from config import settings
+from ..config import get_settings
 
 
 class SchedulerPrincipalClient(_CoreSchedulerPrincipalClient):
@@ -26,12 +26,13 @@ class SchedulerPrincipalClient(_CoreSchedulerPrincipalClient):
         *,
         transport: Optional[httpx.AsyncBaseTransport] = None,
         http_client: Optional[httpx.AsyncClient] = None,
+        settings_getter: Optional[Callable[[], Any]] = None,
     ) -> None:
         super().__init__(
             base_url=base_url,
             transport=transport,
             http_client=http_client,
-            settings_getter=lambda: settings,
+            settings_getter=settings_getter if callable(settings_getter) else get_settings,
             httpx_module_getter=lambda: httpx,
         )
 

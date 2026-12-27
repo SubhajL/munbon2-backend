@@ -1,3 +1,4 @@
+from src.config import get_settings
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -5,22 +6,22 @@ from uuid import UUID
 
 import httpx
 import pytest
-from api.routes import planning_depths
-from clients.scheduler_principal_client import (
+from src.api.routes import planning_depths
+from src.clients.scheduler_principal_client import (
     SchedulerPrincipalAuthError,
     SchedulerPrincipalClient,
     SchedulerPrincipalContractError,
     SchedulerPrincipalUnavailableError,
 )
-from db.planning_depth_repository import PlanningDepthConflictError, RosterSnapshot
+from src.db.planning_depth_repository import PlanningDepthConflictError, RosterSnapshot
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from schemas.planning_depth import (
+from src.schemas.planning_depth import (
     EffectivePrincipalProjection,
     PlanningDepthActiveSubmission,
     PlanningDepthSubmissionReceipt,
 )
-from services.planning_depth_submission import (
+from src.services.planning_depth_submission import (
     RosterSection,
     expand_planning_depth_values,
 )
@@ -159,7 +160,7 @@ def _build_client(
         planning_depths.get_database_manager
     ] = lambda: database_manager
     monkeypatch.setattr(
-        planning_depths.settings,
+        get_settings(),
         "planning_depth_writes_enabled",
         "true",
     )
@@ -226,7 +227,7 @@ def test_v1_route_passes_the_loaded_snapshot_object_into_create(monkeypatch):
         planning_depths.get_database_manager
     ] = lambda: _FakeDatabaseManager()
     monkeypatch.setattr(
-        planning_depths.settings, "planning_depth_writes_enabled", "true"
+        get_settings(), "planning_depth_writes_enabled", "true"
     )
 
     async def load_roster(connection):
@@ -406,7 +407,7 @@ class TestPlanningDepthSubmissionRoutes:
             database_manager=manager,
         )
         monkeypatch.setattr(
-            planning_depths.settings,
+            get_settings(),
             "planning_depth_writes_enabled",
             "TRUE",
         )

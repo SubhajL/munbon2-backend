@@ -4,9 +4,9 @@ from datetime import datetime, timedelta
 import asyncio
 from strawberry.scalars import JSON
 
-from schemas.client_specific import ChartData, ChartDataset
-from context import GraphQLContext
-from core import get_logger
+from ..schemas.client_specific import ChartData, ChartDataset
+from ..context import GraphQLContext
+from ..core import get_logger
 
 logger = get_logger(__name__)
 
@@ -99,7 +99,7 @@ class AggregatedQueries:
             try:
                 results[key] = await task
             except Exception as e:
-                logger.error(f"Failed to fetch {key} data", error=str(e))
+                logger.error(f"Failed to fetch {key} data", error_type=type(e).__name__)
                 results[key] = None
         
         # Check if section exists
@@ -159,7 +159,7 @@ class AggregatedQueries:
             try:
                 results[key] = await task
             except Exception as e:
-                logger.error(f"Failed to fetch {key}", error=str(e))
+                logger.error(f"Failed to fetch {key}", error_type=type(e).__name__)
                 results[key] = None
         
         # Calculate summary statistics

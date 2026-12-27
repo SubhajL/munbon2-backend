@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import URL
 
-from db.database_manager import DatabaseManager
-from db.postgres_dsn import PostgresDsnError, parse_postgres_dsn
+from src.db.database_manager import DatabaseManager
+from src.db.postgres_dsn import PostgresDsnError, parse_postgres_dsn
 
 
 RAW_PASSWORD = "p@ss%:word/raw"
@@ -94,7 +94,7 @@ def test_malformed_urls_raise_fixed_redacted_error(raw_url):
 
 @pytest.mark.asyncio
 async def test_database_manager_uses_asyncpg_kwargs_and_sqlalchemy_url(monkeypatch):
-    from db import database_manager as module
+    from src.db import database_manager as module
 
     raw_url = (
         f"postgresql://planner:{ENCODED_PASSWORD}@[2001:db8::1]:6543/munbon_dev"
@@ -106,8 +106,9 @@ async def test_database_manager_uses_asyncpg_kwargs_and_sqlalchemy_url(monkeypat
     create_engine = Mock(return_value=engine)
     redis_client = Mock()
     redis_from_url = AsyncMock(return_value=redis_client)
-    monkeypatch.setattr(module.settings, "postgres_url", raw_url)
-    monkeypatch.setattr(module.settings, "environment", "production")
+    from src.config import get_settings
+    monkeypatch.setattr(get_settings(), "postgres_url", raw_url)
+    monkeypatch.setattr(get_settings(), "environment", "production")
     monkeypatch.setattr(module.asyncpg, "create_pool", create_pool)
     monkeypatch.setattr(module, "create_async_engine", create_engine)
     monkeypatch.setattr(module.redis, "from_url", redis_from_url)

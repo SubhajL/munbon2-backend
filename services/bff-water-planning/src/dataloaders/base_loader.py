@@ -1,7 +1,7 @@
 from typing import List, Any, Dict, Optional
 from aiodataloader import DataLoader
-from db import DatabaseManager
-from core import get_logger
+from ..db import DatabaseManager
+from ..core import get_logger
 
 logger = get_logger(__name__)
 

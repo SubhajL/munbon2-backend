@@ -1,20 +1,21 @@
+from src.config import get_settings
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
 import pytest
-from api.routes import planning_depths_v2
-from db.planning_depth_repository import PlanningDepthConflictError, RosterSnapshot
+from src.api.routes import planning_depths_v2
+from src.db.planning_depth_repository import PlanningDepthConflictError, RosterSnapshot
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from schemas.planning_depth import EffectivePrincipalProjection
-from schemas.planning_depth_v2 import (
+from src.schemas.planning_depth import EffectivePrincipalProjection
+from src.schemas.planning_depth_v2 import (
     PlanningDepthActiveSubmissionV2,
     PlanningDepthSubmissionReceiptV2,
     PlanningDepthSubmissionRequestV2,
 )
-from services.planning_depth_submission import (
+from src.services.planning_depth_submission import (
     RosterSection,
     expand_planning_depth_values,
 )
@@ -147,7 +148,7 @@ def _build_client(
         planning_depths_v2.get_database_manager
     ] = lambda: database_manager
     monkeypatch.setattr(
-        planning_depths_v2.settings,
+        get_settings(),
         "planning_depth_writes_enabled",
         "true",
     )
@@ -214,7 +215,7 @@ def test_v2_route_passes_the_loaded_snapshot_object_into_create(monkeypatch):
         planning_depths_v2.get_database_manager
     ] = lambda: _FakeDatabaseManager()
     monkeypatch.setattr(
-        planning_depths_v2.settings, "planning_depth_writes_enabled", "true"
+        get_settings(), "planning_depth_writes_enabled", "true"
     )
 
     async def load_roster(connection):
@@ -297,7 +298,7 @@ class TestPlanningDepthV2Routes:
         manager = _FakeDatabaseManager()
         client, _, _ = _build_client(monkeypatch, database_manager=manager)
         monkeypatch.setattr(
-            planning_depths_v2.settings,
+            get_settings(),
             "planning_depth_writes_enabled",
             "TRUE",
         )

@@ -1,10 +1,15 @@
+"""Canonical water-requirement client (injectable borrowed HTTP client)."""
+
+from __future__ import annotations
+
 from datetime import date
+from typing import Any, Callable, Optional
 from urllib.parse import quote
 
 import httpx
 
-from config import settings
-from core import get_logger
+from ..config import get_settings
+from ..core import get_logger
 
 logger = get_logger(__name__)
 
@@ -14,23 +19,45 @@ class WaterRequirementClientError(RuntimeError):
 
 
 class WaterRequirementClient:
-    def __init__(self, base_url: str | None = None):
-        self.base_url = (base_url or settings.ros_service_url).rstrip("/")
+    def __init__(
+        self,
+        base_url: str | None = None,
+        *,
+        http_client: Optional[httpx.AsyncClient] = None,
+        settings_getter: Optional[Callable[[], Any]] = None,
+    ) -> None:
+        self._base_url_override = base_url.rstrip("/") if base_url is not None else None
+        self._http_client = http_client
+        self._settings_getter = settings_getter if callable(settings_getter) else get_settings
         self.timeout = httpx.Timeout(30.0, connect=5.0)
 
+    @property
+    def base_url(self) -> str:
+        if self._base_url_override is not None:
+            return self._base_url_override
+        return str(self._settings_getter().ros_service_url).rstrip("/")
+
     async def _get(self, path: str, params: dict) -> dict:
+        url = f"{self.base_url}{path}"
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(f"{self.base_url}{path}", params=params)
-                response.raise_for_status()
-                payload = response.json()
+            if self._http_client is not None:
+                response = await self._http_client.get(
+                    url, params=params, timeout=self.timeout
+                )
+            else:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    response = await client.get(url, params=params)
+            response.raise_for_status()
+            payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             logger.error(
                 "Canonical water requirement request failed",
                 path=path,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
-            raise WaterRequirementClientError(str(exc)) from exc
+            raise WaterRequirementClientError(
+                "canonical water requirement request failed"
+            ) from exc
         if not isinstance(payload, dict):
             raise WaterRequirementClientError(
                 "canonical water requirement response must be an object"
