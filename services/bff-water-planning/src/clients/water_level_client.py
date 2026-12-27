@@ -4,32 +4,45 @@ Handles fetching water level data from various sources including
 manual readings, sensor data, and aggregated values
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from datetime import datetime, date, timedelta
 import httpx
 from decimal import Decimal
 import asyncio
 
-from config import settings
-from core import get_logger
-from db import DatabaseManager
+from ..config import get_settings
+from ..core import get_logger
+from ..db import DatabaseManager
 
 logger = get_logger(__name__)
 
 
 class WaterLevelClient:
     """Client for fetching and managing water level data"""
-    
-    def __init__(self):
+
+    def __init__(
+        self,
+        *,
+        db_manager: Optional[Any] = None,
+        http_client: Optional[httpx.AsyncClient] = None,
+        settings_getter: Optional[Callable[[], Any]] = None,
+    ) -> None:
         self.logger = logger.bind(client="water_level")
-        self.db = DatabaseManager()
-        # Use mock server URL if enabled, otherwise use sensor data service URL
-        if settings.use_mock_server:
-            self.sensor_data_url = f"{settings.mock_server_url}/sensor"
-        else:
-            self.sensor_data_url = getattr(settings, 'sensor_data_url', 'http://localhost:3003')
+        self._settings_getter = settings_getter if callable(settings_getter) else get_settings
+        self._http_client = http_client
+        self.db = db_manager if db_manager is not None else DatabaseManager(settings_getter=self._settings_getter)
         self.timeout = httpx.Timeout(30.0, connect=5.0)
-        self._use_mock = settings.use_mock_server
+
+    @property
+    def _use_mock(self) -> bool:
+        return bool(self._settings_getter().use_mock_server)
+
+    @property
+    def sensor_data_url(self) -> str:
+        cfg = self._settings_getter()
+        if cfg.use_mock_server:
+            return f"{cfg.mock_server_url}/sensor".rstrip("/")
+        return str(getattr(cfg, "sensor_data_url", "http://localhost:3003")).rstrip("/")
         
     async def get_current_water_level(self, section_id: str) -> Optional[Dict]:
         """
@@ -77,7 +90,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to get current water level", 
-                            section_id=section_id, error=str(e))
+                            section_id=section_id, error_type=type(e).__name__)
             return None
     
     async def get_manual_readings(self, section_id: str, target_date: date) -> List[Dict]:
@@ -134,7 +147,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to get manual readings", 
-                            section_id=section_id, date=str(target_date), error=str(e))
+                            section_id=section_id, date=str(target_date), error_type=type(e).__name__)
             return []
     
     async def get_sensor_readings(self, section_id: str, target_date: date) -> List[Dict]:
@@ -171,7 +184,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to get sensor readings", 
-                            section_id=section_id, date=str(target_date), error=str(e))
+                            section_id=section_id, date=str(target_date), error_type=type(e).__name__)
             return []
     
     async def get_water_level_with_thresholds(self, section_id: str) -> Optional[Dict]:
@@ -210,7 +223,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to get water level with thresholds", 
-                            section_id=section_id, error=str(e))
+                            section_id=section_id, error_type=type(e).__name__)
             return None
     
     async def calculate_adjustment_factor(self, section_id: str, water_level_m: float) -> float:
@@ -245,7 +258,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to calculate adjustment factor", 
-                            section_id=section_id, water_level=water_level_m, error=str(e))
+                            section_id=section_id, water_level=water_level_m, error_type=type(e).__name__)
             return 1.0
     
     async def save_demand_adjustment(
@@ -285,7 +298,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to save demand adjustment", 
-                            section_id=section_id, date=str(target_date), error=str(e))
+                            section_id=section_id, date=str(target_date), error_type=type(e).__name__)
             return False
     
     async def trigger_aggregation(self, section_id: str, target_date: date) -> bool:
@@ -296,7 +309,7 @@ class WaterLevelClient:
             return True
         except Exception as e:
             self.logger.error("Failed to trigger aggregation", 
-                            section_id=section_id, date=str(target_date), error=str(e))
+                            section_id=section_id, date=str(target_date), error_type=type(e).__name__)
             return False
     
     # Private helper methods
@@ -335,7 +348,7 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to get latest sensor reading", 
-                            section_id=section_id, error=str(e))
+                            section_id=section_id, error_type=type(e).__name__)
             return None
     
     async def _get_section_thresholds(self, section_id: str) -> Dict[str, float]:
@@ -360,33 +373,40 @@ class WaterLevelClient:
             
         except Exception as e:
             self.logger.error("Failed to get section thresholds", 
-                            section_id=section_id, error=str(e))
+                            section_id=section_id, error_type=type(e).__name__)
             return {}
     
     async def _fetch_from_sensor_service(self, section_id: str, target_date: date) -> List[Dict]:
         """Fetch water level data from sensor-data service"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.sensor_data_url}/api/v1/water-levels/{section_id}",
-                    params={
-                        "date": target_date.isoformat(),
-                        "include_raw": True
-                    }
+            url = f"{self.sensor_data_url}/api/v1/water-levels/{section_id}"
+            params = {
+                "date": target_date.isoformat(),
+                "include_raw": True,
+            }
+            if self._http_client is not None:
+                response = await self._http_client.get(
+                    url, params=params, timeout=self.timeout
                 )
-                
-                if response.status_code == 200:
-                    data = response.json()
-                    return [
-                        self._format_external_sensor_reading(reading) 
-                        for reading in data.get("readings", [])
-                    ]
-                
-                return []
-                
+            else:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    response = await client.get(url, params=params)
+
+            if response.status_code == 200:
+                data = response.json()
+                return [
+                    self._format_external_sensor_reading(reading)
+                    for reading in data.get("readings", [])
+                ]
+
+            return []
+
         except Exception as e:
-            self.logger.error("Failed to fetch from sensor service", 
-                            section_id=section_id, error=str(e))
+            self.logger.error(
+                "Failed to fetch from sensor service",
+                section_id=section_id,
+                error_type=type(e).__name__,
+            )
             return []
     
     def _format_sensor_reading(self, row: Dict) -> Dict:

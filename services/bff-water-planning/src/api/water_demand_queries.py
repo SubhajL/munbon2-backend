@@ -4,14 +4,14 @@ from datetime import datetime, date, timedelta
 import asyncio
 from sqlalchemy import select, and_, func, text
 
-from schemas.time_based_demand import (
+from ..schemas.time_based_demand import (
     DailyDemandType, AccumulatedDemandType, DemandComparisonType,
     SeasonalDemandSummaryType, MonthlyDemandType, SpatialDemandType,
     DemandTimeSeriesType, TimePeriodEnum, CalculationMethodEnum
 )
-from schemas.crop_season import CropSeasonConfigType, CropSeasonConfigInput, CropSeasonInitResult
-from context import GraphQLContext
-from core import get_logger
+from ..schemas.crop_season import CropSeasonConfigType, CropSeasonConfigInput, CropSeasonInitResult
+from ..context import GraphQLContext
+from ..core import get_logger
 
 logger = get_logger(__name__)
 

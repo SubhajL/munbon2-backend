@@ -3,10 +3,10 @@ from typing import Optional, List
 from datetime import datetime
 from strawberry.scalars import JSON
 
-from api.auth import require_graphql_role
-from context import GraphQLContext
-from services.awd_integration import AWDIntegrationService
-from core import get_logger
+from ..api.auth import require_graphql_role
+from ..context import GraphQLContext
+from ..services.awd_integration import AWDIntegrationService
+from ..core import get_logger
 
 logger = get_logger(__name__)
 
@@ -63,7 +63,11 @@ class AWDMutations:
     ) -> AWDStatus:
         """Update AWD monitoring data from field sensors"""
         require_graphql_role(info, "supervisor")
-        awd_service = AWDIntegrationService()
+        rt = getattr(info.context, "runtime", None)
+        awd_service = getattr(rt, "awd_integration", None)
+        owns_service = awd_service is None
+        if owns_service:
+            awd_service = AWDIntegrationService()
         
         try:
             # Update moisture reading
@@ -108,7 +112,8 @@ class AWDMutations:
                 )
                 
         finally:
-            await awd_service.close()
+            if owns_service:
+                await awd_service.close()
     
     @strawberry.mutation
     async def activate_awd_mode(
@@ -118,7 +123,11 @@ class AWDMutations:
     ) -> AWDActivationResult:
         """Activate AWD mode for a specific plot"""
         require_graphql_role(info, "supervisor")
-        awd_service = AWDIntegrationService()
+        rt = getattr(info.context, "runtime", None)
+        awd_service = getattr(rt, "awd_integration", None)
+        owns_service = awd_service is None
+        if owns_service:
+            awd_service = AWDIntegrationService()
         
         try:
             # Prepare AWD parameters
@@ -162,7 +171,7 @@ class AWDMutations:
             logger.error(
                 "Error activating AWD",
                 plot_id=input.plot_id,
-                error=str(e)
+                error_type=type(e).__name__
             )
             return AWDActivationResult(
                 success=False,
@@ -172,7 +181,8 @@ class AWDMutations:
                 estimated_annual_savings_m3=None
             )
         finally:
-            await awd_service.close()
+            if owns_service:
+                await awd_service.close()
     
     @strawberry.mutation
     async def deactivate_awd_mode(
@@ -183,7 +193,11 @@ class AWDMutations:
     ) -> bool:
         """Deactivate AWD mode for a plot"""
         require_graphql_role(info, "supervisor")
-        awd_service = AWDIntegrationService()
+        rt = getattr(info.context, "runtime", None)
+        awd_service = getattr(rt, "awd_integration", None)
+        owns_service = awd_service is None
+        if owns_service:
+            awd_service = AWDIntegrationService()
         
         try:
             success = await awd_service.client.deactivate_awd(plot_id, reason)
@@ -199,7 +213,8 @@ class AWDMutations:
             return success
             
         finally:
-            await awd_service.close()
+            if owns_service:
+                await awd_service.close()
     
     @strawberry.mutation
     async def batch_update_awd_monitoring(
@@ -209,7 +224,11 @@ class AWDMutations:
     ) -> List[AWDStatus]:
         """Batch update AWD monitoring data"""
         require_graphql_role(info, "supervisor")
-        awd_service = AWDIntegrationService()
+        rt = getattr(info.context, "runtime", None)
+        awd_service = getattr(rt, "awd_integration", None)
+        owns_service = awd_service is None
+        if owns_service:
+            awd_service = AWDIntegrationService()
         results = []
         
         try:
@@ -246,4 +265,5 @@ class AWDMutations:
             return results
             
         finally:
-            await awd_service.close()
+            if owns_service:
+                await awd_service.close()

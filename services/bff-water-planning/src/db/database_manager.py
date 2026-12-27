@@ -1,14 +1,13 @@
 import asyncio
 import asyncpg
-from typing import Dict, List, Optional, Any, AsyncGenerator
+from typing import Dict, List, Optional, Any, AsyncGenerator, Callable
 from datetime import datetime
 import redis.asyncio as redis
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.pool import QueuePool
 from contextlib import asynccontextmanager
 
-from core import get_logger
-from config import settings
+from ..core import get_logger
+from ..config import get_settings
 from .postgres_dsn import parse_postgres_dsn
 from .repository import (
     SectionRepository, DemandRepository, PerformanceRepository,
@@ -19,19 +18,41 @@ logger = get_logger(__name__)
 
 
 class DatabaseManager:
-    """Manages database connections and operations"""
-    
-    def __init__(self):
+    """Manages database connections and operations (pool-clamped, ownership-safe)."""
+
+    def __init__(
+        self,
+        *,
+        settings_getter: Optional[Callable[[], Any]] = None,
+        redis_client: Optional[Any] = None,
+    ) -> None:
         self.logger = logger.bind(component="database_manager")
+        self._settings_getter = settings_getter
+        self._owns_redis_client = redis_client is None
         self._pg_pool: Optional[asyncpg.Pool] = None
-        self._redis_client: Optional[redis.Redis] = None
+        self._redis_client: Optional[Any] = redis_client
         self.engine = None
         self.async_session = None
-    
+
+    def _active_settings(self) -> Any:
+        if callable(self._settings_getter):
+            return self._settings_getter()
+        from ..config import get_settings
+
+        return get_settings()
+
     async def initialize(self):
-        """Initialize database connections"""
+        """Initialize database connections with bounded monolith pools & rollback on error."""
+        if self._pg_pool is not None and self.engine is not None:
+            return
+        cfg = self._active_settings()
+        raw_max = max(1, int(cfg.db_pool_max_size))
+        raw_min = min(max(1, int(cfg.db_pool_min_size)), raw_max)
+        sa_max = max(1, int(cfg.sa_pool_max or raw_max))
+        sa_min = min(max(1, int(cfg.db_pool_min_size)), sa_max)
+        sa_overflow = max(0, sa_max - sa_min)
         try:
-            postgres_dsn = parse_postgres_dsn(settings.postgres_url)
+            postgres_dsn = parse_postgres_dsn(cfg.postgres_url)
             pool_connect_args = postgres_dsn.asyncpg_connect_args()
             pool_server_settings = {
                 "application_name": "bff-water-planning",
@@ -40,13 +61,12 @@ class DatabaseManager:
                 **pool_connect_args.pop("server_settings", {}),
             }
 
-            # PostgreSQL connection pool for raw queries (asyncpg)
             self._pg_pool = await asyncpg.create_pool(
                 **pool_connect_args,
-                min_size=settings.db_pool_min_size,
-                max_size=settings.db_pool_max_size,
-                max_queries=settings.db_pool_max_queries,
-                max_inactive_connection_lifetime=settings.db_pool_max_inactive_connection_lifetime,
+                min_size=raw_min,
+                max_size=raw_max,
+                max_queries=cfg.db_pool_max_queries,
+                max_inactive_connection_lifetime=cfg.db_pool_max_inactive_connection_lifetime,
                 timeout=60,
                 command_timeout=60,
                 server_settings=pool_server_settings,
@@ -58,17 +78,14 @@ class DatabaseManager:
                 "statement_timeout": "60000",
                 **engine_connect_args.pop("server_settings", {}),
             }
-            # SQLAlchemy async engine with proper pooling and connection recycling
-            # Using QueuePool instead of NullPool for better connection management
             self.engine = create_async_engine(
                 postgres_dsn.sqlalchemy_url(),
-                echo=settings.environment == "development",
+                echo=False,
                 pool_pre_ping=True,
-                poolclass=QueuePool,
-                pool_size=settings.db_pool_min_size,
-                max_overflow=settings.db_pool_max_size - settings.db_pool_min_size,
+                pool_size=sa_min,
+                max_overflow=sa_overflow,
                 pool_timeout=30,
-                pool_recycle=3600,  # Recycle connections after 1 hour
+                pool_recycle=3600,
                 connect_args={
                     **engine_connect_args,
                     "timeout": 60,
@@ -77,40 +94,63 @@ class DatabaseManager:
                 },
             )
 
-            # Create async session factory
             self.async_session = async_sessionmaker(
                 self.engine,
                 class_=AsyncSession,
-                expire_on_commit=False
+                expire_on_commit=False,
             )
-            
-            # Redis connection
-            self._redis_client = await redis.from_url(
-                settings.redis_url,
-                encoding="utf-8",
-                decode_responses=True
-            )
-            
-            # Test connections
+
+            if self._owns_redis_client:
+                self._redis_client = await redis.from_url(
+                    cfg.redis_url,
+                    encoding="utf-8",
+                    decode_responses=True,
+                )
+
             await self._test_connections()
-            
             self.logger.info("Database connections initialized")
-            
-        except Exception as e:
-            self.logger.error("Failed to initialize databases", error=str(e))
+        except BaseException as e:
+            if isinstance(e, Exception):
+                self.logger.error(
+                    "Failed to initialize databases", error_type=type(e).__name__
+                )
+            await self.close()
             raise
-    
+
     async def close(self):
-        """Close database connections"""
-        if self._pg_pool:
-            await self._pg_pool.close()
-        
-        if self.engine:
-            await self.engine.dispose()
-        
-        if self._redis_client:
-            await self._redis_client.close()
-        
+        """Close owned database connections independently and reset handles."""
+        pg_pool = self._pg_pool
+        engine = self.engine
+        redis_client = self._redis_client
+        self._pg_pool = None
+        self.engine = None
+        self.async_session = None
+        self._redis_client = None
+
+        if pg_pool is not None:
+            try:
+                await pg_pool.close()
+            except Exception as exc:
+                self.logger.error(
+                    "Failed to close PostgreSQL pool", error_type=type(exc).__name__
+                )
+
+        if engine is not None:
+            try:
+                await engine.dispose()
+            except Exception as exc:
+                self.logger.error(
+                    "Failed to dispose SQLAlchemy engine", error_type=type(exc).__name__
+                )
+
+        if self._owns_redis_client and redis_client is not None:
+            try:
+                await redis_client.close()
+            except Exception as exc:
+                self.logger.error(
+                    "Failed to close Redis client", error_type=type(exc).__name__
+                )
+
         self.logger.info("Database connections closed")
     
     async def _test_connections(self):
@@ -137,7 +177,7 @@ class DatabaseManager:
                     await conn.fetchval("SELECT 1")
                     health["postgres"] = True
         except Exception as e:
-            self.logger.error("PostgreSQL health check failed", error=str(e))
+            self.logger.error("PostgreSQL health check failed", error_type=type(e).__name__)
         
         try:
             # Check Redis
@@ -145,7 +185,7 @@ class DatabaseManager:
                 await self._redis_client.ping()
                 health["redis"] = True
         except Exception as e:
-            self.logger.error("Redis health check failed", error=str(e))
+            self.logger.error("Redis health check failed", error_type=type(e).__name__)
         
         return health
     
@@ -202,18 +242,18 @@ class DatabaseManager:
             value = await self._redis_client.get(key)
             return value
         except Exception as e:
-            self.logger.error("Cache get failed", key=key, error=str(e))
+            self.logger.error("Cache get failed", key=key, error_type=type(e).__name__)
             return None
     
     async def set_cached(self, key: str, value: Any, ttl: int = None):
         """Set value in cache with optional TTL"""
         try:
             if ttl is None:
-                ttl = settings.cache_ttl_seconds
+                ttl = self._active_settings().cache_ttl_seconds
             
             await self._redis_client.setex(key, ttl, value)
         except Exception as e:
-            self.logger.error("Cache set failed", key=key, error=str(e))
+            self.logger.error("Cache set failed", key=key, error_type=type(e).__name__)
     
     async def delete_cached(self, pattern: str):
         """Delete cached values matching pattern"""
@@ -222,7 +262,7 @@ class DatabaseManager:
             if keys:
                 await self._redis_client.delete(*keys)
         except Exception as e:
-            self.logger.error("Cache delete failed", pattern=pattern, error=str(e))
+            self.logger.error("Cache delete failed", pattern=pattern, error_type=type(e).__name__)
     
     # Demand operations
     async def save_demand(self, demand: Dict) -> str:
@@ -372,6 +412,21 @@ class DatabaseManager:
         async with self._pg_pool.acquire() as conn:
             yield conn
 
+    async def fetch_one(self, query: str, *args: Any) -> Optional[Any]:
+        """Acquire a connection, run fetchrow, and release immediately."""
+        async with self.get_connection() as conn:
+            return await conn.fetchrow(query, *args)
+
+    async def fetch_all(self, query: str, *args: Any) -> List[Any]:
+        """Acquire a connection, run fetch, and release immediately."""
+        async with self.get_connection() as conn:
+            return list(await conn.fetch(query, *args))
+
+    async def execute(self, query: str, *args: Any) -> Any:
+        """Acquire a connection, run execute, and release immediately."""
+        async with self.get_connection() as conn:
+            return await conn.execute(query, *args)
+
     def get_redis_client(self):
         if self._redis_client is None:
             raise RuntimeError(
@@ -383,29 +438,44 @@ class DatabaseManager:
     @asynccontextmanager
     async def get_session(self):
         """Get database session for repository operations"""
+        if self.async_session is None:
+            raise RuntimeError(
+                "DatabaseManager is not initialized - call initialize() first"
+            )
         async with self.async_session() as session:
             yield session
-    
+
+    @asynccontextmanager
     async def get_section_repository(self):
         """Get section repository with session"""
         async with self.get_session() as session:
             yield SectionRepository(session)
-    
+
+    @asynccontextmanager
     async def get_demand_repository(self):
         """Get demand repository with session"""
         async with self.get_session() as session:
             yield DemandRepository(session)
-    
+
+    @asynccontextmanager
     async def get_performance_repository(self):
         """Get performance repository with session"""
         async with self.get_session() as session:
             yield PerformanceRepository(session)
-    
+
+    @asynccontextmanager
+    async def get_section_performance_repository(self):
+        """Compatibility alias matching water_planning_core callers."""
+        async with self.get_session() as session:
+            yield PerformanceRepository(session)
+
+    @asynccontextmanager
     async def get_gate_mapping_repository(self):
         """Get gate mapping repository with session"""
         async with self.get_session() as session:
             yield GateMappingRepository(session)
-    
+
+    @asynccontextmanager
     async def get_gate_demand_repository(self):
         """Get gate demand repository with session"""
         async with self.get_session() as session:

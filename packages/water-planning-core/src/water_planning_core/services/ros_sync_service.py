@@ -195,51 +195,58 @@ class RosSyncService:
                 "sync_interval_seconds": self.sync_interval,
                 "enabled": False,
             }
-        gis_url = self.client.base_urls.get("gis", "").strip().rstrip("/")
-        if not gis_url:
-            raise ExternalServiceNotConfiguredError(
-                "External service URL for 'gis' is not configured"
-            )
-        params = {
-            "year": datetime.now().year,
-            "week": datetime.now().isocalendar()[1],
-        }
-        borrowed_getter = getattr(self.client, "get_borrowed_http_client", None)
-        borrowed = borrowed_getter("gis") if callable(borrowed_getter) else None
-        try:
-            if borrowed is not None:
-                response = await borrowed.get(
-                    f"{gis_url}/api/v1/ros-demands/summary",
-                    params=params,
-                    timeout=self.client.timeout,
+        snapshot = self._sync_guard() if callable(self._sync_guard) else None
+        pin_ctx = (
+            self.client.pinned_base_urls(snapshot)
+            if snapshot and hasattr(self.client, "pinned_base_urls")
+            else nullcontext()
+        )
+        with pin_ctx:
+            gis_url = self.client.base_urls.get("gis", "").strip().rstrip("/")
+            if not gis_url:
+                raise ExternalServiceNotConfiguredError(
+                    "External service URL for 'gis' is not configured"
                 )
-            else:
-                http_mod = self._httpx_module_getter()
-                async with http_mod.AsyncClient(timeout=self.client.timeout) as client:
-                    response = await client.get(
+            params = {
+                "year": datetime.now().year,
+                "week": datetime.now().isocalendar()[1],
+            }
+            borrowed_getter = getattr(self.client, "get_borrowed_http_client", None)
+            borrowed = borrowed_getter("gis") if callable(borrowed_getter) else None
+            try:
+                if borrowed is not None:
+                    response = await borrowed.get(
                         f"{gis_url}/api/v1/ros-demands/summary",
                         params=params,
+                        timeout=self.client.timeout,
                     )
+                else:
+                    http_mod = self._httpx_module_getter()
+                    async with http_mod.AsyncClient(timeout=self.client.timeout) as client:
+                        response = await client.get(
+                            f"{gis_url}/api/v1/ros-demands/summary",
+                            params=params,
+                        )
 
-            if response.status_code == 200:
-                data = response.json()
-                summary = data.get("data", [])
+                if response.status_code == 200:
+                    data = response.json()
+                    summary = data.get("data", [])
 
-                total_parcels = sum(s["parcel_count"] for s in summary)
-                total_demand = sum(s["total_net_demand_m3"] for s in summary)
+                    total_parcels = sum(s["parcel_count"] for s in summary)
+                    total_demand = sum(s["total_net_demand_m3"] for s in summary)
 
-                return {
-                    "is_running": self.is_running,
-                    "sync_interval_seconds": self.sync_interval,
-                    "last_sync": datetime.utcnow(),
-                    "current_week": datetime.now().isocalendar()[1],
-                    "current_year": datetime.now().year,
-                    "synced_parcels": total_parcels,
-                    "total_demand_m3": total_demand,
-                }
+                    return {
+                        "is_running": self.is_running,
+                        "sync_interval_seconds": self.sync_interval,
+                        "last_sync": datetime.utcnow(),
+                        "current_week": datetime.now().isocalendar()[1],
+                        "current_year": datetime.now().year,
+                        "synced_parcels": total_parcels,
+                        "total_demand_m3": total_demand,
+                    }
 
-        except Exception as e:
-            self.logger.error("Failed to get sync status", error_type=type(e).__name__)
+            except Exception as e:
+                self.logger.error("Failed to get sync status", error_type=type(e).__name__)
 
         return {
             "is_running": self.is_running,

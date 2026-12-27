@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from schemas.planning_depth import PlanningDepthSubmissionRequest
-from services.planning_depth_submission import (
+from src.schemas.planning_depth import PlanningDepthSubmissionRequest
+from src.services.planning_depth_submission import (
     PlanningDepthRateLimitExceeded,
     PlanningDepthValidationError,
     RosterSection,

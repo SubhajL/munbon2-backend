@@ -5,14 +5,14 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 
-from api.auth import (
+from ...api.auth import (
     NoStoreAPIRoute,
     get_database_manager,
     require_operator_principal,
     require_supervisor_principal,
 )
-from core import get_logger
-from schemas.planning_depth import EffectivePrincipalProjection
+from ...core import get_logger
+from ...schemas.planning_depth import EffectivePrincipalProjection
 
 logger = get_logger(__name__)
 router = APIRouter(
@@ -151,7 +151,7 @@ async def initialize_season(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to initialize crop season", error=str(e))
+        logger.error("Failed to initialize crop season", error_type=type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to initialize crop season"
         ) from e

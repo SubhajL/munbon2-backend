@@ -11,12 +11,12 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 import pytest_asyncio
-from db.migration_runner import (
+from src.db.migration_runner import (
     MigrationChecksumError,
     apply_migrations,
     migration_status,
 )
-from db.planning_depth_repository import (
+from src.db.planning_depth_repository import (
     PlanningDepthConflictError,
     PlanningDepthRosterUnavailableError,
     create_planning_depth_submission,
@@ -26,11 +26,11 @@ from db.planning_depth_repository import (
     load_authoritative_planning_depth_roster,
     load_planning_depth_roster_snapshot,
 )
-from schemas.planning_depth import (
+from src.schemas.planning_depth import (
     EffectivePrincipalProjection,
     PlanningDepthSubmissionRequest,
 )
-from schemas.planning_depth_v2 import PlanningDepthSubmissionRequestV2
+from src.schemas.planning_depth_v2 import PlanningDepthSubmissionRequestV2
 
 TEST_URL = os.getenv("BFF_TEST_POSTGRES_URL")
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"

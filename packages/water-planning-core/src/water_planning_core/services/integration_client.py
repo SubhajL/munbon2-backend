@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 import math
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -168,18 +169,36 @@ class IntegrationClient:
     async def _request(
         self, target: str, method: str, url: str, **kwargs: Any
     ) -> httpx.Response:
+        # Never follow redirects on internal/upstream calls (prevents cross-origin header forwarding).
+        kwargs.pop("follow_redirects", None)
         borrowed = self._http_clients.get(target)
         if borrowed is not None:
-            return await borrowed.request(method, url, timeout=self.timeout, **kwargs)
+            return await borrowed.request(
+                method,
+                url,
+                timeout=self.timeout,
+                follow_redirects=False,
+                **kwargs,
+            )
         http_mod = self._httpx_module_getter()
-        async with http_mod.AsyncClient(timeout=self.timeout) as client:
-            return await getattr(client, method.lower())(url, **kwargs)
+        async with http_mod.AsyncClient(
+            timeout=self.timeout, follow_redirects=False
+        ) as client:
+            return await getattr(client, method.lower())(
+                url, follow_redirects=False, **kwargs
+            )
 
     def _flow_headers(self) -> Dict[str, str]:
         if not callable(self._settings_getter):
             return {}
         active_settings = self._settings_getter()
         if getattr(active_settings, "use_mock_server", False):
+            return {}
+        flow_url = str(self.base_urls.get("flow_monitoring") or "").strip()
+        if not flow_url:
+            return {}
+        parsed = urlsplit(flow_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
             return {}
         internal_auth = getattr(active_settings, "flow_monitoring_internal_auth", None)
         if internal_auth is None:

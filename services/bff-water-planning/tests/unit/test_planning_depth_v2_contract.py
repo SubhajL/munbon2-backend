@@ -4,13 +4,13 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
-from schemas.planning_depth import PlanningDepthSubmissionRequest
-from schemas.planning_depth_v2 import (
+from src.schemas.planning_depth import PlanningDepthSubmissionRequest
+from src.schemas.planning_depth_v2 import (
     PlanningDepthActiveSubmissionV2,
     PlanningDepthSubmissionReceiptV2,
     PlanningDepthSubmissionRequestV2,
 )
-from services.planning_depth_submission import canonicalize_planning_depth_request
+from src.services.planning_depth_submission import canonicalize_planning_depth_request
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ROOT = REPO_ROOT / "contracts" / "planning-depth-submissions" / "v2"

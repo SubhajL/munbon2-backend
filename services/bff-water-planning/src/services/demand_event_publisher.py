@@ -1,165 +1,163 @@
-"""Demand event publisher for Redis coordination."""
+"""Demand event publisher for Redis coordination (injectable, sanitized logs)."""
+
+from __future__ import annotations
+
+from datetime import datetime
 import json
 import logging
-from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from src.config.redis import redis_config
+from ..config.redis import RedisConfig, get_redis_config
 
 logger = logging.getLogger(__name__)
 
 
 class DemandEventPublisher:
     """Publishes water demand calculation events to Redis."""
-    
-    def __init__(self):
-        self.enabled = True  # Can be toggled via config
+
+    def __init__(self, *, redis_config_obj: Optional[RedisConfig] = None) -> None:
+        self._redis_config = redis_config_obj
+        self.enabled = True
         self.channel_prefix = "water:demands:"
-        
+
+    def _active_redis_config(self) -> RedisConfig:
+        if self._redis_config is not None:
+            return self._redis_config
+        return get_redis_config()
+
     async def publish_zone_demand_ready(
-        self, 
-        zone_id: str, 
-        week_start: str, 
-        demand_summary: Dict
+        self,
+        zone_id: str,
+        week_start: str,
+        demand_summary: Dict[str, Any],
     ) -> bool:
-        """
-        Publish event when zone demands are calculated and saved to DB.
-        
-        Args:
-            zone_id: Zone identifier (e.g., '01-02')
-            week_start: Week start date in ISO format
-            demand_summary: Summary data including total_demand_m3, section_count
-            
-        Returns:
-            bool: True if published successfully
-        """
-        if not self.enabled or not redis_config.is_connected:
+        rc = self._active_redis_config()
+        if not self.enabled or not rc.is_connected:
             return False
-            
         try:
             event_data = {
-                'event_type': 'zone_demand_ready',
-                'zone_id': zone_id,
-                'week_start': week_start,
-                'total_demand_m3': demand_summary.get('total_demand_m3', 0),
-                'section_count': demand_summary.get('section_count', 0),
-                'timestamp': datetime.utcnow().isoformat(),
-                'source': 'water_planning_bff'
+                "event_type": "zone_demand_ready",
+                "zone_id": zone_id,
+                "week_start": week_start,
+                "total_demand_m3": demand_summary.get("total_demand_m3", 0),
+                "section_count": demand_summary.get("section_count", 0),
+                "timestamp": datetime.utcnow().isoformat(),
+                "source": "water_planning_bff",
             }
-            
             channel = f"{self.channel_prefix}updated"
             message = json.dumps(event_data)
-            
-            if redis_config.publisher:
-                await redis_config.publisher.publish(channel, message)
-                logger.info(f"Published zone demand event for {zone_id}, week {week_start}")
+            if rc.publisher:
+                await rc.publisher.publish(channel, message)
+                logger.info(
+                    "Published zone demand event",
+                    extra={"zone_id": zone_id, "week_start": week_start},
+                )
                 return True
-                
-        except Exception as e:
-            logger.error(f"Failed to publish zone demand event: {e}")
-            
+        except Exception as exc:
+            logger.error(
+                "Failed to publish zone demand event",
+                extra={"error_type": type(exc).__name__},
+            )
         return False
-    
+
     async def publish_section_demand_ready(
-        self, 
-        section_id: str, 
-        week_start: str, 
-        demand_m3: float
+        self,
+        section_id: str,
+        week_start: str,
+        demand_m3: float,
     ) -> bool:
-        """
-        Publish event for section-level demand updates.
-        
-        Args:
-            section_id: Section identifier (e.g., '01-02-03-04')
-            week_start: Week start date in ISO format
-            demand_m3: Calculated demand in cubic meters
-            
-        Returns:
-            bool: True if published successfully
-        """
-        if not self.enabled or not redis_config.is_connected:
+        rc = self._active_redis_config()
+        if not self.enabled or not rc.is_connected:
             return False
-            
         try:
-            # Extract zone_id from section_id
             zone_id = section_id[:5] if len(section_id) >= 5 else section_id
-            
             event_data = {
-                'event_type': 'section_demand_ready',
-                'section_id': section_id,
-                'zone_id': zone_id,
-                'week_start': week_start,
-                'demand_m3': demand_m3,
-                'timestamp': datetime.utcnow().isoformat(),
-                'source': 'water_planning_bff'
+                "event_type": "section_demand_ready",
+                "section_id": section_id,
+                "zone_id": zone_id,
+                "week_start": week_start,
+                "demand_m3": demand_m3,
+                "timestamp": datetime.utcnow().isoformat(),
+                "source": "water_planning_bff",
             }
-            
             channel = f"{self.channel_prefix}updated"
             message = json.dumps(event_data)
-            
-            if redis_config.publisher:
-                await redis_config.publisher.publish(channel, message)
-                logger.debug(f"Published section demand event for {section_id}")
+            if rc.publisher:
+                await rc.publisher.publish(channel, message)
+                logger.debug(
+                    "Published section demand event",
+                    extra={"section_id": section_id},
+                )
                 return True
-                
-        except Exception as e:
-            logger.error(f"Failed to publish section demand event: {e}")
-            
+        except Exception as exc:
+            logger.error(
+                "Failed to publish section demand event",
+                extra={"error_type": type(exc).__name__},
+            )
         return False
-    
+
     async def publish_batch_demands_ready(
-        self, 
-        week_start: str, 
-        zone_list: List[Dict]
+        self,
+        week_start: str,
+        zone_list: List[Dict[str, Any]],
     ) -> bool:
-        """
-        Publish event when weekly batch calculation completes.
-        
-        Args:
-            week_start: Week start date in ISO format
-            zone_list: List of zones with their demand summaries
-            
-        Returns:
-            bool: True if published successfully
-        """
-        if not self.enabled or not redis_config.is_connected:
+        rc = self._active_redis_config()
+        if not self.enabled or not rc.is_connected:
             return False
-            
         try:
             event_data = {
-                'event_type': 'batch_demands_ready',
-                'week_start': week_start,
-                'zone_count': len(zone_list),
-                'zones': [
+                "event_type": "batch_demands_ready",
+                "week_start": week_start,
+                "zone_count": len(zone_list),
+                "zones": [
                     {
-                        'zone_id': zone['zone_id'],
-                        'total_demand_m3': zone.get('total_demand_m3', 0),
-                        'section_count': zone.get('section_count', 0)
+                        "zone_id": zone["zone_id"],
+                        "total_demand_m3": zone.get("total_demand_m3", 0),
+                        "section_count": zone.get("section_count", 0),
                     }
                     for zone in zone_list
                 ],
-                'timestamp': datetime.utcnow().isoformat(),
-                'source': 'water_planning_bff'
+                "timestamp": datetime.utcnow().isoformat(),
+                "source": "water_planning_bff",
             }
-            
             channel = f"{self.channel_prefix}batch"
             message = json.dumps(event_data)
-            
-            if redis_config.publisher:
-                await redis_config.publisher.publish(channel, message)
-                logger.info(f"Published batch demands event for {len(zone_list)} zones, week {week_start}")
+            if rc.publisher:
+                await rc.publisher.publish(channel, message)
+                logger.info(
+                    "Published batch demands event",
+                    extra={"zone_count": len(zone_list), "week_start": week_start},
+                )
                 return True
-                
-        except Exception as e:
-            logger.error(f"Failed to publish batch demands event: {e}")
-            
+        except Exception as exc:
+            logger.error(
+                "Failed to publish batch demands event",
+                extra={"error_type": type(exc).__name__},
+            )
         return False
-    
-    def set_enabled(self, enabled: bool):
-        """Enable or disable event publishing."""
+
+    def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled
-        logger.info(f"Demand event publishing {'enabled' if enabled else 'disabled'}")
+        logger.info(
+            "Demand event publishing toggled",
+            extra={"enabled": enabled},
+        )
 
 
-# Singleton instance
-demand_event_publisher = DemandEventPublisher()
+_publisher_singleton: Optional[DemandEventPublisher] = None
+
+
+def get_demand_event_publisher() -> DemandEventPublisher:
+    global _publisher_singleton
+    if _publisher_singleton is None:
+        _publisher_singleton = DemandEventPublisher()
+    return _publisher_singleton
+
+
+def __getattr__(name: str) -> Any:
+    if name == "demand_event_publisher":
+        return get_demand_event_publisher()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__all__ = ["DemandEventPublisher", "get_demand_event_publisher"]

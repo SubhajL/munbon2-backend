@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.rid_calendar import CropActivityState, crop_activity
-from services.daily_demand_calculator import DailyDemandCalculator
+from src.core.rid_calendar import CropActivityState, crop_activity
+from src.services.daily_demand_calculator import DailyDemandCalculator
 
 PLOT = {
     "plot_id": "P-1",
@@ -125,6 +125,6 @@ async def test_planting_and_harvest_dates_are_active(
         observed_on,
         expected_crop_week,
     )
-    calculator._get_aquacrop_demand.assert_awaited_once_with("P-1", observed_on)
+    calculator._get_aquacrop_demand.assert_awaited_once_with("P-1", observed_on, area_rai=10)
     calculator._calculate_awd_demand.assert_awaited_once()
     calculator._store_daily_demands.assert_awaited_once_with(result)

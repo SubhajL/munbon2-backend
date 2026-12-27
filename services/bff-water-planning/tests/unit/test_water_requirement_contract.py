@@ -6,13 +6,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.auth import get_scheduler_principal_client
-from api.routes import water_demand
-from clients.water_requirement_client import (
+from src.api.auth import get_scheduler_principal_client
+from src.api.routes import water_demand
+from src.clients.water_requirement_client import (
     WaterRequirementClient,
     WaterRequirementClientError,
 )
-from schemas.planning_depth import EffectivePrincipalProjection
+from src.schemas.planning_depth import EffectivePrincipalProjection
 
 SERVICE_DATE = date(2026, 7, 16)
 OPERATOR_AUTH_HEADER = {"Authorization": "Bearer operator-cred"}
@@ -233,7 +233,7 @@ def test_mutable_daily_demand_query_remains_only_on_deprecated_legacy_path():
 
 
 def test_bff_main_registers_canonical_daily_and_section_routes():
-    main = importlib.import_module("main")
+    main = importlib.import_module("src.main")
     route_paths = {route.path for route in main.app.routes}
 
     assert {

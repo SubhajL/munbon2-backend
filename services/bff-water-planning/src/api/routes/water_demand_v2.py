@@ -10,13 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from api.auth import (
+from ...api.auth import (
     NoStoreAPIRoute,
     get_database_manager,
     require_operator_principal,
 )
-from core import get_logger
-from db.weekly_demand_repository import WeeklyDemandRepository
+from ...core import get_logger
+from ...db.weekly_demand_repository import WeeklyDemandRepository
 
 logger = get_logger(__name__)
 router = APIRouter(
@@ -485,7 +485,7 @@ async def health_check(
             "data_available": len(current_week_sections) > 0 or len(current_week_zones) > 0
         }
     except Exception as e:
-        logger.error("Weekly demand v2 health check failed", error=str(e))
+        logger.error("Weekly demand v2 health check failed", error_type=type(e).__name__)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={

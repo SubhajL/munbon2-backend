@@ -17,6 +17,36 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
+_TRUTHY_DECODE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def _client_decodes_responses(redis_client: Any) -> bool:
+    pool = getattr(redis_client, "connection_pool", None)
+    # Check effective encoder first (catches redis-py 5.0.1 URL parsing where
+    # query strings like ?decode_responses=False/0/off still enable decoding).
+    if pool is not None:
+        get_encoder = getattr(pool, "get_encoder", None)
+        if callable(get_encoder):
+            try:
+                enc = get_encoder()
+                if enc is not None and bool(getattr(enc, "decode_responses", False)):
+                    return True
+            except Exception:
+                return True
+        encoder = getattr(pool, "encoder", None)
+        if encoder is not None and bool(getattr(encoder, "decode_responses", False)):
+            return True
+    kwargs = getattr(pool, "connection_kwargs", {}) or {}
+    raw_val = kwargs.get("decode_responses")
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, int):
+        return raw_val != 0
+    if isinstance(raw_val, str):
+        return raw_val.strip().lower() in _TRUTHY_DECODE_VALUES
+    return bool(raw_val)
+
+
 class CacheManager:
     """DI-decoupled Redis cache manager for water-planning services."""
 
@@ -28,14 +58,20 @@ class CacheManager:
         cache_ttl_seconds: Optional[int] = None,
         settings_getter: Optional[Callable[[], Any]] = None,
         redis_module_getter: Optional[Callable[[], Any]] = None,
+        redis_client: Optional[Any] = None,
     ) -> None:
+        if redis_client is not None and _client_decodes_responses(redis_client):
+            raise ValueError(
+                "CacheManager borrowed redis_client must use decode_responses=False"
+            )
         self._redis_url_override = redis_url
         self._service_name_override = service_name
         self._cache_ttl_override = cache_ttl_seconds
         self._settings_getter = settings_getter
         self._redis_module_getter = redis_module_getter or (lambda: redis)
+        self._owns_redis_client = redis_client is None
         self.logger = logger.bind(service="cache_manager")
-        self.redis_client = None
+        self.redis_client = redis_client
         self._connected = False
 
         self.ttl_config = {
@@ -101,6 +137,18 @@ class CacheManager:
             lock = asyncio.Lock()
             self._connect_lock = lock
         async with lock:
+            if not self._owns_redis_client and self.redis_client is not None:
+                try:
+                    await self.redis_client.ping()
+                    self._connected = True
+                    return True
+                except Exception as e:
+                    self._connected = False
+                    self.logger.error(
+                        "Failed to ping borrowed Redis cache",
+                        error_type=type(e).__name__,
+                    )
+                    return False
             if self._connected and self.redis_client is not None:
                 return True
             candidate = None
@@ -148,7 +196,10 @@ class CacheManager:
                 return False
 
     async def disconnect(self) -> None:
-        """Disconnect from Redis"""
+        """Disconnect from Redis (never closes caller-owned borrowed clients)."""
+        if not getattr(self, "_owns_redis_client", True):
+            self._connected = False
+            return
         client = self.redis_client
         self.redis_client = None
         self._connected = False
@@ -221,9 +272,11 @@ class CacheManager:
             self.logger.error("Cache delete error", error_type=type(e).__name__, namespace=namespace)
             return False
 
-    async def delete_pattern(self, pattern: str) -> int:
+    async def delete_pattern(self, pattern: str, *, raise_on_error: bool = False) -> int:
         """Delete all keys matching pattern"""
         if not self._connected:
+            if raise_on_error:
+                raise RuntimeError("Cache service unavailable")
             return 0
 
         try:
@@ -239,6 +292,8 @@ class CacheManager:
 
         except Exception as e:
             self.logger.error("Cache pattern delete error", error_type=type(e).__name__, pattern=pattern)
+            if raise_on_error:
+                raise
             return 0
 
     async def cache_water_demand(

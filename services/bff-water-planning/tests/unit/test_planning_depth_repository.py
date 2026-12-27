@@ -1,12 +1,12 @@
 from decimal import Decimal
 
 import pytest
-from db.planning_depth_repository import (
+from src.db.planning_depth_repository import (
     PlanningDepthRosterUnavailableError,
     load_authoritative_planning_depth_roster,
     load_planning_depth_roster_snapshot,
 )
-from schemas.planning_depth_roster import CANONICAL_SECTION_AREAS_RAI
+from src.schemas.planning_depth_roster import CANONICAL_SECTION_AREAS_RAI
 
 
 def _zone(number):

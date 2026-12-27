@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from db.migration_runner import (
+from src.db.migration_runner import (
     MigrationChecksumError,
     MigrationManifestError,
     apply_migrations,

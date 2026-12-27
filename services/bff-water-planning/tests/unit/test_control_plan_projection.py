@@ -18,8 +18,8 @@ import structlog
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.routes import control_plans
-from clients.scheduler_client import (
+from src.api.routes import control_plans
+from src.clients.scheduler_client import (
     SchedulerAuthError,
     SchedulerBadRequestError,
     SchedulerClient,
@@ -913,7 +913,7 @@ def test_openapi_advertises_the_list_and_detail_routes():
 
 
 def test_main_registers_all_four_projection_routes():
-    main = importlib.import_module("main")
+    main = importlib.import_module("src.main")
     template_paths = {getattr(route, "path", None) for route in main.app.routes}
     assert {
         "/api/v1/control-plans/{plan_id}/versions/{plan_version}",

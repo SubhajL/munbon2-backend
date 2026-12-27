@@ -14,9 +14,10 @@ from contextlib import asynccontextmanager
 import asyncpg
 import pytest
 
-from config import settings
-from db.database_manager import DatabaseManager
-from services.daily_demand_calculator import DailyDemandCalculator
+from src.config import get_settings
+settings = get_settings()
+from src.db.database_manager import DatabaseManager
+from src.services.daily_demand_calculator import DailyDemandCalculator
 
 
 class FailingConnectDB:

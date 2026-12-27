@@ -4,13 +4,13 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
-from schemas.planning_depth import (
+from src.schemas.planning_depth import (
     EffectivePrincipalProjection,
     PlanningDepthActiveSubmission,
     PlanningDepthSubmissionReceipt,
     PlanningDepthSubmissionRequest,
 )
-from services.planning_depth_submission import canonicalize_planning_depth_request
+from src.services.planning_depth_submission import canonicalize_planning_depth_request
 
 ROOT = (
     Path(__file__).resolve().parents[4]

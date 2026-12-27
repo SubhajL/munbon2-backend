@@ -7,7 +7,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 
-from schemas.control_plan import (
+from src.schemas.control_plan import (
     ControlPlanExecutionState,
     ControlPlanIntentTimeline,
     ControlPlanReadbackObservations,

@@ -1,13 +1,13 @@
 import strawberry
 from typing import List, Optional
 from datetime import datetime
-from api.auth import require_graphql_role
-from context import GraphQLContext
-from schemas.section import SectionType, SectionPerformanceType
-from schemas.demand import DemandSubmissionResult, WeeklyDemandInput
-from schemas.delivery import DeliveryPointType, PerformanceSummary
-from schemas.spatial import SpatialMappingType, GateMappingType
-from services import (
+from ..api.auth import require_graphql_role
+from ..context import GraphQLContext
+from ..schemas.section import SectionType, SectionPerformanceType
+from ..schemas.demand import DemandSubmissionResult, WeeklyDemandInput
+from ..schemas.delivery import DeliveryPointType, PerformanceSummary
+from ..schemas.spatial import SpatialMappingType, GateMappingType
+from ..services import (
     DemandAggregatorService,
     SpatialMappingService,
     FeedbackService,
@@ -120,13 +120,37 @@ class Mutation:
     ) -> DemandSubmissionResult:
         """Submit weekly water demands for scheduling"""
         require_graphql_role(info, "supervisor")
-        aggregator = DemandAggregatorService(db_manager=info.context.db)
-        priority_engine = PriorityEngine()
+        rt = getattr(info.context, "runtime", None)
+        aggregator = (
+            rt.demand_aggregator
+            if rt is not None
+            else DemandAggregatorService(db_manager=info.context.db)
+        )
+        priority_engine = rt.priority_engine if rt is not None else PriorityEngine()
+        demand_dicts = []
+        for d in input.demands:
+            if isinstance(d, dict):
+                demand_dicts.append(d)
+                continue
+            item: dict = {
+                "section_id": d.section_id,
+                "volume_m3": d.volume_m3,
+                "priority": d.priority,
+            }
+            for opt_key in (
+                "crop_type",
+                "growth_stage",
+                "moisture_deficit_percent",
+                "delivery_window_start",
+                "delivery_window_end",
+            ):
+                val = getattr(d, opt_key, None)
+                if val is not None:
+                    item[opt_key] = val
+            demand_dicts.append(item)
         
         # Process and prioritize demands
-        prioritized_demands = await priority_engine.prioritize_demands(
-            input.demands
-        )
+        prioritized_demands = await priority_engine.prioritize_demands(demand_dicts)
         
         # Aggregate by delivery points
         aggregated = await aggregator.aggregate_demands(
@@ -159,7 +183,10 @@ class Mutation:
     ) -> bool:
         """Update delivery performance feedback"""
         require_graphql_role(info, "supervisor")
-        feedback_service = FeedbackService()
+        rt = getattr(info.context, "runtime", None)
+        feedback_service = (
+            rt.feedback_service if rt is not None else FeedbackService(db_manager=info.context.db)
+        )
         success = await feedback_service.update_section_delivery(
             week=week,
             section_id=section_id,
@@ -176,7 +203,8 @@ class Mutation:
     ) -> List[str]:
         """Recalculate demand priorities based on latest data"""
         require_graphql_role(info, "supervisor")
-        priority_engine = PriorityEngine()
+        rt = getattr(info.context, "runtime", None)
+        priority_engine = rt.priority_engine if rt is not None else PriorityEngine()
         updated_sections = await priority_engine.recalculate_week(week)
         return updated_sections
     
@@ -189,7 +217,12 @@ class Mutation:
     ) -> bool:
         """Update the delivery gate for a section"""
         require_graphql_role(info, "supervisor")
-        spatial_service = SpatialMappingService()
+        rt = getattr(info.context, "runtime", None)
+        spatial_service = (
+            rt.spatial_mapping
+            if rt is not None
+            else SpatialMappingService(db_manager=info.context.db)
+        )
         success = await spatial_service.update_section_gate(
             section_id, new_gate_id
         )

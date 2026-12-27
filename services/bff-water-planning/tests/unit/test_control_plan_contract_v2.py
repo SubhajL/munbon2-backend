@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from schemas.control_plan import (
+from src.schemas.control_plan import (
     ControlPlanLedgerProjection,
     ControlPlanLifecycleHistory,
     ControlPlanListPageProjection,

@@ -14,8 +14,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.routes import control_plans
-from clients.scheduler_client import (
+from src.api.routes import control_plans
+from src.clients.scheduler_client import (
     SchedulerAuthError,
     SchedulerBadRequestError,
     SchedulerClient,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from api.auth import (  # noqa: F401
+from ...api.auth import (  # noqa: F401
     NoStoreAPIRoute as NoStorePlanningDepthRoute,
     get_bearer_token,
     get_database_manager,
@@ -10,21 +10,21 @@ from api.auth import (  # noqa: F401
     load_operator_principal,
     security,
 )
-from clients.scheduler_principal_client import SchedulerPrincipalClient
-from config import settings
-from db.planning_depth_repository import (
+from ...clients.scheduler_principal_client import SchedulerPrincipalClient
+from ...config import get_settings
+from ...db.planning_depth_repository import (
     PlanningDepthConflictError,
     create_planning_depth_submission,
     get_active_planning_depth_submission,
     load_planning_depth_roster_snapshot,
 )
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from schemas.planning_depth import (
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from ...schemas.planning_depth import (
     PlanningDepthActiveSubmission,
     PlanningDepthSubmissionReceipt,
     PlanningDepthSubmissionRequest,
 )
-from services.planning_depth_submission import (
+from ...services.planning_depth_submission import (
     PlanningDepthRateLimitExceeded,
     PlanningDepthValidationError,
     consume_planning_depth_write_limit,
@@ -47,6 +47,7 @@ router = APIRouter(
 async def submit_planning_depth(
     request: PlanningDepthSubmissionRequest,
     response: Response,
+    http_request: Request,
     bearer_credential: str = Depends(get_bearer_token),
     principal_client: SchedulerPrincipalClient = Depends(
         get_scheduler_principal_client
@@ -54,7 +55,9 @@ async def submit_planning_depth(
     database_manager=Depends(get_database_manager),
 ):
     principal = await load_operator_principal(bearer_credential, principal_client)
-    if settings.planning_depth_writes_enabled != "true":
+    state_getter = getattr(http_request.app.state, "settings_getter", None)
+    active_settings = state_getter() if callable(state_getter) else get_settings()
+    if active_settings.planning_depth_writes_enabled != "true":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="planning_depth_writes_disabled",
@@ -78,8 +81,8 @@ async def submit_planning_depth(
         await consume_planning_depth_write_limit(
             database_manager.get_redis_client(),
             principal.subject,
-            limit=settings.planning_depth_write_limit,
-            window_seconds=settings.planning_depth_write_window_seconds,
+            limit=active_settings.planning_depth_write_limit,
+            window_seconds=active_settings.planning_depth_write_window_seconds,
         )
     except PlanningDepthRateLimitExceeded as exc:
         raise HTTPException(

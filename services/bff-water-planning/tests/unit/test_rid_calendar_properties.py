@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from core.rid_calendar import (
+from src.core.rid_calendar import (
     CropActivityState,
     IrrigationYear,
     crop_activity,

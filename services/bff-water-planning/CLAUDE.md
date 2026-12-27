@@ -17,7 +17,7 @@ pip install --no-index --no-build-isolation --no-deps ../../packages/water-plann
 docker build -t bff-water-planning -f services/bff-water-planning/Dockerfile .  # run from repo root
 python -m uvicorn src.main:app --reload --port 3002   # dev (README)
 ./start.sh                                             # prod launcher (forces USE_MOCK_SERVER=false)
-pytest tests/unit/                                     # unit tests
+pytest tests/unit/                                     # unit tests (imports via src.*)
 psql ... -f migrations/00X_*.sql                       # raw-SQL migrations (001–008)
 ```
 
@@ -25,7 +25,7 @@ psql ... -f migrations/00X_*.sql                       # raw-SQL migrations (001
 `main.py`, `config/settings.py` (pydantic-settings), `db/` (`database_manager.py` asyncpg+SQLAlchemy async, `weekly_demand_repository.py`), `api/` (`schema.py`, GraphQL, `routes/` REST), `clients/` (ros, gis, awd, weather, sensor_data, scheduler, flow_monitoring, rid_ms HTTP clients), `services/` (daily demand calculator + scheduler, `ros_sync_service`, `demand_event_publisher`; weekly/crop-season calculators deleted in 2.6a — ADR D5), `dataloaders/`, `schemas/`.
 
 ## Tests
-pytest + pytest-asyncio + pytest-cov. Real tests in `tests/` (`unit/`; `integration/` is empty) and `src/tests/`. Many ad-hoc `test_*.py`/`verify_*.py` at root are integration scripts, **not** the unit suite. Run `pytest tests/unit/` — the gate since 2.6a; `tests/conftest.py` provides the src path + the dummy `CORS_ORIGINS` that import-time `Settings()` requires (never depend on a developer `.env`).
+pytest + pytest-asyncio + pytest-cov. Real tests in `tests/` (`unit/` for offline unit tests; `integration/` contains two env-gated PostgreSQL suites — `test_planning_depth_postgres.py` and `test_postgres_dsn_postgres.py` — which require a disposable Postgres lab and are NOT run by default) and `src/tests/`. Many ad-hoc `test_*.py`/`verify_*.py` at root are integration scripts, **not** the unit suite. Run `pytest tests/unit/` — the gate since 2.6a; `tests/conftest.py` puts only the service root on `sys.path` (imports use `src.*`, matching the qualified `munbon_canal.bff` package installed offline via `pyproject.toml` + `_build/pep517_backend.py`) and seeds dummy `CORS_ORIGINS` for standalone `src.main` tests (never depend on a developer `.env`).
 The runtime manifest pins `strawberry-graphql[fastapi]==0.322.2` with its
 compatible `python-multipart==0.0.32` dependency; the boot suite imports the
 complete schema and constructs its real router, and bare `pytest` is required
@@ -117,7 +117,7 @@ publishes existing response truth only; it does not add routes or activation.
 
 ## Gotchas / Watch-outs
 - 🚨🚨 **CONFIRMED hardcoded PRODUCTION DB credentials** in `scripts/populate_weekly_demands_with_events.py` (`GIS_DB_CONFIG`/`BFF_DB_CONFIG`: host `<EC2_HOST>`, plaintext password). The **same password appears in ~34 `scripts/` files** and the prod IP in ~40 files — this is the **SEC / F-07** remediation item. Rotate the password, move to env/secrets, add secret-scanning. Do **not** copy this pattern.
-- `/health` is process-only. `/ready` probes Scheduler, Flow, and ROS dependency-truth `/ready` endpoints and fails closed with safe status labels.
+- `/health` is process-only. `/ready` probes local planning DB (`SELECT 1`) plus Scheduler, Flow, and ROS dependency-truth `/ready` endpoints concurrently and fails closed with safe status labels.
 - **The weekly/crop-season calculator stack was DELETED in Wave 2.6a** (`weekly_demand_calculator{,_v2,_v2_updated}.py`, `weekly_scheduler.py`, `weekly_accumulation_scheduler.py`, `crop_season_demand_calculator.py`, `api/routes/crop_season_demand.py`): every module imported never-committed dependencies (`services.calculation_engine`, `utils.date_utils`, `db.database`, `utils.logger`, `services.scheduler_client`) and made the service **unbootable since birth**. `tests/unit/test_boot.py` guards against resurrection. Do not re-add a demand producer here — that's ros-gis-integration's job (ADR D5, PR 2.6).
-- `Settings()` instantiates at import time and `cors_origins` has no default — `import main` fails without `CORS_ORIGINS` in the env.
+- Standalone `src.main` instantiates `Settings()` and requires `CORS_ORIGINS`; qualified `munbon_canal.bff` (`src/__init__.py`, `src/config`, `src/core/logging.py`, `src/runtime.py`, `src/app_factory.py`) has zero import-time side effects.
 - **Fail-closed rule (Wave 2.6b)**: `daily_demand_calculator._get_active_plots` serves mock plots ONLY under `USE_MOCK_SERVER`; a real-mode DB failure logs + raises (the scheduler's own try/except contains it per run) — never re-add fabricate-on-failure fallbacks. `DatabaseManager.get_connection` (raw asyncpg) was ADDED in 2.6b — before that the "real" path raised AttributeError into the fabricating except on every call. Locked by `tests/unit/test_daily_demand_fail_closed.py`.

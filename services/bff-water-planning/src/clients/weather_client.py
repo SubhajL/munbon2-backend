@@ -1,102 +1,112 @@
-"""
-Weather Service Client
-Handles communication with the weather service
-"""
+"""Weather Service Client (injectable borrowed HTTP client & settings)."""
 
-from typing import Dict, List, Optional
+from __future__ import annotations
+
+from typing import Any, Callable, Dict, List, Optional
+
 import httpx
-from datetime import datetime
-from core import get_logger
-from config import settings
+
+from ..config import get_settings
+from ..core import get_logger
 
 logger = get_logger(__name__)
 
 
 class WeatherClient:
-    """Client for interacting with Weather service"""
-    
-    def __init__(self):
-        # Use mock server URL if enabled, otherwise use actual weather service URL
-        if settings.use_mock_server:
-            self.base_url = f"{settings.mock_server_url}/weather"
-        else:
-            # Use a default weather service URL if not configured
-            self.base_url = getattr(settings, 'weather_service_url', 'http://localhost:3006')
+    """Client for interacting with Weather service."""
+
+    def __init__(
+        self,
+        *,
+        base_url: Optional[str] = None,
+        http_client: Optional[httpx.AsyncClient] = None,
+        settings_getter: Optional[Callable[[], Any]] = None,
+    ) -> None:
+        self._base_url_override = base_url.rstrip("/") if base_url is not None else None
+        self._http_client = http_client
+        self._settings_getter = settings_getter if callable(settings_getter) else get_settings
         self.logger = logger.bind(client="weather")
         self.timeout = httpx.Timeout(30.0, connect=5.0)
-    
+
+    @property
+    def base_url(self) -> str:
+        if self._base_url_override is not None:
+            return self._base_url_override
+        cfg = self._settings_getter()
+        if cfg.use_mock_server:
+            return f"{cfg.mock_server_url}/weather".rstrip("/")
+        return str(getattr(cfg, "weather_service_url", "http://localhost:3006")).rstrip("/")
+
+    async def _get(self, path: str, *, params: Optional[Dict[str, Any]] = None) -> httpx.Response:
+        url = f"{self.base_url}{path}"
+        if self._http_client is not None:
+            return await self._http_client.get(url, params=params, timeout=self.timeout)
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            return await client.get(url, params=params)
+
     async def get_current_weather(
-        self, 
+        self,
         location: str = "munbon",
         lat: Optional[float] = None,
-        lon: Optional[float] = None
+        lon: Optional[float] = None,
     ) -> Optional[Dict]:
-        """Get current weather conditions"""
         try:
-            params = {"location": location}
+            params: Dict[str, Any] = {"location": location}
             if lat is not None:
                 params["lat"] = lat
             if lon is not None:
                 params["lon"] = lon
-                
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/weather/current",
-                    params=params
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._get("/api/v1/weather/current", params=params)
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get current weather", 
-                            location=location, error=str(e))
+            self.logger.error(
+                "Failed to get current weather",
+                location=location,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def get_weather_forecast(
-        self, 
-        location: str = "munbon",
-        days: int = 7
+        self, location: str = "munbon", days: int = 7
     ) -> Optional[Dict]:
-        """Get weather forecast"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/weather/forecast",
-                    params={
-                        "location": location,
-                        "days": days
-                    }
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._get(
+                "/api/v1/weather/forecast",
+                params={"location": location, "days": days},
+            )
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get weather forecast", 
-                            location=location, error=str(e))
+            self.logger.error(
+                "Failed to get weather forecast",
+                location=location,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def get_historical_weather(
-        self,
-        location: str,
-        start_date: str,
-        end_date: str
+        self, location: str, start_date: str, end_date: str
     ) -> Optional[Dict]:
-        """Get historical weather data"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/weather/historical",
-                    params={
-                        "location": location,
-                        "start_date": start_date,
-                        "end_date": end_date
-                    }
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._get(
+                "/api/v1/weather/historical",
+                params={
+                    "location": location,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                },
+            )
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get historical weather", 
-                            location=location, error=str(e))
+            self.logger.error(
+                "Failed to get historical weather",
+                location=location,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def calculate_et0(
         self,
         temperature: float,
@@ -104,56 +114,48 @@ class WeatherClient:
         wind_speed: float,
         solar_radiation: float,
         latitude: Optional[float] = None,
-        elevation: Optional[float] = None
+        elevation: Optional[float] = None,
     ) -> Optional[Dict]:
-        """Calculate ET0 using weather parameters"""
         try:
-            params = {
+            params: Dict[str, Any] = {
                 "temperature": temperature,
                 "humidity": humidity,
                 "wind_speed": wind_speed,
-                "solar_radiation": solar_radiation
+                "solar_radiation": solar_radiation,
             }
             if latitude is not None:
                 params["latitude"] = latitude
             if elevation is not None:
                 params["elevation"] = elevation
-                
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/weather/et0/calculate",
-                    params=params
-                )
-                response.raise_for_status()
-                return response.json()
+            response = await self._get("/api/v1/weather/et0/calculate", params=params)
+            response.raise_for_status()
+            return response.json()
         except httpx.HTTPError as e:
-            self.logger.error("Failed to calculate ET0", error=str(e))
+            self.logger.error("Failed to calculate ET0", error_type=type(e).__name__)
             return None
-    
+
     async def get_weather_alerts(self, location: str = "munbon") -> Optional[List[Dict]]:
-        """Get active weather alerts"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/weather/alerts",
-                    params={"location": location}
-                )
-                response.raise_for_status()
-                data = response.json()
-                return data.get("alerts", [])
+            response = await self._get(
+                "/api/v1/weather/alerts", params={"location": location}
+            )
+            response.raise_for_status()
+            return response.json().get("alerts", [])
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get weather alerts", 
-                            location=location, error=str(e))
+            self.logger.error(
+                "Failed to get weather alerts",
+                location=location,
+                error_type=type(e).__name__,
+            )
             return None
-    
+
     async def get_weather_stations(self) -> Optional[List[Dict]]:
-        """Get available weather stations"""
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(f"{self.base_url}/api/v1/weather/stations")
-                response.raise_for_status()
-                data = response.json()
-                return data.get("stations", [])
+            response = await self._get("/api/v1/weather/stations")
+            response.raise_for_status()
+            return response.json().get("stations", [])
         except httpx.HTTPError as e:
-            self.logger.error("Failed to get weather stations", error=str(e))
+            self.logger.error(
+                "Failed to get weather stations", error_type=type(e).__name__
+            )
             return None

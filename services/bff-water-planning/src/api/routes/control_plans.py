@@ -23,8 +23,8 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
-from core import get_logger
-from clients.scheduler_client import (
+from ...core import get_logger
+from ...clients.scheduler_client import (
     SchedulerAuthError,
     SchedulerBadRequestError,
     SchedulerClient,
@@ -33,7 +33,7 @@ from clients.scheduler_client import (
     SchedulerControlPlanNotFoundError,
     SchedulerUnavailableError,
 )
-from schemas.control_plan import (
+from ...schemas.control_plan import (
     ControlPlanExecutionState,
     ControlPlanIntentTimeline,
     ControlPlanLedgerProjection,
@@ -84,11 +84,14 @@ security = HTTPBearer(auto_error=True)
 
 
 def get_scheduler_client(request: Request) -> SchedulerClient:
-    # Reuse the lifespan-owned pooled AsyncClient (PR 4.4a-2) so control-plan
-    # reads share one connection pool with the readiness probes instead of
-    # opening a fresh client per request.
-    http_client = getattr(request.app.state, "http_client", None)
-    return SchedulerClient(http_client=http_client)
+    # Reuse the lifespan-owned or borrowed Scheduler AsyncClient and app-scoped base URL.
+    http_clients = getattr(request.app.state, "http_clients", None)
+    http_client = getattr(http_clients, "scheduler", None)
+    if http_client is None:
+        http_client = getattr(request.app.state, "http_client", None)
+    state_getter = getattr(request.app.state, "settings_getter", None)
+    base_url = state_getter().scheduler_url if callable(state_getter) else None
+    return SchedulerClient(base_url=base_url, http_client=http_client)
 
 
 def get_operator_bearer_token(

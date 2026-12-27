@@ -13,7 +13,7 @@ SERVICE_ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.asyncio
 async def test_bff_database_manager_never_runs_create_all_in_development(monkeypatch):
-    from db import database_manager as module
+    from src.db import database_manager as module
 
     engine = Mock()
     engine.begin = Mock(side_effect=AssertionError("BFF must not invoke engine.begin/create_all"))
@@ -27,7 +27,8 @@ async def test_bff_database_manager_never_runs_create_all_in_development(monkeyp
         __aexit__=AsyncMock(return_value=None),
     ))
 
-    monkeypatch.setattr(module.settings, "environment", "development")
+    from src.config import get_settings
+    monkeypatch.setattr(get_settings(), "environment", "development")
     monkeypatch.setattr(module.asyncpg, "create_pool", AsyncMock(return_value=pool))
     monkeypatch.setattr(module, "create_async_engine", Mock(return_value=engine))
     monkeypatch.setattr(module.redis, "from_url", AsyncMock(return_value=redis_client))
@@ -50,17 +51,17 @@ def test_bff_shims_reexport_canonical_water_planning_core_symbols():
     import water_planning_core.schemas.section as wpc_section
     import water_planning_core.schemas.spatial as wpc_spatial
 
-    import core.logging as svc_logging
-    import db.models as svc_models
-    import db.postgres_dsn as svc_dsn
-    import db.repository as svc_repo
-    import schemas as svc_schemas
-    import schemas.auth as svc_auth
-    import schemas.delivery as svc_delivery
-    import schemas.demand as svc_demand
-    import schemas.planning_depth as svc_planning_depth
-    import schemas.section as svc_section
-    import schemas.spatial as svc_spatial
+    import src.core.logging as svc_logging
+    import src.db.models as svc_models
+    import src.db.postgres_dsn as svc_dsn
+    import src.db.repository as svc_repo
+    import src.schemas as svc_schemas
+    import src.schemas.auth as svc_auth
+    import src.schemas.delivery as svc_delivery
+    import src.schemas.demand as svc_demand
+    import src.schemas.planning_depth as svc_planning_depth
+    import src.schemas.section as svc_section
+    import src.schemas.spatial as svc_spatial
 
     assert svc_dsn.PostgresDsn is wpc_dsn.PostgresDsn
     assert svc_dsn.PostgresDsnError is wpc_dsn.PostgresDsnError
@@ -110,7 +111,7 @@ def test_bff_shims_reexport_canonical_water_planning_core_symbols():
 
 
 def test_bff_logging_shim_delegates_settings_to_core(monkeypatch):
-    import core.logging as svc_logging
+    import src.core.logging as svc_logging
     import water_planning_core.core.logging as wpc_logging
 
     captured: list[tuple[str, str]] = []

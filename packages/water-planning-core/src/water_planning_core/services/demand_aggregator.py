@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta
+import hashlib
+import json
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import structlog
@@ -95,7 +97,17 @@ class DemandAggregatorService:
         await self.initialize()
 
         cache = self._require_cache()
-        cache_key = f"{week}_{weather_adjustment}_{rainfall_mm}_{len(demands)}"
+        canonical_payload = json.dumps(
+            {
+                "week": week,
+                "weather_adjustment": weather_adjustment,
+                "rainfall_mm": rainfall_mm,
+                "demands": demands,
+            },
+            sort_keys=True,
+            default=str,
+        )
+        cache_key = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
         cached_result = await cache.get("aggregated_demands", cache_key)
         if cached_result:
             self.logger.info("Using cached aggregated demands", week=week)

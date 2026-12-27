@@ -2,15 +2,12 @@ import os
 import sys
 from pathlib import Path
 
-# `main.py` and every module under src/ use src-rooted imports
-# (`from config import settings`), so src must be on the path — the service
-# root alone is not enough.
+# W2-S1c: import canonical source as ``src.*`` (same relative-import layout as
+# installed ``munbon_canal.bff.*``); do NOT put ``src/`` itself on sys.path.
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
-for path in (str(SERVICE_ROOT), str(SERVICE_ROOT / "src")):
-    if path not in sys.path:
-        sys.path.insert(0, path)
+if str(SERVICE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SERVICE_ROOT))
 
-# Settings() is instantiated at import time and cors_origins has no default;
-# provide it so the suite never depends on a developer's .env (same pattern as
-# the flow-monitoring CI dummy-env, PR #28).
+# Standalone `src.main` instantiates Settings() and requires CORS_ORIGINS;
+# provide a safe dummy value so tests never depend on a developer's .env.
 os.environ.setdefault("CORS_ORIGINS", "http://localhost:3000")

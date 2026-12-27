@@ -2,19 +2,19 @@ from datetime import date, datetime, timedelta
 from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from api.auth import (
+from ...api.auth import (
     NoStoreAPIRoute,
     get_database_manager,
     require_operator_principal,
 )
-from clients.water_requirement_client import (
+from ...clients.water_requirement_client import (
     WaterRequirementClient,
     WaterRequirementClientError,
 )
-from core import get_logger
+from ...core import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter(
@@ -25,8 +25,16 @@ router = APIRouter(
 )
 
 
-def get_water_requirement_client() -> WaterRequirementClient:
-    return WaterRequirementClient()
+def get_water_requirement_client(request: Request) -> WaterRequirementClient:
+    state_getter = getattr(request.app.state, "settings_getter", None)
+    http_clients = getattr(request.app.state, "http_clients", None)
+    ros_client = getattr(http_clients, "ros", None)
+    base_url = state_getter().ros_service_url if callable(state_getter) else None
+    return WaterRequirementClient(
+        base_url=base_url,
+        http_client=ros_client,
+        settings_getter=state_getter if callable(state_getter) else None,
+    )
 
 
 # Response Models
@@ -297,27 +305,26 @@ async def get_section_accumulated_weekly(
                 AND ad.start_date = $2
             GROUP BY ad.accumulation_id
         """
-        
         result = await conn.fetchrow(query, section_id, week_start)
-        
-        if not result:
-            # Calculate on the fly if not pre-accumulated
-            week_data = await _fetch_section_weekly_demand(db, section_id, week_start)
-            return AccumulatedDemandResponse(
-                section_id=section_id,
-                period="weekly",
-                start_date=week_start,
-                end_date=week_start + timedelta(days=6),
-                total_demand_m3=week_data["total_combined_m3"],
-                total_ros_m3=week_data["total_ros_m3"],
-                total_rid_ms_m3=week_data["total_rid_ms_m3"],
-                total_awd_m3=week_data["total_awd_m3"],
-                plot_count=len(week_data["daily_breakdown"])
-            )
-        
+
+    if not result:
+        # Release the first connection before calling fallback (prevents pool deadlock).
+        week_data = await _fetch_section_weekly_demand(db, section_id, week_start)
         return AccumulatedDemandResponse(
-            section_id=result['section_id'],
-            period=result['control_interval'],
+            section_id=section_id,
+            period="weekly",
+            start_date=week_start,
+            end_date=week_start + timedelta(days=6),
+            total_demand_m3=week_data["total_combined_m3"],
+            total_ros_m3=week_data["total_ros_m3"],
+            total_rid_ms_m3=week_data["total_rid_ms_m3"],
+            total_awd_m3=week_data["total_awd_m3"],
+            plot_count=len(week_data["daily_breakdown"]),
+        )
+
+    return AccumulatedDemandResponse(
+        section_id=result['section_id'],
+        period=result['control_interval'],
             start_date=result['start_date'],
             end_date=result['end_date'],
             total_demand_m3=float(result['total_demand_m3']),
@@ -838,18 +845,24 @@ class AWDDemandResponse(BaseModel):
 @router.get("/sections/{section_id}/awd-status")
 async def get_section_awd_status(
     section_id: str,
+    http_request: Request,
     date: date = Query(..., description="Date for AWD status"),
     db=Depends(get_database_manager),
 ) -> AWDDemandResponse:
     """Get AWD status and demand for a section"""
-    from services.awd_integration import AWDIntegrationService
+    from ...services.awd_integration import AWDIntegrationService
 
-    awd_service = AWDIntegrationService()
+    runtime = getattr(http_request.app.state, "runtime", None)
+    awd_service = getattr(runtime, "awd_integration", None)
+    owns_service = awd_service is None
+    if owns_service:
+        awd_service = AWDIntegrationService()
     try:
         # Get AWD status for the section
         await awd_service.get_section_awd_status(section_id)
     finally:
-        await awd_service.close()
+        if owns_service:
+            await awd_service.close()
 
     # Get demand data
     async with db.get_connection() as conn:
