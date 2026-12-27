@@ -1,6 +1,7 @@
 """Shared FastAPI auth helpers for Munbon water-planning services."""
 
 from .auth import (
+    GraphQLAuthorizationError,
     NoStoreAPIRoute,
     ServiceAuthDependencies,
     build_service_auth_dependencies,
@@ -11,6 +12,7 @@ from .auth import (
 )
 
 __all__ = [
+    "GraphQLAuthorizationError",
     "NoStoreAPIRoute",
     "ServiceAuthDependencies",
     "build_service_auth_dependencies",

@@ -28,6 +28,12 @@ from urllib.parse import unquote, urlsplit
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent
 MIGRATION_ID_PATTERN = re.compile(r"^[0-9]{4}_")
+EXPECTED_MIGRATION_IDS: tuple[str, ...] = (
+    "0001_dataset_version_parent",
+    "0002_water_requirement_publication",
+    "0003_daily_requirement_producer",
+    "0004_dataset_version_identity_immutable",
+)
 MIGRATIONS_LOCK_ID = int.from_bytes(
     hashlib.sha256(b"ros_gis.schema_migrations").digest()[:8], "big", signed=True
 )
@@ -205,6 +211,55 @@ async def rollback_migration(conn, migration_id: str) -> str:
             migration_id,
         )
         return "rolled-back"
+
+
+def discover_migration_ids() -> tuple[str, ...]:
+    """Return sorted unique migration IDs present under ``MIGRATIONS_DIR``."""
+    ids: set[str] = set()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        name = path.name
+        if name.endswith(".up.sql"):
+            ids.add(name[: -len(".up.sql")])
+        elif name.endswith(".down.sql"):
+            ids.add(name[: -len(".down.sql")])
+        else:
+            raise MigrationError(
+                f"unexpected SQL file in migrations directory: {name!r}"
+            )
+    return tuple(sorted(ids))
+
+
+def verify_migrations_inventory(
+    expected_ids: tuple[str, ...] = EXPECTED_MIGRATION_IDS,
+) -> dict[str, str]:
+    """Preflight the exact migration inventory and checksums before any DDL."""
+    discovered = discover_migration_ids()
+    if discovered != expected_ids:
+        missing = sorted(set(expected_ids) - set(discovered))
+        extra = sorted(set(discovered) - set(expected_ids))
+        raise MigrationError(
+            f"ros_gis migration inventory mismatch (missing={missing}, extra={extra})"
+        )
+    by_prefix: dict[str, list[str]] = {}
+    for mid in discovered:
+        if not MIGRATION_ID_PATTERN.match(mid):
+            raise MigrationError(f"malformed migration id: {mid!r}")
+        by_prefix.setdefault(mid[:4], []).append(mid)
+    dups = sorted(mid for grp in by_prefix.values() if len(grp) > 1 for mid in grp)
+    if dups:
+        raise MigrationError(f"duplicate migration numeric prefixes: {dups}")
+    return {mid: migration_checksum(mid) for mid in expected_ids}
+
+
+async def apply_all_migrations(
+    conn, expected_ids: tuple[str, ...] = EXPECTED_MIGRATION_IDS
+) -> dict[str, str]:
+    """Preflight inventory and apply all ROS-GIS migrations in strict order."""
+    verify_migrations_inventory(expected_ids)
+    results: dict[str, str] = {}
+    for mid in expected_ids:
+        results[mid] = await apply_migration(conn, mid)
+    return results
 
 
 async def migration_status(conn) -> list[dict]:

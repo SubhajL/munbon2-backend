@@ -449,3 +449,675 @@ def test_w1_s2c_core_modules_pass_tracked_secret_scanner():
             if finding.status == "blocked":
                 blocked.append(f"{rel}:{finding.rule}:L{finding.line}")
     assert blocked == [], f"blocked secret-scan findings: {blocked}"
+
+
+@pytest.mark.asyncio
+async def test_w2_s1b_lazy_external_clients_and_fail_closed_guards():
+    from water_planning_core.services.integration_client import (
+        ExternalServiceNotConfiguredError,
+        IntegrationClient,
+    )
+    from water_planning_core.services.ros_sync_service import RosSyncService
+
+    empty_settings = _make_settings(
+        ros_service_url="",
+        gis_service_url="   ",
+        use_mock_server=False,
+    )
+    ic = IntegrationClient(
+        settings_getter=lambda: empty_settings,
+        httpx_module_getter=lambda: SimpleNamespace(
+            AsyncClient=lambda *a, **kw: (_ for _ in ()).throw(
+                AssertionError("must not construct httpx.AsyncClient without URL")
+            ),
+            Timeout=httpx.Timeout,
+            HTTPError=httpx.HTTPError,
+        ),
+    )
+
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        _ = ic.ros_client
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        _ = ic.gis_client
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await ic.get_crop_requirements(["S1"])
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await ic.push_ros_calculations_to_gis([{"sectionId": "S1"}])
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await ic.get_section_boundaries(["Zone_1_Section_A"])
+
+    factory_calls = 0
+
+    def _make_ic():
+        nonlocal factory_calls
+        factory_calls += 1
+        return ic
+
+    sync = RosSyncService(integration_client_factory=_make_ic)
+    assert factory_calls == 0
+
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await sync.sync_ros_calculations(["S1"])
+    assert factory_calls == 1
+
+    # Accessing lazy client repeatedly returns identical instance
+    assert sync.client is ic
+    assert factory_calls == 1
+
+    # Disabled sync status is strictly local/non-network
+    disabled_status = await sync.get_sync_status(enabled=False)
+    assert disabled_status["is_running"] is False
+    assert "error" not in disabled_status
+
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await ic.get_water_demand_for_section("S1", 1)
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await ic.get_sections_with_demands(1, "2026-W30")
+
+    # ROS 503 fails closed instead of fabricating "unknown" crop rows
+    ros_503 = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(503))
+    )
+    try:
+        ic_503 = IntegrationClient(
+            settings_getter=lambda: _make_settings(use_mock_server=False),
+            http_clients={"ros": ros_503},
+        )
+        with pytest.raises(RuntimeError, match="crop requirements"):
+            await ic_503.get_crop_requirements(["S1"])
+    finally:
+        await ros_503.aclose()
+
+    # Missing GIS URL fails closed even when section list is empty
+    no_gis = IntegrationClient(
+        settings_getter=lambda: _make_settings(gis_service_url="", use_mock_server=False)
+    )
+    sync_no_gis = RosSyncService(integration_client=no_gis)
+    with pytest.raises(ExternalServiceNotConfiguredError):
+        await sync_no_gis.sync_ros_calculations([])
+
+    # H4: malformed area/calendar envelopes fail closed with 0 GIS POSTs
+    for case_name, area_json, cal_json in (
+        ("missing_area_data", {}, {"data": []}),
+        ("missing_total_area", {"data": {}}, {"data": []}),
+        ("missing_cal_data", {"data": {"totalAreaRai": 50}}, {}),
+        (
+            "bad_cal_entry",
+            {"data": {"totalAreaRai": 50}},
+            {"data": [{"cropType": ""}]},
+        ),
+    ):
+        gis_posts: list[str] = []
+
+        def _make_ros_handler(a_json, c_json):
+            def _h(req: httpx.Request):
+                if "/areas/" in req.url.path:
+                    return httpx.Response(200, json=a_json)
+                return httpx.Response(200, json=c_json)
+
+            return _h
+
+        def _gis_handler(req: httpx.Request):
+            gis_posts.append(str(req.url))
+            return httpx.Response(200, json={"success": True})
+
+        r_cli = httpx.AsyncClient(
+            transport=httpx.MockTransport(_make_ros_handler(area_json, cal_json))
+        )
+        g_cli = httpx.AsyncClient(transport=httpx.MockTransport(_gis_handler))
+        try:
+            ic_bad = IntegrationClient(
+                settings_getter=lambda: _make_settings(use_mock_server=False),
+                http_clients={"ros": r_cli, "gis": g_cli},
+            )
+            sync_bad = RosSyncService(integration_client=ic_bad)
+            res = await sync_bad.sync_ros_calculations(["S1"])
+            assert res["success"] is False, case_name
+            assert gis_posts == [], case_name
+        finally:
+            await r_cli.aclose()
+            await g_cli.aclose()
+
+    # Valid fallow calendar ({"data": []}) with valid area succeeds with 0 GIS POSTs
+    fallow_posts: list[str] = []
+    r_fallow = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={"data": {"totalAreaRai": 50}}
+                if "/areas/" in req.url.path
+                else {"data": []},
+            )
+        )
+    )
+    g_fallow = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: (fallow_posts.append(str(req.url)), httpx.Response(200, json={}))[1]
+        )
+    )
+    try:
+        ic_fallow = IntegrationClient(
+            settings_getter=lambda: _make_settings(use_mock_server=False),
+            http_clients={"ros": r_fallow, "gis": g_fallow},
+        )
+        sync_fallow = RosSyncService(integration_client=ic_fallow)
+        res_fallow = await sync_fallow.sync_ros_calculations(["S1"])
+        assert res_fallow["success"] is True
+        assert fallow_posts == []
+    finally:
+        await r_fallow.aclose()
+        await g_fallow.aclose()
+
+    # R3-H1: mixed two-section sync with trailing malformed date or reversed range -> False & 0 GIS POSTs
+    from datetime import date, timedelta
+
+    today = date.today()
+    active_entry = {
+        "cropType": "rice",
+        "plantingDate": (today - timedelta(days=7)).isoformat(),
+        "harvestDate": (today + timedelta(days=30)).isoformat(),
+    }
+    for case_name, s2_cal in (
+        (
+            "trailing_bad_date",
+            [
+                active_entry,
+                {
+                    "cropType": "rice",
+                    "plantingDate": "not-a-date",
+                    "harvestDate": (today + timedelta(days=60)).isoformat(),
+                },
+            ],
+        ),
+        (
+            "reversed_date_range",
+            [
+                {
+                    "cropType": "rice",
+                    "plantingDate": (today + timedelta(days=20)).isoformat(),
+                    "harvestDate": (today + timedelta(days=5)).isoformat(),
+                }
+            ],
+        ),
+    ):
+        r3_posts: list[str] = []
+
+        def _make_r3_ros(s2_entries):
+            def _h(req: httpx.Request):
+                if "/areas/" in req.url.path:
+                    return httpx.Response(200, json={"data": {"totalAreaRai": 50}})
+                if req.url.path.endswith("/S1"):
+                    return httpx.Response(200, json={"data": [active_entry]})
+                return httpx.Response(200, json={"data": s2_entries})
+
+            return _h
+
+        def _r3_gis(req: httpx.Request):
+            r3_posts.append(str(req.url))
+            return httpx.Response(200, json={"success": True})
+
+        r_cli = httpx.AsyncClient(transport=httpx.MockTransport(_make_r3_ros(s2_cal)))
+        g_cli = httpx.AsyncClient(transport=httpx.MockTransport(_r3_gis))
+        try:
+            ic_r3 = IntegrationClient(
+                settings_getter=lambda: _make_settings(use_mock_server=False),
+                http_clients={"ros": r_cli, "gis": g_cli},
+            )
+            res_r3 = await RosSyncService(integration_client=ic_r3).sync_ros_calculations(
+                ["S1", "S2"]
+            )
+            assert res_r3["success"] is False, case_name
+            assert r3_posts == [], case_name
+        finally:
+            await r_cli.aclose()
+            await g_cli.aclose()
+
+
+@pytest.mark.asyncio
+async def test_r3_cache_connect_cancellation_closes_handle():
+    import asyncio
+    from water_planning_core.services.cache_manager import CacheManager
+
+    entered = asyncio.Event()
+    gate = asyncio.Event()
+    closed = 0
+    attempt = 0
+
+    class _CancelThenOkClient:
+        def __init__(self, first: bool):
+            self._first = first
+
+        async def ping(self):
+            if self._first:
+                entered.set()
+                await gate.wait()
+            return True
+
+        async def close(self):
+            nonlocal closed
+            closed += 1
+
+    def _from_url(*a, **kw):
+        nonlocal attempt
+        attempt += 1
+        return _CancelThenOkClient(first=(attempt == 1))
+
+    cm = CacheManager(
+        redis_url="redis://localhost:6379/5",
+        redis_module_getter=lambda: SimpleNamespace(from_url=_from_url),
+    )
+    task = asyncio.create_task(cm.connect())
+    await asyncio.wait_for(entered.wait(), timeout=5.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == 1
+    assert cm.redis_client is None
+    assert cm._connected is False
+    # Subsequent connect succeeds cleanly
+    assert await cm.connect() is True
+    await cm.disconnect()
+    assert closed == 2
+
+
+@pytest.mark.asyncio
+async def test_r4_cache_connect_cancel_during_close_propagates():
+    import asyncio
+    from water_planning_core.services.cache_manager import CacheManager
+
+    close_entered = asyncio.Event()
+    close_release = asyncio.Event()
+    close_calls = 0
+    close_completed = False
+    attempt = 0
+
+    class _PingFailCancelCloseClient:
+        def __init__(self, first: bool):
+            self._first = first
+
+        async def ping(self):
+            if self._first:
+                raise ConnectionError("redis down")
+            return True
+
+        async def close(self):
+            nonlocal close_calls, close_completed
+            close_calls += 1
+            if self._first:
+                close_entered.set()
+                await close_release.wait()
+                close_completed = True
+
+    def _from_url(*a, **kw):
+        nonlocal attempt
+        attempt += 1
+        return _PingFailCancelCloseClient(first=(attempt == 1))
+
+    cm = CacheManager(
+        redis_url="redis://localhost:6379/5",
+        redis_module_getter=lambda: SimpleNamespace(from_url=_from_url),
+    )
+    task = asyncio.create_task(cm.connect())
+    await asyncio.wait_for(close_entered.wait(), timeout=5.0)
+    task.cancel()
+    await asyncio.sleep(0.01)
+    close_release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert close_calls == 1
+    assert close_completed is True
+    assert cm.redis_client is None
+    assert cm._connected is False
+    assert await cm.connect() is True
+    await cm.disconnect()
+    assert close_calls == 2
+
+
+def test_r4_weekly_summary_counts_distinct_sections():
+    import asyncio
+    from sqlalchemy import Column, Float, Integer, String, create_engine
+    from sqlalchemy.orm import Session, declarative_base
+    from water_planning_core.db.repository import PerformanceRepository
+
+    # Mirror SectionPerformance columns on sqlite in-memory (no PostGIS geometry type).
+    TempBase = declarative_base()
+
+    class _SP(TempBase):
+        __tablename__ = "section_performance_test"
+        performance_id = Column(Integer, primary_key=True)
+        section_id = Column(String)
+        week = Column(String)
+        planned_m3 = Column(Float)
+        delivered_m3 = Column(Float)
+        efficiency = Column(Float)
+        deficit_m3 = Column(Float)
+
+    eng = create_engine("sqlite:///:memory:")
+    TempBase.metadata.create_all(eng)
+    with Session(eng) as sync_sess:
+        sync_sess.add_all(
+            [
+                _SP(
+                    performance_id=1,
+                    section_id="A",
+                    week="2026-W30",
+                    planned_m3=100.0,
+                    delivered_m3=80.0,
+                    efficiency=0.8,
+                    deficit_m3=20.0,
+                ),
+                _SP(
+                    performance_id=2,
+                    section_id="A",
+                    week="2026-W30",
+                    planned_m3=50.0,
+                    delivered_m3=40.0,
+                    efficiency=0.8,
+                    deficit_m3=10.0,
+                ),
+                _SP(
+                    performance_id=3,
+                    section_id="B",
+                    week="2026-W30",
+                    planned_m3=60.0,
+                    delivered_m3=60.0,
+                    efficiency=1.0,
+                    deficit_m3=0.0,
+                ),
+                _SP(
+                    performance_id=4,
+                    section_id="C",
+                    week="2026-W30",
+                    planned_m3=80.0,
+                    delivered_m3=80.0,
+                    efficiency=1.0,
+                    deficit_m3=0.0,
+                ),
+                _SP(
+                    performance_id=5,
+                    section_id="C",
+                    week="2026-W30",
+                    planned_m3=80.0,
+                    delivered_m3=65.0,
+                    efficiency=0.8125,
+                    deficit_m3=15.0,
+                ),
+            ]
+        )
+        sync_sess.commit()
+
+        class _AsyncAdapter:
+            async def execute(self, stmt):
+                compiled = str(
+                    stmt.compile(
+                        dialect=eng.dialect, compile_kwargs={"literal_binds": True}
+                    )
+                ).replace("ros_gis.section_performance", "section_performance_test")
+                from sqlalchemy import text
+
+                return sync_sess.execute(text(compiled))
+
+        repo = PerformanceRepository(_AsyncAdapter())  # type: ignore[arg-type]
+        pop = asyncio.run(repo.get_weekly_summary("2026-W30"))
+        assert pop["total_sections"] == 3
+        assert pop["sections_with_deficit"] == 2
+        empty = asyncio.run(repo.get_weekly_summary("2026-W99"))
+        assert empty["total_sections"] == 0
+        assert empty["sections_with_deficit"] == 0
+
+
+@pytest.mark.asyncio
+async def test_r5_cache_connect_sync_raising_close_preserves_error():
+    import asyncio
+    from water_planning_core.services.cache_manager import CacheManager
+
+    calls = 0
+
+    class _SyncCloseBoom:
+        def __init__(self, exc: BaseException):
+            self._exc = exc
+
+        async def ping(self):
+            raise self._exc
+
+        def close(self):
+            nonlocal calls
+            calls += 1
+            raise RuntimeError("sync close boom")
+
+    # ConnectionError -> returns False without letting sync close() escape
+    cm_conn = CacheManager(
+        redis_url="redis://localhost:6379/5",
+        redis_module_getter=lambda: SimpleNamespace(
+            from_url=lambda *a, **kw: _SyncCloseBoom(ConnectionError("down"))
+        ),
+    )
+    assert await cm_conn.connect() is False
+    assert calls == 1
+    assert cm_conn.redis_client is None
+    assert cm_conn._connected is False
+
+    # CancelledError -> propagates CancelledError without letting sync close() mask it
+    cm_cancel = CacheManager(
+        redis_url="redis://localhost:6379/5",
+        redis_module_getter=lambda: SimpleNamespace(
+            from_url=lambda *a, **kw: _SyncCloseBoom(asyncio.CancelledError())
+        ),
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await cm_cancel.connect()
+    assert calls == 2
+    assert cm_cancel.redis_client is None
+    assert cm_cancel._connected is False
+
+
+@pytest.mark.asyncio
+async def test_w2_s1b_cache_connect_serialized_and_closes_failed_handle():
+    import asyncio
+    from water_planning_core.services.cache_manager import CacheManager
+
+    closed = 0
+
+    class _FailRedisClient:
+        async def ping(self):
+            await asyncio.sleep(0.01)
+            raise RuntimeError("redis failure marker")
+
+        async def close(self):
+            nonlocal closed
+            closed += 1
+
+    created = 0
+
+    def _from_url(*a, **kw):
+        nonlocal created
+        created += 1
+        return _FailRedisClient()
+
+    # Case 1: Concurrent cold-cache connect() on failure closes every acquired handle
+    cm = CacheManager(
+        redis_url="redis://localhost:6379/5",
+        redis_module_getter=lambda: SimpleNamespace(from_url=_from_url),
+    )
+    r1, r2 = await asyncio.gather(cm.connect(), cm.connect())
+    assert r1 is False and r2 is False
+    assert created == closed
+    assert created >= 1
+    assert cm.redis_client is None
+    assert cm._connected is False
+
+    # Case 2: Concurrent cold-cache connect() on success creates exactly 1 handle
+    ok_created = 0
+    ok_closed = 0
+
+    class _OkRedisClient:
+        async def ping(self):
+            await asyncio.sleep(0.01)
+            return True
+
+        async def close(self):
+            nonlocal ok_closed
+            ok_closed += 1
+
+    def _ok_from_url(*a, **kw):
+        nonlocal ok_created
+        ok_created += 1
+        return _OkRedisClient()
+
+    cm_ok = CacheManager(
+        redis_url="redis://localhost:6379/5",
+        redis_module_getter=lambda: SimpleNamespace(from_url=_ok_from_url),
+    )
+    ok1, ok2 = await asyncio.gather(cm_ok.connect(), cm_ok.connect())
+    assert ok1 is True and ok2 is True
+    assert ok_created == 1
+    assert ok_closed == 0
+    await cm_ok.disconnect()
+    assert ok_closed == 1
+    assert cm_ok.redis_client is None
+    assert cm_ok._connected is False
+
+
+def test_w2_s1b_scheduler_safe_detail_allowlist():
+    from water_planning_core.clients.scheduler_principal_client import _safe_detail
+
+    for unsafe in (
+        "Invalid Bearer eyJhbGciOi",
+        "api_" + "key=abc123",
+        "failed for u:pw@db.internal",
+        "Role revoked\nInjected",
+    ):
+        assert _safe_detail(httpx.Response(403, json={"detail": unsafe})) == "authentication failed"
+    assert _safe_detail(httpx.Response(403, json={"detail": "Role revoked"})) == "Role revoked"
+
+
+@pytest.mark.asyncio
+async def test_w2_s1b_borrowed_http_clients_are_never_closed():
+    from water_planning_core.services.integration_client import IntegrationClient
+
+    closed: list[str] = []
+    seen_urls: list[str] = []
+
+    def _make_borrowed(label: str, payload: dict):
+        async def _handler(req: httpx.Request) -> httpx.Response:
+            seen_urls.append(f"{label}:{req.method}:{req.url.path}")
+            return httpx.Response(200, json=payload)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+        orig_aclose = client.aclose
+
+        async def _guarded_aclose():
+            closed.append(label)
+            await orig_aclose()
+
+        client.aclose = _guarded_aclose  # type: ignore[method-assign]
+        return client
+
+    flow_client = _make_borrowed("flow", {"gates": {"G1": {"max_flow_m3s": 3.0}}})
+    ros_client = _make_borrowed("ros", {"data": {"waterLevelM": 2.5}})
+    gis_client = _make_borrowed("gis", {"data": [{"id": "P1"}]})
+    try:
+        ic = IntegrationClient(
+            settings_getter=lambda: _make_settings(use_mock_server=False),
+            http_clients={
+                "flow_monitoring": flow_client,
+                "ros": ros_client,
+                "gis": gis_client,
+            },
+            httpx_module_getter=lambda: SimpleNamespace(
+                AsyncClient=lambda *a, **kw: (_ for _ in ()).throw(
+                    AssertionError("borrowed client must be reused")
+                ),
+                Timeout=httpx.Timeout,
+                HTTPError=httpx.HTTPError,
+            ),
+        )
+        assert await ic.get_gate_states() == {"G1": {"max_flow_m3s": 3.0}}
+        assert await ic.ros_client.get_weekly_water_level({"areaId": "S1"}) == {
+            "waterLevelM": 2.5
+        }
+        assert await ic.gis_client.get_parcels() == [{"id": "P1"}]
+        assert closed == []
+        assert "flow:GET:/api/v1/gates/state" in seen_urls
+        assert "ros:GET:/api/v1/water-levels/weekly" in seen_urls
+        assert "gis:GET:/api/v1/parcels" in seen_urls
+    finally:
+        await flow_client.__class__.aclose(flow_client)
+        await ros_client.__class__.aclose(ros_client)
+        await gis_client.__class__.aclose(gis_client)
+
+
+@pytest.mark.asyncio
+async def test_w2_s1b_spatial_mapping_releases_session_before_nested_read():
+    from contextlib import asynccontextmanager
+    from water_planning_core.services.spatial_mapping import SpatialMappingService
+
+    in_use = 0
+    max_in_use = 0
+
+    class _SingleConnDb:
+        @asynccontextmanager
+        async def _slot(self):
+            nonlocal in_use, max_in_use
+            in_use += 1
+            max_in_use = max(max_in_use, in_use)
+            assert in_use <= 1, "nested SQLAlchemy session checkout deadlocks 1-conn pool"
+            try:
+                yield
+            finally:
+                in_use -= 1
+
+        @asynccontextmanager
+        async def get_gate_mapping_repository(self):
+            async with self._slot():
+                yield SimpleNamespace(
+                    get_section_mapping=AsyncMock(
+                        return_value={"section_id": "S1", "gate_id": "G1"}
+                    )
+                )
+
+        @asynccontextmanager
+        async def get_section_repository(self):
+            async with self._slot():
+                yield SimpleNamespace(
+                    get_section=AsyncMock(return_value={"section_id": "S1", "zone": 2})
+                )
+
+    sm = SpatialMappingService(db_manager=_SingleConnDb())
+    mapping = await sm.get_section_mapping("S1")
+    assert mapping is not None
+    assert mapping["delivery_path"] == ["G1", "Zone_2_Node", "S1"]
+    assert max_in_use == 1
+
+
+@pytest.mark.asyncio
+async def test_w2_s1b_cache_manager_dynamic_db_stats_and_sanitized_error():
+    from water_planning_core.services.cache_manager import CacheManager
+
+    class _FakeRedis:
+        async def info(self):
+            return {"used_memory_human": "1M", "db5": {"keys": 7}, "db2": {"keys": 99}}
+
+        async def scan_iter(self, match=None):
+            if False:
+                yield match
+
+    cm = CacheManager(
+        redis_url=SecretStr("redis://localhost:6379/5"),
+        service_name="ros-gis-integration",
+    )
+    cm._connected = True
+    cm.redis_client = _FakeRedis()
+    stats = await cm.get_cache_stats()
+    assert stats["total_keys"] == 7
+
+    class _ExplodingRedis:
+        async def info(self):
+            parts = ("redis", "://", "user", ":", "canary-pw", "@", "internal-redis", ":6379/5")
+            raise RuntimeError("".join(parts))
+
+    cm.redis_client = _ExplodingRedis()
+    err_stats = await cm.get_cache_stats()
+    assert err_stats["status"] == "error"
+    assert "canary-pw" not in str(err_stats)
+    assert "internal-redis" not in str(err_stats)

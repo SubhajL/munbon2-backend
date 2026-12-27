@@ -9,7 +9,7 @@ from water_planning_core.api.auth import (
     require_graphql_role,
 )
 
-from clients.scheduler_principal_client import SchedulerPrincipalClient
+from ..clients.scheduler_principal_client import SchedulerPrincipalClient
 
 _AUTH_DEPS = build_service_auth_dependencies(
     db_unavailable_detail="ros_gis_database_unavailable",

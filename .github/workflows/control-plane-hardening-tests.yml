@@ -201,9 +201,10 @@ jobs:
           cache-dependency-path: services/canal-control-api/requirements-dev.txt
       - name: Install pinned monolith dependencies
         run: pip install -r requirements-dev.txt
-      - name: Install offline water-planning-core and canal-control-api packages
+      - name: Install offline water-planning-core, ros-gis-integration, and canal-control-api packages
         run: |
           pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+          pip install --no-index --no-build-isolation --no-deps ../ros-gis-integration
           pip install --no-index --no-build-isolation --no-deps .
           python -m pip check
       - name: Shared water-planning-core tests (converged monolith pins)

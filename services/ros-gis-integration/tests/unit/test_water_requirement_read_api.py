@@ -7,8 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.routes import water_requirements
-from db.water_requirement_repository import (
+from src.api.routes import water_requirements
+from src.db.water_requirement_repository import (
     get_daily_requirements,
     get_section_requirement_history,
 )
@@ -322,7 +322,7 @@ def test_manual_run_rejects_extra_request_fields_and_documents_closed_envelopes(
 
 
 def test_manual_run_returns_explicit_incomplete_input_response():
-    from services.requirement_source_loader import RequirementSourceError
+    from src.services.requirement_source_loader import RequirementSourceError
 
     reason = "section 01-01-01-03 has no planting date for 2026-07-16"
     response = _post_manual_run(
@@ -410,8 +410,8 @@ class _CropSettingConnection:
 
 
 def _crop_client(conn):
-    from api.auth import require_operator_principal
-    from schemas.auth import EffectivePrincipalProjection
+    from src.api.auth import require_operator_principal
+    from src.schemas.auth import EffectivePrincipalProjection
 
     app = FastAPI()
     app.include_router(water_requirements.router)
@@ -498,7 +498,7 @@ def test_crop_setting_endpoint_rejects_whitespace_only_provenance(field):
 
 
 def test_ros_gis_main_registers_canonical_requirement_read_routes():
-    main = importlib.import_module("main")
+    main = importlib.import_module("src.main")
     route_paths = {route.path for route in main.app.routes}
 
     assert {

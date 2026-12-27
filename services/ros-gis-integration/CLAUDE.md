@@ -1,6 +1,6 @@
 # ros-gis-integration — demand pipeline (ROS/Excel → ros_gis)
 
-**Python 3.11 / FastAPI + Strawberry GraphQL** · Entry: `src/main.py` (`main:app`) · **Extends [../../CLAUDE.md](../../CLAUDE.md)**
+**Python 3.11 / FastAPI + Strawberry GraphQL** · Qualified package: `munbon_canal.ros_gis` (`munbon-canal-ros-gis`) · Standalone entry: `src.main:app` · **Extends [../../CLAUDE.md](../../CLAUDE.md)**
 
 ## Purpose
 Bridges agricultural water demand (ROS / AquaCrop / Excel) with hydraulic delivery: calculates & aggregates per-section demands, syncs ROS→GIS, and submits prioritized weekly demands to the Scheduler. This is the **single operational demand lineage** (ROS/`ros_gis`).
@@ -11,10 +11,10 @@ python3.11 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
 ./start.sh                    # venv uvicorn src.main:app --port 3047
-python src/main.py            # dev (reload when environment=development)
+python -m src.main            # dev (reload when environment=development)
 pytest                        # unit + integration (DB contract skips without its URL)
 ```
-No Dockerfile, README, pyproject, or Makefile in this service.
+No Dockerfile, README, or Makefile in this service. Offline PEP 517/660 packaging lives in `pyproject.toml` + `_build/pep517_backend.py` (exposing `munbon_canal.ros_gis`, `munbon_canal.ros_gis.migrations`, and `data/requirement_sources.json`; standalone `requirements.txt` remains pinned to Strawberry `0.211.1`). Monolith hosts instantiate isolated apps via `munbon_canal.ros_gis.create_app(Settings.from_monolith_config(...), http_clients=RosGisHttpClients(...))`, with `enable_dev_ddl=False` hard-forced. Note: migrations `0001`–`0004` do not create legacy `sections`/`demands` tables; routes touching legacy tables require pre-provisioned schema prerequisites.
 The runtime manifest owns `networkx==3.2.1`, which
 `services/delivery_optimizer.py` imports for graph construction and routing; do not
 replace it with a host-level package overlay.
@@ -23,7 +23,7 @@ replace it with a host-level package overlay.
 `main.py` (REST + scheduled-job lifecycle), `config/settings.py`, `api/graphql_schema.py` + `api/routes/admin.py`, `services/` (`daily_requirement_producer.py`, `daily_requirement_job.py`, `requirement_source_loader.py`, `flow_monitoring_publisher.py`, legacy sync/calculation services), `clients/` (`ros_client.py`, `gis_client.py`, both mock-capable), `db/database_manager.py` (local/source asyncpg + SQLAlchemy async + redis), `db/water_requirement_repository.py` and `db/daily_requirement_run_store.py` (append-only canonical requirement runs), `schemas/`.
 
 ## Tests
-pytest + pytest-asyncio. `tests/conftest.py` puts `src` on the path (src-rooted imports);
+pytest + pytest-asyncio. `tests/conftest.py` puts the service root on `sys.path` (`src.*` package-relative imports, matching installed `munbon_canal.ros_gis.*`);
 suite = `pytest` (settings + the `DatabaseManager.get_connection` interface check
 migrated to `test_ros_gis_security.py` after retiring dead `daily_demand_calculator.py`
 in `W1-S2c` + the 2.5 dataset-version and requirement-publication

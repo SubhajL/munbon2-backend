@@ -3,7 +3,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-from services.requirement_source_loader import load_requirement_source_manifest
+from src.services.requirement_source_loader import load_requirement_source_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CONTRACT_ROOT = REPO_ROOT / "contracts/planning-depth-roster/v1"

@@ -5,11 +5,11 @@ from uuid import uuid4
 
 import pytest
 
-from db.daily_requirement_run_store import (
+from src.db.daily_requirement_run_store import (
     PostgresDailyRequirementRunStore,
     SupersededRequirementRunError,
 )
-from services.daily_requirement_producer import (
+from src.services.daily_requirement_producer import (
     CalculatedRequirement,
     RequirementBatch,
     RequirementContribution,
@@ -75,10 +75,10 @@ async def test_store_adapts_calculated_dataclasses_to_publication_repository(
         )
 
     monkeypatch.setattr(
-        "db.daily_requirement_run_store.start_requirement_run", start_requirement_run
+        "src.db.daily_requirement_run_store.start_requirement_run", start_requirement_run
     )
     monkeypatch.setattr(
-        "db.daily_requirement_run_store.publish_requirement_run",
+        "src.db.daily_requirement_run_store.publish_requirement_run",
         publish_requirement_run,
     )
     snapshot = RequirementSnapshot(
@@ -168,7 +168,7 @@ async def test_find_matching_run_fails_abandoned_calculation_before_retry(monkey
         failed.append((failed_run_id, reason))
 
     monkeypatch.setattr(
-        "db.daily_requirement_run_store.fail_requirement_run", fail_requirement_run
+        "src.db.daily_requirement_run_store.fail_requirement_run", fail_requirement_run
     )
 
     conn = _LookupConnection()

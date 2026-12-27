@@ -102,11 +102,24 @@ class SchedulerPrincipalClient:
         )
 
 
+_ALLOWED_AUTH_DETAILS = frozenset(
+    {
+        "Not authenticated",
+        "Invalid token",
+        "Token expired",
+        "Token revoked",
+        "Insufficient permissions",
+        "Role revoked",
+        "authentication failed",
+    }
+)
+
+
 def _safe_detail(response: httpx.Response) -> str:
     try:
         detail = response.json().get("detail")
     except (ValueError, AttributeError):
         detail = None
-    if isinstance(detail, str) and detail:
-        return detail
+    if isinstance(detail, str) and detail.strip() in _ALLOWED_AUTH_DETAILS:
+        return detail.strip()
     return "authentication failed"

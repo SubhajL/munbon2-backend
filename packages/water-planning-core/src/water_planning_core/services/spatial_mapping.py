@@ -165,15 +165,15 @@ class SpatialMappingService:
 
         async with self._require_db().get_gate_mapping_repository() as repo:
             mapping = await repo.get_section_mapping(section_id)
-            if mapping:
-                section = await self.get_section(section_id)
-                if section:
-                    mapping["delivery_path"] = [
-                        mapping["gate_id"],
-                        f"Zone_{section['zone']}_Node",
-                        section_id,
-                    ]
-            return mapping
+        if mapping:
+            section = await self.get_section(section_id)
+            if section:
+                mapping["delivery_path"] = [
+                    mapping["gate_id"],
+                    f"Zone_{section['zone']}_Node",
+                    section_id,
+                ]
+        return mapping
 
     async def get_all_delivery_points(self) -> List[Dict]:
         """Get all delivery gates with their served sections"""

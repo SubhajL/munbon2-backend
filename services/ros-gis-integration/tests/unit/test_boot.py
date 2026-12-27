@@ -10,8 +10,8 @@ def test_ros_boots_with_declared_networkx() -> None:
 
     assert "networkx==3.2.1" in requirements
 
-    optimizer_module = importlib.import_module("services.delivery_optimizer")
-    main_module = importlib.import_module("main")
+    optimizer_module = importlib.import_module("src.services.delivery_optimizer")
+    main_module = importlib.import_module("src.main")
 
     assert optimizer_module.nx.DiGraph().is_directed()
     assert main_module.app.title == "ROS/GIS Integration Service"

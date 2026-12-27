@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from db.water_requirement_repository import (
+from src.db.water_requirement_repository import (
     RequirementRepositoryError,
     fail_requirement_run,
     get_flow_records_for_run,

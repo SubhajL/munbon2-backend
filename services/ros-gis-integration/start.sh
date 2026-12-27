@@ -11,5 +11,4 @@ if [ -f .env ]; then
   done < .env
 fi
 
-export PYTHONPATH="${PYTHONPATH}:$(pwd)/src"
 ./venv/bin/uvicorn src.main:app --host 0.0.0.0 --port 3047

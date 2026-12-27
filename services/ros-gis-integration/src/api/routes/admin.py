@@ -5,13 +5,13 @@ Provides administrative endpoints for monitoring and management
 
 from typing import Any, Dict
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
-from api.auth import NoStoreAPIRoute, get_database_manager, require_admin_principal
-from core import get_logger
-from db import DatabaseManager
-from services import get_cache_manager, QueryOptimizer
+from ..auth import NoStoreAPIRoute, get_database_manager, require_admin_principal
+from ...core import get_logger
+from ...db import DatabaseManager
+from ...services import get_cache_manager, QueryOptimizer
 
 logger = get_logger(__name__)
 router = APIRouter(
@@ -22,11 +22,24 @@ router = APIRouter(
 )
 
 
+async def _resolve_cache(request: Request):
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is not None and get_cache_manager is _DEFAULT_GET_CACHE_MANAGER:
+        cache = runtime.cache_manager
+        if not cache._connected:
+            await cache.connect()
+        return cache
+    return await get_cache_manager()
+
+
+_DEFAULT_GET_CACHE_MANAGER = get_cache_manager
+
+
 @router.get("/cache/stats")
-async def get_cache_statistics() -> Dict[str, Any]:
+async def get_cache_statistics(request: Request) -> Dict[str, Any]:
     """Get cache statistics and performance metrics"""
     try:
-        cache = await get_cache_manager()
+        cache = await _resolve_cache(request)
         stats = await cache.get_cache_stats()
 
         return {
@@ -35,7 +48,7 @@ async def get_cache_statistics() -> Dict[str, Any]:
             "timestamp": datetime.utcnow().isoformat(),
         }
     except Exception as e:
-        logger.error("Failed to get cache stats", error=str(e))
+        logger.error("Failed to get cache stats", error_type=type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve cache statistics",
@@ -43,10 +56,10 @@ async def get_cache_statistics() -> Dict[str, Any]:
 
 
 @router.post("/cache/clear/{namespace}")
-async def clear_cache_namespace(namespace: str) -> Dict[str, Any]:
+async def clear_cache_namespace(namespace: str, request: Request) -> Dict[str, Any]:
     """Clear all cache entries for a specific namespace"""
     try:
-        cache = await get_cache_manager()
+        cache = await _resolve_cache(request)
         deleted = await cache.delete_pattern(f"{namespace}:*")
 
         return {
@@ -56,7 +69,7 @@ async def clear_cache_namespace(namespace: str) -> Dict[str, Any]:
             "timestamp": datetime.utcnow().isoformat(),
         }
     except Exception as e:
-        logger.error("Failed to clear cache", error=str(e), namespace=namespace)
+        logger.error("Failed to clear cache", error_type=type(e).__name__, namespace=namespace)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to clear cache",
@@ -64,10 +77,10 @@ async def clear_cache_namespace(namespace: str) -> Dict[str, Any]:
 
 
 @router.post("/cache/invalidate/zone/{zone}")
-async def invalidate_zone_cache(zone: int) -> Dict[str, Any]:
+async def invalidate_zone_cache(zone: int, request: Request) -> Dict[str, Any]:
     """Invalidate all cache entries for a specific zone"""
     try:
-        cache = await get_cache_manager()
+        cache = await _resolve_cache(request)
         await cache.invalidate_zone_cache(zone)
 
         return {
@@ -77,7 +90,7 @@ async def invalidate_zone_cache(zone: int) -> Dict[str, Any]:
             "timestamp": datetime.utcnow().isoformat(),
         }
     except Exception as e:
-        logger.error("Failed to invalidate zone cache", error=str(e), zone=zone)
+        logger.error("Failed to invalidate zone cache", error_type=type(e).__name__, zone=zone)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to invalidate zone cache",
@@ -86,11 +99,16 @@ async def invalidate_zone_cache(zone: int) -> Dict[str, Any]:
 
 @router.get("/query/stats")
 async def get_query_statistics(
+    request: Request,
     db_manager: DatabaseManager = Depends(get_database_manager),
 ) -> Dict[str, Any]:
     """Get database query performance statistics"""
     try:
-        optimizer = QueryOptimizer(db_manager=db_manager)
+        runtime = getattr(request.app.state, "runtime", None)
+        if runtime is not None and QueryOptimizer is _DEFAULT_QUERY_OPTIMIZER:
+            optimizer = runtime.make_query_optimizer()
+        else:
+            optimizer = QueryOptimizer(db_manager=db_manager)
         stats = await optimizer.analyze_query_performance()
 
         return {
@@ -99,11 +117,14 @@ async def get_query_statistics(
             "timestamp": datetime.utcnow().isoformat(),
         }
     except Exception as e:
-        logger.error("Failed to get query stats", error=str(e))
+        logger.error("Failed to get query stats", error_type=type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve query statistics",
         )
+
+
+_DEFAULT_QUERY_OPTIMIZER = QueryOptimizer
 
 
 @router.post("/optimize/indexes")
@@ -117,12 +138,12 @@ async def optimize_database_indexes() -> Dict[str, Any]:
 
 @router.get("/health/detailed")
 async def get_detailed_health(
+    request: Request,
     db_manager: DatabaseManager = Depends(get_database_manager),
 ) -> Any:
     """Get detailed health status including cache and database"""
     try:
-        # Check cache
-        cache = await get_cache_manager()
+        cache = await _resolve_cache(request)
         cache_connected = cache._connected
         cache_stats = await cache.get_cache_stats() if cache_connected else None
 

@@ -51,11 +51,32 @@ class CacheManager:
         }
 
     def _get_redis_url(self) -> str:
+        raw: Any
         if self._redis_url_override is not None:
-            return self._redis_url_override
-        if callable(self._settings_getter):
-            return self._settings_getter().redis_url
-        raise ValueError("CacheManager requires redis_url or settings_getter")
+            raw = self._redis_url_override
+        elif callable(self._settings_getter):
+            raw = self._settings_getter().redis_url
+        else:
+            raise ValueError("CacheManager requires redis_url or settings_getter")
+        if hasattr(raw, "get_secret_value"):
+            return str(raw.get_secret_value())
+        return str(raw)
+
+    def _get_redis_db_key(self) -> str:
+        from urllib.parse import parse_qsl, urlsplit
+
+        try:
+            url = self._get_redis_url()
+            parsed = urlsplit(url)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+                if k.lower() == "db" and v.isdigit():
+                    return f"db{int(v)}"
+            path_db = parsed.path.lstrip("/")
+            if path_db.isdigit():
+                return f"db{int(path_db)}"
+        except Exception:
+            pass
+        return "db0"
 
     def _get_service_name(self) -> str:
         if self._service_name_override is not None:
@@ -72,30 +93,67 @@ class CacheManager:
         return 300
 
     async def connect(self) -> bool:
-        """Connect to Redis"""
-        try:
-            redis_mod = self._redis_module_getter()
-            self.redis_client = redis_mod.from_url(
-                self._get_redis_url(),
-                encoding="utf-8",
-                decode_responses=False,
-            )
+        """Connect to Redis (serialized, closes failed handle, sanitized errors)."""
+        import asyncio
 
-            await self.redis_client.ping()
-            self._connected = True
-            self.logger.info("Connected to Redis cache")
-            return True
-
-        except Exception as e:
-            self.logger.error("Failed to connect to Redis", error=str(e))
-            self._connected = False
-            return False
+        lock = getattr(self, "_connect_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._connect_lock = lock
+        async with lock:
+            if self._connected and self.redis_client is not None:
+                return True
+            candidate = None
+            try:
+                redis_mod = self._redis_module_getter()
+                candidate = redis_mod.from_url(
+                    self._get_redis_url(),
+                    encoding="utf-8",
+                    decode_responses=False,
+                )
+                await candidate.ping()
+                self.redis_client = candidate
+                self._connected = True
+                self.logger.info("Connected to Redis cache")
+                return True
+            except BaseException as e:
+                self._connected = False
+                self.redis_client = None
+                close_cancelled: Optional[BaseException] = None
+                if candidate is not None:
+                    try:
+                        close_task = asyncio.ensure_future(candidate.close())
+                    except Exception:
+                        close_task = None
+                    if close_task is not None:
+                        while not close_task.done():
+                            try:
+                                await asyncio.shield(close_task)
+                            except asyncio.CancelledError as cancel_exc:
+                                close_cancelled = cancel_exc
+                            except Exception:
+                                break
+                        if close_task.done() and not close_task.cancelled():
+                            try:
+                                close_task.exception()
+                            except Exception:
+                                pass
+                if close_cancelled is not None:
+                    raise close_cancelled
+                if not isinstance(e, Exception):
+                    raise
+                self.logger.error(
+                    "Failed to connect to Redis", error_type=type(e).__name__
+                )
+                return False
 
     async def disconnect(self) -> None:
         """Disconnect from Redis"""
-        if self.redis_client:
-            await self.redis_client.close()
-            self._connected = False
+        client = self.redis_client
+        self.redis_client = None
+        self._connected = False
+        if client is not None:
+            await client.close()
 
     def _generate_key(self, namespace: str, identifier: Union[str, Dict]) -> str:
         """Generate cache key with namespace"""
@@ -121,7 +179,7 @@ class CacheManager:
             return None
 
         except Exception as e:
-            self.logger.error("Cache get error", error=str(e), namespace=namespace)
+            self.logger.error("Cache get error", error_type=type(e).__name__, namespace=namespace)
             return None
 
     async def set(
@@ -146,7 +204,7 @@ class CacheManager:
             return True
 
         except Exception as e:
-            self.logger.error("Cache set error", error=str(e), namespace=namespace)
+            self.logger.error("Cache set error", error_type=type(e).__name__, namespace=namespace)
             return False
 
     async def delete(self, namespace: str, identifier: Union[str, Dict]) -> bool:
@@ -160,7 +218,7 @@ class CacheManager:
             return True
 
         except Exception as e:
-            self.logger.error("Cache delete error", error=str(e), namespace=namespace)
+            self.logger.error("Cache delete error", error_type=type(e).__name__, namespace=namespace)
             return False
 
     async def delete_pattern(self, pattern: str) -> int:
@@ -180,7 +238,7 @@ class CacheManager:
             return 0
 
         except Exception as e:
-            self.logger.error("Cache pattern delete error", error=str(e), pattern=pattern)
+            self.logger.error("Cache pattern delete error", error_type=type(e).__name__, pattern=pattern)
             return 0
 
     async def cache_water_demand(
@@ -283,18 +341,19 @@ class CacheManager:
                     count += 1
                 namespace_counts[namespace] = count
 
+            db_key = self._get_redis_db_key()
             return {
                 "status": "connected",
                 "used_memory": info.get("used_memory_human", "unknown"),
-                "total_keys": info.get("db2", {}).get("keys", 0),
+                "total_keys": info.get(db_key, {}).get("keys", 0),
                 "namespace_counts": namespace_counts,
                 "hit_rate": self._calculate_hit_rate(info),
                 "evicted_keys": info.get("evicted_keys", 0),
             }
 
         except Exception as e:
-            self.logger.error("Failed to get cache stats", error=str(e))
-            return {"status": "error", "error": str(e)}
+            self.logger.error("Failed to get cache stats", error_type=type(e).__name__)
+            return {"status": "error", "error": "cache stats unavailable"}
 
     def _calculate_hit_rate(self, info: Dict) -> float:
         """Calculate cache hit rate"""

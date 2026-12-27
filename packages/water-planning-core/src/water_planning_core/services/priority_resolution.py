@@ -202,7 +202,9 @@ class PriorityResolutionService:
                 return 0.4
             return 0.2
         except Exception as e:
-            self.logger.error("Failed to calculate delivery efficiency", error=str(e))
+            self.logger.error(
+                "Failed to calculate delivery efficiency", error_type=type(e).__name__
+            )
             return 0.5
 
     async def _score_historical_performance(self, section_id: str) -> float:
@@ -231,7 +233,9 @@ class PriorityResolutionService:
                 return 0.4
             return 0.2
         except Exception as e:
-            self.logger.error("Failed to get historical performance", error=str(e))
+            self.logger.error(
+                "Failed to get historical performance", error_type=type(e).__name__
+            )
             return 0.5
 
     def _score_area_size(self, area_rai: float) -> float:

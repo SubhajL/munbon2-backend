@@ -47,20 +47,20 @@ def test_ros_w1_s2c_shims_subclass_core_and_stay_under_80_loc():
     import water_planning_core.services.ros_sync_service as wpc_sync
     import water_planning_core.services.spatial_mapping as wpc_sm
 
-    import api.auth as svc_auth
-    import clients.gis_client as svc_gis
-    import clients.ros_client as svc_ros
-    import clients.scheduler_principal_client as svc_spc
-    import services.cache_manager as svc_cache
-    import services.delivery_optimizer as svc_do
-    import services.demand_aggregator as svc_da
-    import services.feedback_manager as svc_fb
-    import services.integration_client as svc_ic
-    import services.priority_engine as svc_pe
-    import services.priority_resolution as svc_pr
-    import services.query_optimizer as svc_qo
-    import services.ros_sync_service as svc_sync
-    import services.spatial_mapping as svc_sm
+    import src.api.auth as svc_auth
+    import src.clients.gis_client as svc_gis
+    import src.clients.ros_client as svc_ros
+    import src.clients.scheduler_principal_client as svc_spc
+    import src.services.cache_manager as svc_cache
+    import src.services.delivery_optimizer as svc_do
+    import src.services.demand_aggregator as svc_da
+    import src.services.feedback_manager as svc_fb
+    import src.services.integration_client as svc_ic
+    import src.services.priority_engine as svc_pe
+    import src.services.priority_resolution as svc_pr
+    import src.services.query_optimizer as svc_qo
+    import src.services.ros_sync_service as svc_sync
+    import src.services.spatial_mapping as svc_sm
 
     assert issubclass(svc_gis.GISClient, wpc_gis.GISClient)
     assert issubclass(svc_ros.ROSClient, wpc_ros.ROSClient)
@@ -88,9 +88,9 @@ def test_ros_w1_s2c_shims_subclass_core_and_stay_under_80_loc():
 
 @pytest.mark.asyncio
 async def test_ros_monkeypatch_seams_and_weekly_water_level_preserved(monkeypatch):
-    import clients.ros_client as ros_mod
-    import services.integration_client as ic_mod
-    import services.query_optimizer as qo_mod
+    import src.clients.ros_client as ros_mod
+    import src.services.integration_client as ic_mod
+    import src.services.query_optimizer as qo_mod
 
     monkeypatch.setattr(
         ic_mod.settings, "flow_monitoring_internal_auth", SecretStr("ros-s2s-secret")
@@ -143,11 +143,11 @@ async def test_ros_dynamic_shim_monkeypatches_on_singleton_and_cache(monkeypatch
     from contextlib import asynccontextmanager
     from water_planning_core.schemas.auth import EffectivePrincipalProjection
 
-    import api.auth as svc_auth
-    import main as main_mod
-    import services.cache_manager as cm_mod
-    import services.query_optimizer as qo_mod
-    import services.spatial_mapping as sm_mod
+    import src.api.auth as svc_auth
+    import src.main as main_mod
+    import src.services.cache_manager as cm_mod
+    import src.services.query_optimizer as qo_mod
+    import src.services.spatial_mapping as sm_mod
 
     # Dynamic SchedulerPrincipalClient lookup in ROS-GIS api/auth.py
     class _FakePrincipalClient:

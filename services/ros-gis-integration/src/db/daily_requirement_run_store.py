@@ -3,13 +3,13 @@
 import hashlib
 from contextlib import asynccontextmanager
 
-from db.water_requirement_repository import (
+from .water_requirement_repository import (
     fail_requirement_run,
     get_flow_records_for_run,
     publish_requirement_run,
     start_requirement_run,
 )
-from services.daily_requirement_producer import METHOD_VERSION
+from ..services.daily_requirement_producer import METHOD_VERSION
 
 DAILY_REQUIREMENT_LOCK_ID = int.from_bytes(
     hashlib.sha256(b"ros_gis.daily_requirement_job").digest()[:8],

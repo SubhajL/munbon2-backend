@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-import main as ros_gis_main
-from config.settings import Settings
-from services.daily_requirement_job import DailyRequirementJob
+import src.main as ros_gis_main
+from src.config.settings import Settings
+from src.services.daily_requirement_job import DailyRequirementJob
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 

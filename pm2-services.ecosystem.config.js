@@ -188,7 +188,7 @@ module.exports = {
       name: 'munbon-ros-gis-integration',
       cwd: repoRoot,
       script: '/Users/subhajlimanond/dev/munbon2-backend/services/ros-gis-integration/venv/bin/python',
-      args: ['-m', 'uvicorn', '--app-dir', '/Users/subhajlimanond/dev/munbon2-backend/services/ros-gis-integration/src', 'main:app', '--host', '0.0.0.0', '--port', pick('ROS_GIS_INTEGRATION_PORT') || '3047'],
+      args: ['-m', 'uvicorn', '--app-dir', '/Users/subhajlimanond/dev/munbon2-backend/services/ros-gis-integration', 'src.main:app', '--host', '0.0.0.0', '--port', pick('ROS_GIS_INTEGRATION_PORT') || '3047'],
       interpreter: 'none',
       env: {
         NODE_ENV: pick('NODE_ENV') || 'development',

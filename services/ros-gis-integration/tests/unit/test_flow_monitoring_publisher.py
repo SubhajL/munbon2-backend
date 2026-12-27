@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 
-from services.flow_monitoring_publisher import (
+from src.services.flow_monitoring_publisher import (
     FlowMonitoringDemandPublisher,
     build_flow_demand_records,
 )

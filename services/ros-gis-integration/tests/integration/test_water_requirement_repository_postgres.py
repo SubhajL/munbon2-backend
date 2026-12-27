@@ -13,8 +13,8 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-import services.requirement_source_loader as source_loader_module
-from db.water_requirement_repository import (
+import src.services.requirement_source_loader as source_loader_module
+from src.db.water_requirement_repository import (
     fail_requirement_run,
     get_daily_requirements,
     get_flow_records_for_run,
@@ -23,7 +23,7 @@ from db.water_requirement_repository import (
     publish_requirement_run,
     start_requirement_run,
 )
-from services.requirement_source_loader import (
+from src.services.requirement_source_loader import (
     AuthoritativeRequirementSourceLoader,
     _activate_section_dataset,
     _effective_section_master,

@@ -16,13 +16,13 @@ import httpx
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-import main
-from config.settings import Settings
-from db.database_manager import DatabaseManager
-from services.flow_monitoring_publisher import FlowMonitoringDemandPublisher
-from services.integration_client import IntegrationClient
-from services.query_optimizer import QueryOptimizer
-from services.ros_sync_service import RosSyncService
+from src import main
+from src.config.settings import Settings
+from src.db.database_manager import DatabaseManager
+from src.services.flow_monitoring_publisher import FlowMonitoringDemandPublisher
+from src.services.integration_client import IntegrationClient
+from src.services.query_optimizer import QueryOptimizer
+from src.services.ros_sync_service import RosSyncService
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = SERVICE_ROOT.parent.parent
@@ -37,7 +37,7 @@ ROLE_MAP = {
 
 
 def _make_principal(role_key: str):
-    from schemas.auth import EffectivePrincipalProjection
+    from src.schemas.auth import EffectivePrincipalProjection
 
     return EffectivePrincipalProjection(
         subject=f"user-{role_key}",
@@ -46,7 +46,7 @@ def _make_principal(role_key: str):
 
 
 def _patch_scheduler_verifier(monkeypatch, *, role_by_cred=None, error=None):
-    from clients.scheduler_principal_client import SchedulerPrincipalClient
+    from src.clients.scheduler_principal_client import SchedulerPrincipalClient
 
     mapping = role_by_cred or {}
 
@@ -54,7 +54,7 @@ def _patch_scheduler_verifier(monkeypatch, *, role_by_cred=None, error=None):
         if error is not None:
             raise error
         if bearer_credential not in mapping:
-            from clients.scheduler_principal_client import SchedulerPrincipalAuthError
+            from src.clients.scheduler_principal_client import SchedulerPrincipalAuthError
 
             raise SchedulerPrincipalAuthError(401, "Invalid credential")
         return _make_principal(mapping[bearer_credential])
@@ -75,8 +75,8 @@ def _mock_cache(monkeypatch):
     async def _get_cache():
         return cache
 
-    import api.routes.admin as admin_routes
-    import services.query_optimizer as qo_mod
+    import src.api.routes.admin as admin_routes
+    import src.services.query_optimizer as qo_mod
 
     monkeypatch.setattr(admin_routes, "get_cache_manager", _get_cache)
     monkeypatch.setattr(qo_mod, "get_cache_manager", _get_cache)
@@ -188,6 +188,7 @@ def test_production_app_disables_docs_and_graphiql(monkeypatch):
         environment="production",
         cors_origins="https://app.example.com",
         ros_legacy_sync_enabled=True,
+        ros_service_url="http://custom-ros.internal:3998",
     )
     _patch_scheduler_verifier(
         monkeypatch, role_by_cred={"cred-op": "operator", "cred-adm": "admin"}
@@ -250,7 +251,7 @@ def test_public_endpoints_and_manual_run_token_remain_intact(monkeypatch):
     )
     monkeypatch.setattr(main.app.state, "daily_requirement_job", job)
 
-    from api.routes import water_requirements as wr_routes
+    from src.api.routes import water_requirements as wr_routes
 
     main.app.dependency_overrides[wr_routes.get_current_time] = lambda: datetime(
         2026, 8, 11, 23, 59, 16, tzinfo=timezone.utc
@@ -273,7 +274,7 @@ def test_public_endpoints_and_manual_run_token_remain_intact(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_public_read_routes_do_not_require_bearer_auth(monkeypatch):
-    import api.routes.water_requirements as wr_routes
+    import src.api.routes.water_requirements as wr_routes
 
     monkeypatch.setattr(wr_routes, "get_daily_requirements", AsyncMock(return_value=[]))
     monkeypatch.setattr(
@@ -293,7 +294,7 @@ async def test_public_read_routes_do_not_require_bearer_auth(monkeypatch):
 
 
 def test_operator_routes_and_crop_settings_rbac_fail_closed(monkeypatch):
-    from clients.scheduler_principal_client import (
+    from src.clients.scheduler_principal_client import (
         SchedulerPrincipalContractError,
         SchedulerPrincipalUnavailableError,
     )
@@ -473,11 +474,12 @@ def test_lifespan_and_principal_client_respect_custom_create_app_settings(monkey
         _env_file=None,
         ros_legacy_sync_enabled=True,
         use_mock_server=False,
+        ros_service_url="http://custom-ros.internal:3998",
         scheduler_url="http://custom-scheduler.internal:3999",
     )
     custom_app = main.create_app(custom_settings)
 
-    from api.auth import get_scheduler_principal_client
+    from src.api.auth import get_scheduler_principal_client
 
     with TestClient(custom_app):
         client_obj = get_scheduler_principal_client(SimpleNamespace(app=custom_app))
@@ -575,7 +577,7 @@ def test_graphql_http_and_websocket_security(monkeypatch):
         assert errors and "Insufficient permissions" in errors[0]["message"]
 
     # Supervisor passes RBAC guard cleanly into service layer
-    import api.graphql_schema as gql_mod
+    import src.api.graphql_schema as gql_mod
 
     fake_feedback = SimpleNamespace(
         update_section_delivery=AsyncMock(return_value=True)
@@ -590,7 +592,7 @@ def test_graphql_http_and_websocket_security(monkeypatch):
     assert r_mut_sup.json()["data"]["updateDeliveryFeedback"] is True
 
     # GraphQL MaskErrors sanitizes unhandled exceptions while keeping PermissionError
-    import services.spatial_mapping as sm_mod
+    import src.services.spatial_mapping as sm_mod
 
     monkeypatch.setattr(
         sm_mod.SpatialMappingService,
@@ -627,7 +629,7 @@ def test_graphql_http_and_websocket_security(monkeypatch):
                 "estimated_completion": datetime(2026, 8, 12, tzinfo=timezone.utc),
             }
 
-    import services.priority_engine as pe_mod
+    import src.services.priority_engine as pe_mod
 
     monkeypatch.setattr(gql_mod, "DemandAggregatorService", _SpyAggregator)
     monkeypatch.setattr(
@@ -681,7 +683,7 @@ async def test_integration_client_publisher_and_sync_hygiene(monkeypatch):
             assert "mock-token" not in text, f"mock-token found in {path}"
 
     from pydantic import SecretStr
-    from services import integration_client as ic_mod
+    from src.services import integration_client as ic_mod
 
     client_obj = IntegrationClient()
     assert "gis" in client_obj.base_urls
@@ -782,7 +784,7 @@ async def test_integration_client_publisher_and_sync_hygiene(monkeypatch):
 
 
 def test_crop_settings_checks_auth_before_db_and_sync_opt_in_works(monkeypatch):
-    from api.routes import water_requirements as wr_routes
+    from src.api.routes import water_requirements as wr_routes
 
     async def _fail_db():
         raise AssertionError("DB must not be touched for unauthenticated requests")
@@ -806,7 +808,11 @@ def test_crop_settings_checks_auth_before_db_and_sync_opt_in_works(monkeypatch):
         main.app.dependency_overrides.pop(wr_routes.get_requirement_connection, None)
 
     _patch_scheduler_verifier(monkeypatch, role_by_cred={"cred-adm": "admin"})
-    enabled_settings = Settings(_env_file=None, ros_legacy_sync_enabled=True)
+    enabled_settings = Settings(
+        _env_file=None,
+        ros_legacy_sync_enabled=True,
+        ros_service_url="http://custom-ros.internal:3998",
+    )
     enabled_app = main.create_app(enabled_settings)
     monkeypatch.setattr(
         main.ros_sync_service,
@@ -826,13 +832,13 @@ def test_crop_settings_checks_auth_before_db_and_sync_opt_in_works(monkeypatch):
 async def test_scheduler_principal_client_and_schema_validation():
     from pydantic import ValidationError
 
-    from clients.scheduler_principal_client import (
+    from src.clients.scheduler_principal_client import (
         SchedulerPrincipalAuthError,
         SchedulerPrincipalClient,
         SchedulerPrincipalContractError,
         SchedulerPrincipalUnavailableError,
     )
-    from schemas.auth import EffectivePrincipalProjection
+    from src.schemas.auth import EffectivePrincipalProjection
 
     with pytest.raises(ValidationError):
         EffectivePrincipalProjection(

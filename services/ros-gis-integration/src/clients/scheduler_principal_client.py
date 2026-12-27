@@ -14,7 +14,11 @@ from water_planning_core.clients.scheduler_principal_client import (
     _safe_detail,
 )
 
-from config import settings
+from ..config import get_settings
+
+
+def _live_settings():
+    return globals()["settings"] if "settings" in globals() else get_settings()
 
 
 class SchedulerPrincipalClient(_CoreSchedulerPrincipalClient):
@@ -31,9 +35,15 @@ class SchedulerPrincipalClient(_CoreSchedulerPrincipalClient):
             base_url=base_url,
             transport=transport,
             http_client=http_client,
-            settings_getter=lambda: settings,
+            settings_getter=_live_settings,
             httpx_module_getter=lambda: httpx,
         )
+
+
+def __getattr__(name: str):
+    if name == "settings":
+        return get_settings()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

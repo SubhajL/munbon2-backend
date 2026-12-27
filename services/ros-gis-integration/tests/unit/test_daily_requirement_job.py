@@ -6,8 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from services.daily_requirement_job import DailyRequirementJob, operational_date
-from services.daily_requirement_producer import (
+from src.services.daily_requirement_job import DailyRequirementJob, operational_date
+from src.services.daily_requirement_producer import (
     RequirementConfigurationError,
     RequirementSnapshot,
     SectionCropInput,

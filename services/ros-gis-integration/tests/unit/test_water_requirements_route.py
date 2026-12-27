@@ -5,14 +5,14 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from api.routes.water_requirements import (
+from src.api.routes.water_requirements import (
     ManualRequirementRunRequest,
     trigger_daily_requirement_run,
 )
-from db.daily_requirement_run_store import SupersededRequirementRunError
-from services.daily_requirement_producer import RequirementInputError
-from services.daily_requirement_job import operational_date
-from services.requirement_source_loader import RequirementSourceError
+from src.db.daily_requirement_run_store import SupersededRequirementRunError
+from src.services.daily_requirement_producer import RequirementInputError
+from src.services.daily_requirement_job import operational_date
+from src.services.requirement_source_loader import RequirementSourceError
 
 AS_OF = date(2026, 8, 12)
 NOW = datetime(2026, 8, 11, 23, 59, 16, tzinfo=timezone.utc)

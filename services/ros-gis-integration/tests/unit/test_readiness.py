@@ -6,9 +6,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from fastapi.responses import JSONResponse
 
-import main
-from db import database_manager as database_module
-from db.database_manager import DatabaseManager
+from src import main
+from src.db import database_manager as database_module
+from src.db.database_manager import DatabaseManager
 
 
 def _request(manager):

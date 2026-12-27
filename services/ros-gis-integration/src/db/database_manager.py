@@ -1,13 +1,13 @@
+import asyncio
 import asyncpg
-from typing import Dict, List, Optional, Any, AsyncGenerator
+from typing import Dict, List, Optional, Any, AsyncGenerator, Callable
 from datetime import datetime
 import redis.asyncio as redis
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.pool import NullPool
 from contextlib import asynccontextmanager
 
-from core import get_logger
-from config import settings
+from ..core import get_logger
+from ..config import get_settings
 from .models import Base
 from .postgres_dsn import parse_postgres_dsn
 from .repository import (
@@ -21,10 +21,23 @@ from .repository import (
 logger = get_logger(__name__)
 
 
-class DatabaseManager:
-    """Manages database connections and operations"""
+def _unwrap_url(value: Any) -> str:
+    if hasattr(value, "get_secret_value"):
+        return str(value.get_secret_value())
+    return str(value)
 
-    def __init__(self):
+
+class DatabaseManager:
+    """Manages bounded database and Redis connections with deterministic cleanup."""
+
+    def __init__(
+        self,
+        *,
+        app_settings: Optional[Any] = None,
+        settings_getter: Optional[Callable[[], Any]] = None,
+    ):
+        self._app_settings = app_settings
+        self._settings_getter = settings_getter
         self.logger = logger.bind(component="database_manager")
         self._pg_pool: Optional[asyncpg.Pool] = None
         self._requirement_source_pool: Optional[asyncpg.Pool] = None
@@ -32,117 +45,179 @@ class DatabaseManager:
         self.engine = None
         self.async_session = None
 
-    async def initialize(self):
-        """Initialize database connections"""
-        try:
-            postgres_dsn = parse_postgres_dsn(settings.postgres_url)
+    def _active_settings(self):
+        if self._app_settings is not None:
+            return self._app_settings
+        if callable(self._settings_getter):
+            return self._settings_getter()
+        # Preserve standalone monkeypatches on ``database_manager.settings``
+        if "settings" in globals():
+            return globals()["settings"]
+        return get_settings()
 
-            # PostgreSQL connection pool for raw queries
+    async def initialize(self):
+        """Initialize bounded database and Redis connections (cleans up on failure)."""
+        cfg = self._active_settings()
+        raw_pool_max = int(getattr(cfg, "raw_pool_max", 20))
+        raw_pool_min = min(int(getattr(cfg, "raw_pool_min", 1)), raw_pool_max)
+        sa_pool_max = int(getattr(cfg, "sa_pool_max", 5))
+        source_pool_max = int(getattr(cfg, "source_pool_max", 5))
+        source_pool_min = min(
+            int(getattr(cfg, "source_pool_min", 1)), max(source_pool_max, 1)
+        )
+        if raw_pool_max < 1:
+            raise ValueError("raw_pool_max must be >= 1")
+        if sa_pool_max < 1:
+            raise ValueError("sa_pool_max must be >= 1")
+        if cfg.daily_requirement_enabled and source_pool_max < 1:
+            raise ValueError(
+                "source_pool_max must be >= 1 when DAILY_REQUIREMENT_ENABLED=true"
+            )
+
+        try:
+            postgres_dsn = parse_postgres_dsn(_unwrap_url(cfg.postgres_url))
+
             self._pg_pool = await asyncpg.create_pool(
                 **postgres_dsn.asyncpg_connect_args(),
-                min_size=5,
-                max_size=20,
+                min_size=raw_pool_min,
+                max_size=raw_pool_max,
                 command_timeout=60,
             )
 
-            if settings.daily_requirement_enabled:
-                if not settings.requirement_source_postgres_url:
+            if cfg.daily_requirement_enabled:
+                if not cfg.requirement_source_postgres_url:
                     raise RuntimeError(
                         "REQUIREMENT_SOURCE_POSTGRES_URL is required when "
                         "DAILY_REQUIREMENT_ENABLED=true"
                     )
                 source_dsn = parse_postgres_dsn(
-                    settings.requirement_source_postgres_url
+                    _unwrap_url(cfg.requirement_source_postgres_url)
                 )
                 self._requirement_source_pool = await asyncpg.create_pool(
                     **source_dsn.asyncpg_connect_args(),
-                    min_size=1,
-                    max_size=5,
+                    min_size=source_pool_min,
+                    max_size=source_pool_max,
                     command_timeout=60,
                 )
 
-            # SQLAlchemy async engine for ORM
-            # Note: When using NullPool, we can't specify pool_size or max_overflow
+            # Bounded SQLAlchemy async pool (no unbounded NullPool).
             self.engine = create_async_engine(
                 postgres_dsn.sqlalchemy_url(),
-                echo=settings.environment == "development",
+                echo=cfg.environment == "development",
                 pool_pre_ping=True,
-                poolclass=NullPool,
+                pool_size=sa_pool_max,
+                max_overflow=0,
                 connect_args=postgres_dsn.sqlalchemy_connect_args(),
             )
 
-            # Create async session factory
             self.async_session = async_sessionmaker(
                 self.engine, class_=AsyncSession, expire_on_commit=False
             )
 
-            # Redis connection
             self._redis_client = await redis.from_url(
-                settings.redis_url, encoding="utf-8", decode_responses=True
+                _unwrap_url(cfg.redis_url), encoding="utf-8", decode_responses=True
             )
 
-            # Create tables if they don't exist (for development)
-            if settings.environment == "development":
+            if getattr(cfg, "effective_enable_dev_ddl", cfg.environment == "development"):
                 async with self.engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
 
-            # Test connections
             await self._test_connections()
-
             self.logger.info("Database connections initialized")
 
-        except Exception as e:
-            self.logger.error("Failed to initialize databases", error=str(e))
+        except BaseException as exc:
+            self.logger.error(
+                "Failed to initialize databases", error_type=type(exc).__name__
+            )
+            await self.close()
             raise
 
     async def close(self):
-        """Close database connections"""
-        if self._pg_pool:
-            await self._pg_pool.close()
+        """Close every acquired handle independently and clear all references."""
+        pg_pool = self._pg_pool
+        source_pool = self._requirement_source_pool
+        engine = self.engine
+        redis_client = self._redis_client
 
-        if self._requirement_source_pool:
-            await self._requirement_source_pool.close()
+        self._pg_pool = None
+        self._requirement_source_pool = None
+        self.engine = None
+        self.async_session = None
+        self._redis_client = None
 
-        if self.engine:
-            await self.engine.dispose()
-
-        if self._redis_client:
-            await self._redis_client.close()
+        for label, resource, method in (
+            ("postgres_pool", pg_pool, "close"),
+            ("requirement_source_pool", source_pool, "close"),
+            ("sqlalchemy_engine", engine, "dispose"),
+            ("redis_client", redis_client, "close"),
+        ):
+            if resource is None:
+                continue
+            try:
+                await getattr(resource, method)()
+            except Exception as exc:
+                self.logger.warning(
+                    "Failed closing database resource",
+                    resource=label,
+                    error_type=type(exc).__name__,
+                )
 
         self.logger.info("Database connections closed")
 
     async def _test_connections(self):
-        """Test database connections"""
-        # Test PostgreSQL
-        async with self._pg_pool.acquire() as conn:
-            result = await conn.fetchval("SELECT 1")
-            assert result == 1
+        """Affirmative probe of PostgreSQL, enabled source pool, and Redis."""
+        if self._pg_pool is None:
+            raise RuntimeError("PostgreSQL pool is not initialized")
+        async with asyncio.timeout(5.0):
+            async with self._pg_pool.acquire() as conn:
+                result = await conn.fetchval("SELECT 1")
+                if result != 1:
+                    raise RuntimeError("PostgreSQL readiness probe returned unexpected result")
 
-        # Test Redis
-        await self._redis_client.ping()
+        cfg = self._active_settings()
+        if cfg.daily_requirement_enabled:
+            if self._requirement_source_pool is None:
+                raise RuntimeError("Requirement source pool is not initialized")
+            async with asyncio.timeout(5.0):
+                async with self._requirement_source_pool.acquire() as conn:
+                    src_result = await conn.fetchval("SELECT 1")
+                    if src_result != 1:
+                        raise RuntimeError(
+                            "Requirement source PostgreSQL probe returned unexpected result"
+                        )
+
+        if self._redis_client is None:
+            raise RuntimeError("Redis client is not initialized")
+        async with asyncio.timeout(5.0):
+            pong = await self._redis_client.ping()
+            if pong is not True:
+                raise RuntimeError("Redis ping returned unexpected result")
 
     async def check_health(self) -> Dict[str, bool]:
-        """Check health of all database connections"""
+        """Check health of all required database and Redis connections."""
+        cfg = self._active_settings()
         health = {"postgres": False, "redis": False}
-        if settings.daily_requirement_enabled:
+        if cfg.daily_requirement_enabled:
             health["requirement_source_postgres"] = False
 
         try:
-            # Check PostgreSQL
-            if self._pg_pool:
-                async with self._pg_pool.acquire() as conn:
-                    await conn.fetchval("SELECT 1")
-                    health["postgres"] = True
+            if self._pg_pool is not None:
+                async with asyncio.timeout(3.0):
+                    async with self._pg_pool.acquire() as conn:
+                        health["postgres"] = (await conn.fetchval("SELECT 1")) == 1
         except Exception as e:
             self.logger.error(
                 "PostgreSQL health check failed", error_type=type(e).__name__
             )
 
-        if settings.daily_requirement_enabled:
+        if cfg.daily_requirement_enabled:
             try:
-                async with self._requirement_source_pool.acquire() as conn:
-                    await conn.fetchval("SELECT 1")
-                    health["requirement_source_postgres"] = True
+                if self._requirement_source_pool is not None:
+                    async with asyncio.timeout(3.0):
+                        async with self._requirement_source_pool.acquire() as conn:
+                            health["requirement_source_postgres"] = (
+                                await conn.fetchval("SELECT 1")
+                            ) == 1
             except Exception as e:
                 self.logger.error(
                     "Requirement source PostgreSQL health check failed",
@@ -150,10 +225,9 @@ class DatabaseManager:
                 )
 
         try:
-            # Check Redis
-            if self._redis_client:
-                await self._redis_client.ping()
-                health["redis"] = True
+            if self._redis_client is not None:
+                async with asyncio.timeout(3.0):
+                    health["redis"] = (await self._redis_client.ping()) is True
         except Exception as e:
             self.logger.error("Redis health check failed", error_type=type(e).__name__)
 
@@ -212,18 +286,18 @@ class DatabaseManager:
             value = await self._redis_client.get(key)
             return value
         except Exception as e:
-            self.logger.error("Cache get failed", key=key, error=str(e))
+            self.logger.error("Cache get failed", key=key, error_type=type(e).__name__)
             return None
 
     async def set_cached(self, key: str, value: Any, ttl: int = None):
         """Set value in cache with optional TTL"""
         try:
             if ttl is None:
-                ttl = settings.cache_ttl_seconds
+                ttl = self._active_settings().cache_ttl_seconds
 
             await self._redis_client.setex(key, ttl, value)
         except Exception as e:
-            self.logger.error("Cache set failed", key=key, error=str(e))
+            self.logger.error("Cache set failed", key=key, error_type=type(e).__name__)
 
     async def delete_cached(self, pattern: str):
         """Delete cached values matching pattern"""
@@ -232,7 +306,7 @@ class DatabaseManager:
             if keys:
                 await self._redis_client.delete(*keys)
         except Exception as e:
-            self.logger.error("Cache delete failed", pattern=pattern, error=str(e))
+            self.logger.error("Cache delete failed", pattern=pattern, error_type=type(e).__name__)
 
     # Demand operations
     async def save_demand(self, demand: Dict) -> str:
@@ -429,3 +503,9 @@ class DatabaseManager:
         """Get gate demand repository with session"""
         async with self.get_session() as session:
             yield GateDemandRepository(session)
+
+
+def __getattr__(name: str):
+    if name == "settings":
+        return get_settings()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
