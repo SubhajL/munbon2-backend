@@ -31,6 +31,7 @@ FOUNDATION_MODULES = (
     "water_planning_core",
     "water_planning_core.db.postgres_dsn",
     "water_planning_core.core.logging",
+    "water_planning_core.core.secrets",
     "water_planning_core.schemas",
     "water_planning_core.schemas.auth",
     "water_planning_core.schemas.delivery",
@@ -197,3 +198,31 @@ def test_package_files_pass_tracked_secret_scanner():
             if finding.status == "blocked":
                 blocked.append(f"{rel}:{finding.rule}")
     assert blocked == [], f"blocked secret-scan findings: {blocked}"
+
+
+def test_assert_strong_secret_accepts_strong_value():
+    from water_planning_core.core.secrets import assert_strong_secret
+
+    candidate = "K7x!p9Qz2mN4vR8tL3wY6bF1cH5jD0sA"
+    assert assert_strong_secret(candidate, "jwt_secret_key") == candidate
+
+
+def test_assert_strong_secret_rejects_weak_short_repeated_and_low_diversity():
+    import pytest
+
+    from water_planning_core.core.secrets import assert_strong_secret
+
+    for bad in (
+        "",
+        "   ",
+        "too-short-secret-value",
+        "change-me",
+        "ab" * 16,
+        "abcd" * 8,
+        "a" * 30 + "bc",
+    ):
+        with pytest.raises(ValueError):
+            assert_strong_secret(bad, "jwt_secret_key")
+
+    with pytest.raises(ValueError, match="diversity"):
+        assert_strong_secret("a" * 29 + "bcd", "jwt_secret_key")

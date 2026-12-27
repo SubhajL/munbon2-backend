@@ -22,6 +22,7 @@ SCANNER_PATH = ROOT / "tools/security/scan_tracked_secrets.py"
 ACTIVE_SERVICES = (
     "auth",
     "bff-water-planning",
+    "canal-control-api",
     "daily-chart-notifier",
     "flow-monitoring",
     "ros-gis-integration",
@@ -728,7 +729,7 @@ def unignored_untracked_paths(root: Path, *pathspecs: str) -> list[str]:
 
 
 def _is_active_service_root_file(name: str, suffix: str) -> bool:
-    if name in {"package.json", "Dockerfile"}:
+    if name in {"package.json", "Dockerfile", "pyproject.toml"}:
         return True
     if name.startswith("requirements") and suffix == ".txt":
         return True
@@ -762,7 +763,7 @@ def _is_live_code_path(rel_path: str) -> bool:
     if len(parts) >= 3 and parts[0] == "services" and parts[1] in ACTIVE_SERVICES:
         if len(parts) == 3:
             return _is_active_service_root_file(path.name, path.suffix)
-        if parts[2] in {"src", "scripts", "migrations", "config"}:
+        if parts[2] in {"src", "scripts", "migrations", "config", "_build"}:
             return path.suffix in LIVE_CODE_SUFFIXES
     return False
 
@@ -1383,3 +1384,15 @@ def test_live_code_paths_include_water_planning_core_package():
         "packages/water-planning-core/src/water_planning_core/db/models.py",
     ):
         assert required in matched
+
+
+def test_live_code_paths_include_canal_control_api_package():
+    for rel in (
+        "services/canal-control-api/pyproject.toml",
+        "services/canal-control-api/_build/pep517_backend.py",
+        "services/canal-control-api/src/canal_control_api/settings.py",
+    ):
+        assert _is_live_code_path(rel), f"expected live code path: {rel}"
+    assert not _is_live_code_path(
+        "services/canal-control-api/tests/unit/test_settings.py"
+    )

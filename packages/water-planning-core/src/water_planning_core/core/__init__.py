@@ -1,3 +1,4 @@
 from .logging import get_logger, setup_logging
+from .secrets import assert_strong_secret
 
-__all__ = ["get_logger", "setup_logging"]
+__all__ = ["assert_strong_secret", "get_logger", "setup_logging"]
