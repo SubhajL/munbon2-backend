@@ -2,7 +2,7 @@
 
 ## Overview
 - **Type**: Polyglot microservices **monorepo** (each service is standalone; there is **no** root workspace, no Turborepo, no pnpm workspace).
-- **Stack**: Node.js/TypeScript (6 active services) + Python/FastAPI (4 active services), plus 5 pinned legacy/dormant `services/*` dirs pending Wave 2 retirement. No Go services are currently implemented despite historical planning docs.
+- **Stack**: Node.js/TypeScript (6 active services) + Python/FastAPI (5 active services, incl. `canal-control-api` modular monolith foundation), plus 5 pinned legacy/dormant `services/*` dirs pending Wave 2 retirement. No Go services are currently implemented despite historical planning docs.
 - **Domain**: Automated water control for Thailand's Munbon Irrigation Project — demand planning → scheduling → gate hydraulics → SCADA/Modbus actuation, plus IoT sensor ingestion.
 - **Orchestration**: PM2 (`infra/pm2/ecosystem-irrigation.config.js` + per-service `ecosystem*.config.js`); per-service Dockerfiles; deploy to EC2. Databases run as separate containers.
 - **Shared code**: `shared/nodejs` (retained in Wave 1 for `services/auth` lockfile, `services/gis` dependency, and `LOCAL-RC-1` bundle parity); `packages/water-planning-core` (`munbon-water-planning-core`, offline zero-build-dep PEP 517/660 package for `bff-water-planning` and `ros-gis-integration`, introduced in `W1-S2b`).
@@ -81,7 +81,8 @@ CI: Active `.github/workflows/*.yml` files are test and security gates (`control
 
 ```
 munbon2-backend/
-├── services/                      # 15 tracked dirs (10 active + 5 pinned legacy/dormant; each standalone)
+├── services/                      # 16 tracked dirs (11 active + 5 pinned legacy/dormant; each standalone)
+│   ├── canal-control-api/         # Python 3.11 — modular monolith composition host (W2-S1)   → services/canal-control-api/CLAUDE.md
 │   ├── auth/                      # JS/Express — auth & JWT issuance / Redis revocation
 │   ├── flow-monitoring/           # Python/FastAPI — gate hydraulics, demand→gate control  → services/flow-monitoring/CLAUDE.md
 │   ├── scada-gate-control/        # TS/Express — Modbus TCP gate actuation + audit         → services/scada-gate-control/CLAUDE.md
@@ -102,7 +103,7 @@ munbon2-backend/
 └── CLAUDE.md                      # this file
 ```
 
-**Active services** (10): `auth`, `bff-water-planning`, `daily-chart-notifier`, `flow-monitoring`, `ros-gis-integration`, `scada-gate-control`, `scada-gate-control-web`, `scheduler`, `sensor-data`, `smartfarm-water-control`. The remaining 5 tracked `services/*` dirs (`awd-control`, `gis`, `rid-ms`, `ros`, `water-accounting`) are pinned by `EV-*` register refs, `infra/pm2`, or `tests/security/` pending Wave 2 retirement.
+**Active services** (11): `auth`, `bff-water-planning`, `canal-control-api`, `daily-chart-notifier`, `flow-monitoring`, `ros-gis-integration`, `scada-gate-control`, `scada-gate-control-web`, `scheduler`, `sensor-data`, `smartfarm-water-control`. The remaining 5 tracked `services/*` dirs (`awd-control`, `gis`, `rid-ms`, `ros`, `water-accounting`) are pinned by `EV-*` register refs, `infra/pm2`, or `tests/security/` pending Wave 2 retirement.
 
 ---
 
@@ -164,6 +165,7 @@ When working inside a service, read its file first:
 - [services/sensor-data/CLAUDE.md](services/sensor-data/CLAUDE.md) — IoT ingestion + chart APIs
 - [services/daily-chart-notifier/CLAUDE.md](services/daily-chart-notifier/CLAUDE.md) — scheduled notifier
 - [services/bff-water-planning/CLAUDE.md](services/bff-water-planning/CLAUDE.md) — water-planning BFF
+- [services/canal-control-api/CLAUDE.md](services/canal-control-api/CLAUDE.md) — Python 3.11 canal modular monolith (W2-S1)
 - [services/ros-gis-integration/CLAUDE.md](services/ros-gis-integration/CLAUDE.md) — demand pipeline
 - [services/scheduler/CLAUDE.md](services/scheduler/CLAUDE.md) — weekly scheduling / PR 4.2 foundation
 
