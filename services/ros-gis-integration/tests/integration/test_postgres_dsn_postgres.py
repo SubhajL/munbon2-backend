@@ -4,7 +4,7 @@ import re
 import asyncpg
 import pytest
 
-from db.postgres_dsn import parse_postgres_dsn
+from src.db.postgres_dsn import parse_postgres_dsn
 
 
 POSTGRES_URL = os.environ.get("POSTGRES_DSN_TEST_URL")

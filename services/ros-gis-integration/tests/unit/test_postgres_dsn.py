@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import URL
 
-from db.database_manager import DatabaseManager
-from db.postgres_dsn import PostgresDsnError, parse_postgres_dsn
+from src.db.database_manager import DatabaseManager
+from src.db.postgres_dsn import PostgresDsnError, parse_postgres_dsn
 
 
 RAW_PASSWORD = "p@ss%:word/raw"
@@ -94,7 +94,7 @@ def test_malformed_urls_raise_fixed_redacted_error(raw_url):
 
 @pytest.mark.asyncio
 async def test_database_manager_uses_main_and_source_asyncpg_kwargs(monkeypatch):
-    from db import database_manager as module
+    from src.db import database_manager as module
 
     main_url = (
         f"postgresql://producer:{ENCODED_PASSWORD}@localhost:5432/munbon_dev"

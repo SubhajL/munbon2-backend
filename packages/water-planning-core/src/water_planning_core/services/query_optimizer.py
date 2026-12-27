@@ -266,7 +266,7 @@ class QueryOptimizer:
                 return True
 
         except Exception as e:
-            self.logger.error("Failed to bulk insert demands", error=str(e))
+            self.logger.error("Failed to bulk insert demands", error_type=type(e).__name__)
             return False
 
     async def get_spatial_sections_optimized(

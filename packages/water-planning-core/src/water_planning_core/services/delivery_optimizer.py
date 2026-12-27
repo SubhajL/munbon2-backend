@@ -96,7 +96,7 @@ class DeliveryOptimizer:
             return True
 
         except Exception as e:
-            self.logger.error("Failed to load network", error=str(e))
+            self.logger.error("Failed to load network", error_type=type(e).__name__)
             return False
 
     def _build_network_graph(self, network_data: Dict) -> None:
@@ -249,7 +249,7 @@ class DeliveryOptimizer:
             return results
 
         except Exception as e:
-            self.logger.error("Failed to find paths", error=str(e))
+            self.logger.error("Failed to find paths", error_type=type(e).__name__)
             return []
 
     async def optimize_zone_delivery(

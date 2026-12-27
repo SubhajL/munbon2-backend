@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from db.models import (
+from src.db.models import (
     Base,
     GATE_ID_PATTERN,
     DatasetVersion,

@@ -12,12 +12,12 @@ from zipfile import ZipFile
 import pytest
 from fastapi import HTTPException
 
-from api.routes.water_requirements import (
+from src.api.routes.water_requirements import (
     ManualRequirementRunRequest,
     trigger_daily_requirement_run,
 )
-from services.daily_requirement_job import DailyRequirementJob, operational_date
-from services.requirement_source_loader import (
+from src.services.daily_requirement_job import DailyRequirementJob, operational_date
+from src.services.requirement_source_loader import (
     AuthoritativeRequirementSourceLoader,
     RequirementConfigurationError,
     RequirementSourceError,

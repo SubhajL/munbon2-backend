@@ -5,7 +5,7 @@ Handles all database operations using SQLAlchemy + asyncpg
 
 from typing import List, Dict, Optional, Any
 from datetime import datetime, timedelta
-from sqlalchemy import select, update, delete, and_, or_, func, text
+from sqlalchemy import select, update, delete, and_, or_, func, text, case, distinct
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from geoalchemy2.functions import ST_AsGeoJSON, ST_Distance, ST_Within
@@ -203,10 +203,15 @@ class PerformanceRepository:
         """Get aggregated performance for a week"""
         result = await self.session.execute(
             select(
-                func.count(SectionPerformance.performance_id).label('total_sections'),
+                func.count(distinct(SectionPerformance.section_id)).label('total_sections'),
                 func.sum(SectionPerformance.planned_m3).label('total_planned'),
                 func.sum(SectionPerformance.delivered_m3).label('total_delivered'),
-                func.avg(SectionPerformance.efficiency).label('avg_efficiency')
+                func.avg(SectionPerformance.efficiency).label('avg_efficiency'),
+                func.count(
+                    distinct(
+                        case((SectionPerformance.deficit_m3 > 0, SectionPerformance.section_id), else_=None)
+                    )
+                ).label('sections_with_deficit'),
             )
             .where(SectionPerformance.week == week)
         )
@@ -219,7 +224,8 @@ class PerformanceRepository:
                 'total_planned_m3': float(row.total_planned) if row.total_planned else 0,
                 'total_delivered_m3': float(row.total_delivered) if row.total_delivered else 0,
                 'average_efficiency': float(row.avg_efficiency) if row.avg_efficiency else 0,
-                'total_deficit_m3': float(row.total_planned - row.total_delivered) if row.total_planned and row.total_delivered else 0
+                'total_deficit_m3': float(row.total_planned - row.total_delivered) if row.total_planned and row.total_delivered else 0,
+                'sections_with_deficit': int(row.sections_with_deficit or 0),
             }
         
         return {
@@ -228,7 +234,8 @@ class PerformanceRepository:
             'total_planned_m3': 0,
             'total_delivered_m3': 0,
             'average_efficiency': 0,
-            'total_deficit_m3': 0
+            'total_deficit_m3': 0,
+            'sections_with_deficit': 0,
         }
 
 

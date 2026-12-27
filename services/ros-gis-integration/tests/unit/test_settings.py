@@ -1,5 +1,5 @@
-from config.settings import Settings
-from db.database_manager import DatabaseManager
+from src.config.settings import Settings
+from src.db.database_manager import DatabaseManager
 import pytest
 
 

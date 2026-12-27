@@ -1,0 +1,31 @@
+[build-system]
+requires = []
+build-backend = "pep517_backend"
+backend-path = ["_build"]
+
+[project]
+name = "munbon-canal-ros-gis"
+version = "0.1.0"
+description = "Qualified ROS-GIS domain boundary package (munbon_canal.ros_gis) for the Munbon Canal Modular Monolith."
+requires-python = ">=3.11"
+dependencies = [
+    "munbon-water-planning-core>=0.1.0",
+    "fastapi>=0.104.1,<1",
+    "pydantic>=2.5.0,<3",
+    "pydantic-settings>=2.1.0,<3",
+    "strawberry-graphql[fastapi]>=0.211.1,<1",
+    "asyncpg>=0.29.0,<1",
+    "SQLAlchemy>=2.0.23,<3",
+    "redis>=5.0.1,<6",
+    "httpx>=0.25.2,<1",
+    "prometheus-client>=0.19.0,<1",
+    "structlog>=23.2.0,<25",
+]
+
+[tool.munbon_packaging]
+package_name = "munbon_canal.ros_gis"
+source_dir = "src"
+extra_data = ["data/requirement_sources.json"]
+
+[tool.munbon_packaging.subpackages]
+migrations = "migrations"

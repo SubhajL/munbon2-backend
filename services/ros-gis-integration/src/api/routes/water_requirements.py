@@ -8,16 +8,16 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from api.auth import NoStoreAPIRoute, require_operator_principal
-from db.water_requirement_repository import (
+from ..auth import NoStoreAPIRoute, require_operator_principal
+from ...db.water_requirement_repository import (
     get_daily_requirements,
     get_section_requirement_history,
 )
-from db.daily_requirement_run_store import SupersededRequirementRunError
-from schemas.auth import EffectivePrincipalProjection
-from services.daily_requirement_producer import RequirementInputError
-from services.daily_requirement_job import operational_date
-from services.requirement_source_loader import RequirementSourceError
+from ...db.daily_requirement_run_store import SupersededRequirementRunError
+from ...schemas.auth import EffectivePrincipalProjection
+from ...services.daily_requirement_producer import RequirementInputError
+from ...services.daily_requirement_job import operational_date
+from ...services.requirement_source_loader import RequirementSourceError
 
 DataStatus = Literal["no_publication", "stale", "published", "superseded"]
 NonBlankString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]

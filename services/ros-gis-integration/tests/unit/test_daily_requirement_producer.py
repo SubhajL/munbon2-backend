@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from services.daily_requirement_producer import (
+from src.services.daily_requirement_producer import (
     RequirementConfigurationError,
     RequirementInputError,
     RequirementSnapshot,

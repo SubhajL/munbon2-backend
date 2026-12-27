@@ -24,10 +24,12 @@ class ROSClient:
         use_mock: Optional[bool] = None,
         settings_getter: Optional[Callable[[], Any]] = None,
         httpx_module_getter: Optional[Callable[[], Any]] = None,
+        http_client: Optional[httpx.AsyncClient] = None,
         timeout: Optional[httpx.Timeout] = None,
     ) -> None:
         self._settings_getter = settings_getter
         self._httpx_module_getter = httpx_module_getter or (lambda: httpx)
+        self._http_client = http_client
         active_settings = settings_getter() if callable(settings_getter) else None
 
         resolved_use_mock = (
@@ -40,14 +42,23 @@ class ROSClient:
             if base_url is not None
             else getattr(active_settings, "ros_service_url", None)
         )
-        if not resolved_base_url and not resolved_use_mock:
+        if not (resolved_base_url or "").strip() and not resolved_use_mock:
             raise ValueError("ROSClient requires base_url or settings_getter")
 
-        self.base_url = resolved_base_url or ""
+        self.base_url = (resolved_base_url or "").strip().rstrip("/")
         self.logger = logger.bind(client="ros")
         http_mod = self._httpx_module_getter()
         self.timeout = timeout if timeout is not None else http_mod.Timeout(30.0, connect=5.0)
         self._use_mock = resolved_use_mock
+
+    async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        if self._http_client is not None:
+            return await self._http_client.request(
+                method, url, timeout=self.timeout, **kwargs
+            )
+        http_mod = self._httpx_module_getter()
+        async with http_mod.AsyncClient(timeout=self.timeout) as client:
+            return await getattr(client, method.lower())(url, **kwargs)
 
     async def calculate_water_demand(self, demand_input: Dict) -> Optional[Dict]:
         """Calculate water demand for a specific crop week"""
@@ -55,19 +66,18 @@ class ROSClient:
             return self._mock_water_demand(demand_input)
 
         http_mod = self._httpx_module_getter()
-        async with http_mod.AsyncClient(timeout=self.timeout) as client:
-            try:
-                response = await client.post(
-                    f"{self.base_url}/api/v1/water-demand/calculate",
-                    json=demand_input,
-                )
-                response.raise_for_status()
-                result = response.json()
-                return result.get("data")
-
-            except http_mod.HTTPError as e:
-                self.logger.error("Failed to calculate water demand", error=str(e))
-                return None
+        try:
+            response = await self._request(
+                "POST",
+                f"{self.base_url}/api/v1/water-demand/calculate",
+                json=demand_input,
+            )
+            response.raise_for_status()
+            result = response.json()
+            return result.get("data")
+        except http_mod.HTTPError as e:
+            self.logger.error("Failed to calculate water demand", error_type=type(e).__name__)
+            return None
 
     async def get_seasonal_water_demand(
         self,
@@ -82,26 +92,25 @@ class ROSClient:
             return self._mock_seasonal_demand(area_id, crop_type, area_rai)
 
         http_mod = self._httpx_module_getter()
-        async with http_mod.AsyncClient(timeout=self.timeout) as client:
-            try:
-                response = await client.post(
-                    f"{self.base_url}/api/v1/water-demand/seasonal",
-                    json={
-                        "areaId": area_id,
-                        "areaType": area_type,
-                        "areaRai": area_rai,
-                        "cropType": crop_type,
-                        "plantingDate": planting_date.isoformat(),
-                        "includeRainfall": True,
-                    },
-                )
-                response.raise_for_status()
-                result = response.json()
-                return result.get("data")
-
-            except http_mod.HTTPError as e:
-                self.logger.error("Failed to get seasonal demand", error=str(e))
-                return None
+        try:
+            response = await self._request(
+                "POST",
+                f"{self.base_url}/api/v1/water-demand/seasonal",
+                json={
+                    "areaId": area_id,
+                    "areaType": area_type,
+                    "areaRai": area_rai,
+                    "cropType": crop_type,
+                    "plantingDate": planting_date.isoformat(),
+                    "includeRainfall": True,
+                },
+            )
+            response.raise_for_status()
+            result = response.json()
+            return result.get("data")
+        except http_mod.HTTPError as e:
+            self.logger.error("Failed to get seasonal demand", error_type=type(e).__name__)
+            return None
 
     async def get_area_info(self, area_id: str) -> Optional[Dict]:
         """Get area information including AOS station"""
@@ -109,16 +118,16 @@ class ROSClient:
             return self._mock_area_info(area_id)
 
         http_mod = self._httpx_module_getter()
-        async with http_mod.AsyncClient(timeout=self.timeout) as client:
-            try:
-                response = await client.get(f"{self.base_url}/api/v1/areas/{area_id}")
-                response.raise_for_status()
-                result = response.json()
-                return result.get("data")
-
-            except http_mod.HTTPError as e:
-                self.logger.error("Failed to get area info", error=str(e))
-                return None
+        try:
+            response = await self._request(
+                "GET", f"{self.base_url}/api/v1/areas/{area_id}"
+            )
+            response.raise_for_status()
+            result = response.json()
+            return result.get("data")
+        except http_mod.HTTPError as e:
+            self.logger.error("Failed to get area info", error_type=type(e).__name__)
+            return None
 
     async def get_crop_calendar(self, area_id: str, crop_type: str) -> Optional[Dict]:
         """Get crop calendar for planning"""
@@ -126,22 +135,21 @@ class ROSClient:
             return self._mock_crop_calendar(area_id, crop_type)
 
         http_mod = self._httpx_module_getter()
-        async with http_mod.AsyncClient(timeout=self.timeout) as client:
-            try:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/crops/calendar",
-                    params={
-                        "areaId": area_id,
-                        "cropType": crop_type,
-                    },
-                )
-                response.raise_for_status()
-                result = response.json()
-                return result.get("data")
-
-            except http_mod.HTTPError as e:
-                self.logger.error("Failed to get crop calendar", error=str(e))
-                return None
+        try:
+            response = await self._request(
+                "GET",
+                f"{self.base_url}/api/v1/crops/calendar",
+                params={
+                    "areaId": area_id,
+                    "cropType": crop_type,
+                },
+            )
+            response.raise_for_status()
+            result = response.json()
+            return result.get("data")
+        except http_mod.HTTPError as e:
+            self.logger.error("Failed to get crop calendar", error_type=type(e).__name__)
+            return None
 
     async def get_weekly_water_level(self, water_level_input: Dict) -> Optional[Dict]:
         """Get aggregated weekly water level from ROS service"""
@@ -152,28 +160,27 @@ class ROSClient:
             )
             return None
         http_mod = self._httpx_module_getter()
-        async with http_mod.AsyncClient(timeout=self.timeout) as client:
-            try:
-                response = await client.get(
-                    f"{self.base_url}/api/v1/water-levels/weekly",
-                    params={
-                        "areaId": water_level_input.get("areaId"),
-                        "areaType": water_level_input.get("areaType", "section"),
-                        "calendarWeek": water_level_input.get("calendarWeek"),
-                        "calendarYear": water_level_input.get("calendarYear"),
-                    },
-                )
-                response.raise_for_status()
-                result = response.json()
-                return result.get("data")
-
-            except http_mod.HTTPError as e:
-                self.logger.warning(
-                    "Failed to get weekly water level",
-                    area_id=water_level_input.get("areaId"),
-                    error=str(e),
-                )
-                return None
+        try:
+            response = await self._request(
+                "GET",
+                f"{self.base_url}/api/v1/water-levels/weekly",
+                params={
+                    "areaId": water_level_input.get("areaId"),
+                    "areaType": water_level_input.get("areaType", "section"),
+                    "calendarWeek": water_level_input.get("calendarWeek"),
+                    "calendarYear": water_level_input.get("calendarYear"),
+                },
+            )
+            response.raise_for_status()
+            result = response.json()
+            return result.get("data")
+        except http_mod.HTTPError as e:
+            self.logger.warning(
+                "Failed to get weekly water level",
+                area_id=water_level_input.get("areaId"),
+                error_type=type(e).__name__,
+            )
+            return None
 
     def _mock_water_demand(self, demand_input: Dict) -> Dict:
         """Mock water demand calculation"""

@@ -9,15 +9,30 @@ from pathlib import Path
 import re
 from typing import Mapping, Sequence
 
-from services.daily_requirement_producer import (
+from .daily_requirement_producer import (
     RequirementConfigurationError,
     RequirementSnapshot,
     SectionCropInput,
 )
 
-SOURCE_MANIFEST_PATH = (
-    Path(__file__).resolve().parents[2] / "data" / "requirement_sources.json"
-)
+
+def _default_source_manifest_path() -> Path:
+    """Resolve the single authoritative requirement manifest path for the active mode."""
+    import sys
+
+    pkg_root = sys.modules.get(__package__.rsplit(".", 1)[0]) if __package__ else None
+    editable_root = getattr(pkg_root, "_EDITABLE_PACKAGE_ROOT", None)
+    if isinstance(editable_root, str) and editable_root:
+        return Path(editable_root) / "data" / "requirement_sources.json"
+    # Wheel install places data/ inside the package dir (parents[1]);
+    # standalone src/ checkout places data/ at repo service root (parents[2]).
+    here = Path(__file__).resolve()
+    if here.parents[1].name != "src":
+        return here.parents[1] / "data" / "requirement_sources.json"
+    return here.parents[2] / "data" / "requirement_sources.json"
+
+
+SOURCE_MANIFEST_PATH = _default_source_manifest_path()
 
 
 class RequirementSourceError(ValueError):
@@ -166,12 +181,13 @@ class AuthoritativeRequirementSourceLoader:
         )
 
 
-def load_requirement_source_manifest(path: Path = SOURCE_MANIFEST_PATH) -> dict:
+def load_requirement_source_manifest(path: Path | None = None) -> dict:
+    target = path if path is not None else _default_source_manifest_path()
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RequirementConfigurationError(
-            f"approved requirement source manifest cannot be loaded: {exc}"
+            f"approved requirement source manifest cannot be loaded ({type(exc).__name__})"
         ) from exc
     required = {"project_key", "section_master", "scada", "annual_plan", "crosswalk"}
     if set(manifest) != required:

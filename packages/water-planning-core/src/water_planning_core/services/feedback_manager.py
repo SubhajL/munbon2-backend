@@ -113,7 +113,9 @@ class FeedbackService:
             )
             return True
         except Exception as e:
-            self.logger.error("Failed to update delivery feedback", error=str(e))
+            self.logger.error(
+                "Failed to update delivery feedback", error_type=type(e).__name__
+            )
             return False
 
     async def get_weekly_summary(self, week: str) -> Optional[Dict]:

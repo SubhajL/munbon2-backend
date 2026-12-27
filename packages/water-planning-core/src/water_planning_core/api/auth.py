@@ -98,6 +98,20 @@ async def load_operator_principal(
     return await load_principal_for_role(bearer_credential, client, "operator")
 
 
+_TRUSTED_GRAPHQL_AUTH_MESSAGES = frozenset(
+    {"Not authenticated", "Insufficient permissions"}
+)
+
+
+class GraphQLAuthorizationError(PermissionError):
+    """Trusted-origin RBAC error raised exclusively by require_graphql_role."""
+
+    def __init__(self, message: str) -> None:
+        if message not in _TRUSTED_GRAPHQL_AUTH_MESSAGES:
+            raise ValueError("Unsupported GraphQL authorization error message")
+        super().__init__(message)
+
+
 def require_graphql_role(
     info,
     required_role: EffectiveRole,
@@ -105,9 +119,9 @@ def require_graphql_role(
     """Enforce RBAC inside GraphQL resolvers using the authenticated context principal."""
     principal = getattr(info.context, "principal", None)
     if principal is None:
-        raise PermissionError("Not authenticated")
+        raise GraphQLAuthorizationError("Not authenticated")
     if required_role not in principal.effective_roles:
-        raise PermissionError("Insufficient permissions")
+        raise GraphQLAuthorizationError("Insufficient permissions")
     return principal
 
 

@@ -15,16 +15,16 @@ def test_ros_shims_reexport_canonical_water_planning_core_symbols(monkeypatch):
     import water_planning_core.schemas.section as wpc_section
     import water_planning_core.schemas.spatial as wpc_spatial
 
-    import core.logging as svc_logging
-    import db.models as svc_models
-    import db.postgres_dsn as svc_dsn
-    import db.repository as svc_repo
-    import schemas as svc_schemas
-    import schemas.auth as svc_auth
-    import schemas.delivery as svc_delivery
-    import schemas.demand as svc_demand
-    import schemas.section as svc_section
-    import schemas.spatial as svc_spatial
+    import src.core.logging as svc_logging
+    import src.db.models as svc_models
+    import src.db.postgres_dsn as svc_dsn
+    import src.db.repository as svc_repo
+    import src.schemas as svc_schemas
+    import src.schemas.auth as svc_auth
+    import src.schemas.delivery as svc_delivery
+    import src.schemas.demand as svc_demand
+    import src.schemas.section as svc_section
+    import src.schemas.spatial as svc_spatial
 
     assert svc_dsn.PostgresDsn is wpc_dsn.PostgresDsn
     assert svc_dsn.PostgresDsnError is wpc_dsn.PostgresDsnError

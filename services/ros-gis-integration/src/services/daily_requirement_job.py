@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from services.daily_requirement_producer import (
+from .daily_requirement_producer import (
     RequirementConfigurationError,
     calculate_daily_water_requirements,
     requirement_run_content_hash,
@@ -93,7 +93,11 @@ class DailyRequirementJob:
                 )
                 await self.run_store.publish(conn, run, batch, computed_at)
             except Exception as exc:
-                await self.run_store.fail(conn, run["run_id"], str(exc))
+                await self.run_store.fail(
+                    conn,
+                    run["run_id"],
+                    f"daily requirement calculation failed ({type(exc).__name__})",
+                )
                 raise
             records = await self.run_store.flow_records(conn, run["run_id"])
             await self.publisher.publish(records)
@@ -132,11 +136,12 @@ class DailyRequirementJob:
                 await self._task
             except asyncio.CancelledError:
                 pass
-            except Exception:
+            except Exception as exc:
                 # A loop task that already died must not abort shutdown
-                # cleanup (db close) — surface it in the log instead.
-                logger.exception(
-                    "daily requirement schedule task had failed before shutdown"
+                # cleanup (db close) — surface sanitized type only.
+                logger.error(
+                    "daily requirement schedule task had failed before shutdown (%s)",
+                    type(exc).__name__,
                 )
             self._task = None
 
@@ -149,8 +154,11 @@ class DailyRequirementJob:
                 await self.run_once(
                     operational_date(next_run, self.cron, self.timezone_name), next_run
                 )
-            except Exception:
-                logger.exception("scheduled daily requirement publication failed")
+            except Exception as exc:
+                logger.error(
+                    "scheduled daily requirement publication failed (%s)",
+                    type(exc).__name__,
+                )
 
 
 def operational_date(now: datetime, cron: str, timezone_name: str) -> date:
