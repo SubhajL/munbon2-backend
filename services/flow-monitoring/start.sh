@@ -14,7 +14,7 @@ if [ -f .env ]; then
   done < .env
 fi
 
-export PYTHONPATH="${PYTHONPATH}:$(pwd)/src"
+export PYTHONPATH="$(pwd)${PYTHONPATH:+:${PYTHONPATH}}"
 
 # Migrate-before-start: apply every tracked migration pair, then exec uvicorn
 # ONLY on success. A checksum drift or an unreachable DB aborts startup here so

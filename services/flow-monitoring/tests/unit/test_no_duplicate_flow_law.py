@@ -1,7 +1,7 @@
 """
 C10 guard: keep exactly one gate-flow law in the ACTIVE control path, and stop the
 inverted-Cs bug (F-01) from creeping back in. Pure/stdlib:
-    pytest --noconftest tests/unit/test_no_duplicate_flow_law.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_no_duplicate_flow_law.py
 
 Wave 1.6: the last inverted-law duplicates are deleted, and the guard is the STRONG
 form of "single flow law": NO file except core/gate_flow.py may raise anything to a

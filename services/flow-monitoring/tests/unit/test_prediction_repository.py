@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from core.prediction_engine import descriptor_from_build_digest, engine_identity_fields
-from core.prediction_repository import (
+from src.core.prediction_engine import descriptor_from_build_digest, engine_identity_fields
+from src.core.prediction_repository import (
     PREDICTION_ENGINE_REQUEST_KEY,
     PREDICTION_RUN_IDENTITY_PREFIX,
     PREDICTION_RUN_IDENTITY_PREFIX_V2,
@@ -25,7 +25,7 @@ from core.prediction_repository import (
     canonical_json_bytes,
     prediction_run_id_for,
 )
-from services.prediction_artifact_service import encode_prediction_artifact
+from src.services.prediction_artifact_service import encode_prediction_artifact
 
 
 def _artifact_record(for_content: bytes | None = None) -> PredictionArtifactRecord:
@@ -373,7 +373,7 @@ class TestPredictionRunRecordEngineIdentity:
 # Interface pinning
 # ---------------------------------------------------------------------------
 
-_POSTGRES_REPO_PATH = "db.prediction_repository"
+_POSTGRES_REPO_PATH = "src.db.prediction_repository"
 _POSTGRES_REPO_CLASS = "PostgresPredictionRepository"
 
 # method_name -> total param count INCLUDING self

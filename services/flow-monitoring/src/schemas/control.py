@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from schemas.demand import AwareUtc
+from .demand import AwareUtc
 
 
 def _reject_bool(value, field_name: str):

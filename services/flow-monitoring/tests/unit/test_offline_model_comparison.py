@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from core.demand_contract import content_hash
-from core.network_transient import (
+from src.core.demand_contract import content_hash
+from src.core.network_transient import (
     BranchAllocation,
     GateFlowEvent,
     SectionRequirement,
     simulate_network_timeline,
 )
-from core.offline_model_comparison import (
+from src.core.offline_model_comparison import (
     ComparisonStatus,
     ComparisonTolerance,
     OfflineModelComparisonError,
@@ -25,8 +25,8 @@ from core.offline_model_comparison import (
     write_golden_comparison_report,
     write_offline_simulation_case,
 )
-from core.reach_response import ReachResponse, ReachState, ResponseMember
-from core.routing_topology import (
+from src.core.reach_response import ReachResponse, ReachState, ResponseMember
+from src.core.routing_topology import (
     RoutingElement,
     RoutingGeometryStatus,
     RoutingRole,
@@ -544,7 +544,7 @@ def test_offline_case_rejects_requirement_at_withdrawal_structure():
 
 
 def test_offline_case_v3_round_trips_planned_withdrawals(tmp_path):
-    from core.network_transient import OperatorWithdrawalEvent
+    from src.core.network_transient import OperatorWithdrawalEvent
 
     topology = _topology(
         (("S", "A"), ("A", "W"), ("A", "B")),

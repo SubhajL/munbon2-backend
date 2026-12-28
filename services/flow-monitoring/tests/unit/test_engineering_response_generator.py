@@ -13,17 +13,17 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import (
+from src.core.config_loader import (
     load_gate_calibrations_config,
     load_routing_topology,
     load_strict_json_object,
 )
-from core.engineering_response_generator import (
+from src.core.engineering_response_generator import (
     EngineeringResponseError,
     generate_engineering_model_release,
     load_engineering_policy,
 )
-from core.model_release import SourceArtifact
+from src.core.model_release import SourceArtifact
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = SERVICE_ROOT / "src" / "config"
@@ -245,7 +245,7 @@ class TestMidpointStateEvaluation:
         the travel time at c(Q_ref/2) and clearly away from the travel time
         at c(Q_ref) — a one-line revert to endpoint evaluation moves t10 by
         ~20% and must fail here."""
-        from core.muskingum_cunge import TrapezoidSection, flood_wave_celerity_m_s
+        from src.core.muskingum_cunge import TrapezoidSection, flood_wave_celerity_m_s
 
         release, diagnostics = generated
         parameters = next(
@@ -266,7 +266,7 @@ class TestMidpointStateEvaluation:
             manning_n=geometry["hydraulic_params"]["manning_n"],
             bed_slope=geometry["hydraulic_params"]["bed_slope"],
         )
-        from core.muskingum_cunge import CascadeSection, fit_t10_t90, route_cascade
+        from src.core.muskingum_cunge import CascadeSection, fit_t10_t90, route_cascade
 
         reference_flow = diagnostics[LMC_REMAINDER_REACH_ID][
             "nominal_reference_flow_m3s"

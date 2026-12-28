@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import file_sha256
+from src.core.config_loader import file_sha256
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = SERVICE_ROOT / "scripts" / "build_hydraulic_model_release.py"

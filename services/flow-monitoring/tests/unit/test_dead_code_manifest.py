@@ -2,7 +2,7 @@
 Wave 1.8 dead-code purge lock: the import-graph-verified deletions stay deleted,
 the canonical configs stay present, and the provenance keepers live in scripts/.
 Pure/stdlib; run isolated:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_dead_code_manifest.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_dead_code_manifest.py
 """
 from pathlib import Path
 

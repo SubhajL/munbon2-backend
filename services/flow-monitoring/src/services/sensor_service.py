@@ -4,8 +4,8 @@ from typing import List, Optional
 from uuid import UUID
 from datetime import datetime
 
-from schemas import SensorConfig, SensorCalibration, CalibrationHistory, SensorHealthMetrics
-from db import DatabaseManager
+from ..schemas import SensorConfig, SensorCalibration, CalibrationHistory, SensorHealthMetrics
+from ..db import DatabaseManager
 
 
 class SensorService:

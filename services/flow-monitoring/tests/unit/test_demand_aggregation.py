@@ -1,7 +1,7 @@
 """
 Unit tests for core.demand_aggregation — graph-descendants demand aggregation (A1–A3),
 replacing the hardcoded 3-zone path table. Pure/stdlib; run in isolation:
-    pytest --noconftest tests/unit/test_demand_aggregation.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_demand_aggregation.py
 
 Reference tree rooted at S:  S -> A -> {B, C};  C -> D  (C is an INTERIOR delivery
 node — it has its own demand AND a downstream child D, exercising the A4 rationale).
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from core.network_topology import NetworkTopologyError, nodes_of, reachable_from
-from core.demand_aggregation import required_flow_per_reach
+from src.core.network_topology import NetworkTopologyError, nodes_of, reachable_from
+from src.core.demand_aggregation import required_flow_per_reach
 
 TREE = [("S", "A"), ("A", "B"), ("A", "C"), ("C", "D")]
 # demand on both leaves (B, D) and an interior node (C) and a mid node (A); none on root.

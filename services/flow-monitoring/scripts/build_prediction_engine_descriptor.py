@@ -16,9 +16,9 @@ import sys
 from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SERVICE_ROOT / "src"))
+sys.path.insert(0, str(SERVICE_ROOT))
 
-from core.prediction_engine import (  # noqa: E402
+from src.core.prediction_engine import (  # noqa: E402
     PredictionEngineError,
     build_prediction_engine_descriptor,
     load_prediction_engine_descriptor,

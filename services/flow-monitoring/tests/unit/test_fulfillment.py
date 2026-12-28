@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from core.fulfillment import (
+from src.core.fulfillment import (
     ClosureProjection,
     ClosureRequirement,
     FulfillmentError,

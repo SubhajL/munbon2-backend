@@ -9,21 +9,18 @@ from datetime import datetime, timedelta
 from enum import Enum
 import structlog
 
-from schemas.gate_control import (
+from ..schemas.gate_control import (
     GateMode, GateType, ControlStatus, GateState, GateStateResponse,
     ManualInstruction, GateTransitionValidation, SynchronizationStatus
 )
-from hydraulic_solver import HydraulicSolver
-from gate_hydraulics import GateType as SolverGateType
-from core.gate_flow import build_gate_flow_calibration, gate_flow_m3s
-from db.connections import DatabaseManager
-from utils.gate_calibration_loader import GateCalibrationLoader
-from db.timescale_client import TimescaleClient
-from db.redis_client import RedisClient
-from core.metrics import (
-    gate_operations_counter, gate_mode_gauge, 
-    gate_opening_gauge, hydraulic_solver_iterations
-)
+from ..hydraulic_solver import HydraulicSolver
+from ..gate_hydraulics import GateType as SolverGateType
+from ..core.gate_flow import build_gate_flow_calibration, gate_flow_m3s
+from ..db.connections import DatabaseManager
+from ..utils.gate_calibration_loader import GateCalibrationLoader
+from ..db.timescale_client import TimescaleClient
+from ..db.redis_client import RedisClient
+from ..core.metrics import FlowMetrics, get_default_metrics
 
 logger = structlog.get_logger()
 
@@ -46,9 +43,17 @@ class DualModeGateController:
     Ensures coordination between SCADA-controlled and manually-operated gates.
     """
     
-    def __init__(self, db_manager: DatabaseManager, network_file: str, geometry_file: str):
+    def __init__(
+        self,
+        db_manager: DatabaseManager,
+        network_file: str,
+        geometry_file: str,
+        *,
+        metrics: Optional[FlowMetrics] = None,
+    ):
         """Initialize dual-mode controller"""
         self.db_manager = db_manager
+        self._metrics = metrics
         self.hydraulic_solver = HydraulicSolver(network_file, geometry_file)
         # Wave 1.5: gate metadata comes from the real calibration table (normalized
         # ids), not attributes the solver's GateProperties never had.
@@ -128,14 +133,14 @@ class DualModeGateController:
                 self.mode_transition_locks[gate_id] = asyncio.Lock()
                 
                 # Set metrics
-                gate_mode_gauge.labels(gate_id=gate_id).set(
+                (self._metrics or get_default_metrics()).gate_mode_gauge.labels(gate_id=gate_id).set(
                     1 if self.gate_states[gate_id].mode == GateMode.AUTOMATED else 0
                 )
                 
             logger.info(f"Loaded {len(self.gate_properties)} gates from network")
             
         except Exception as e:
-            logger.error(f"Failed to load gate configuration: {e}")
+            logger.error("Failed to load gate configuration", error_type=type(e).__name__)
             raise
     
     def _determine_initial_mode(self, gate_id: str) -> GateMode:
@@ -225,26 +230,20 @@ class DualModeGateController:
             
             state = self.gate_states[gate_id]
             
-            # Record previous state
             previous_opening = state.opening_percentage
-            
-            # Update state
-            state.opening_percentage = opening_percentage
-            state.last_updated = datetime.utcnow()
-            state.last_command_time = datetime.utcnow()
-            
-            # Calculate flow with new opening via the single canonical law
-            # (Wave 1.6 — the old call named a method that never existed).
+
+            # Compute flow with new opening before mutating state or persisting
             measurements = await self._get_gate_measurements(gate_id)
+            new_flow_rate = None
             if measurements.get("upstream_level") and measurements.get("downstream_level"):
-                state.flow_rate = self._flow_at_opening(
+                new_flow_rate = self._flow_at_opening(
                     gate_id,
                     opening_percentage,
                     measurements["upstream_level"],
                     measurements["downstream_level"],
                 )
-            
-            # Store update in database
+
+            # Fail closed: persist BEFORE mutating in-memory state or recording metrics
             await self._store_gate_update(
                 gate_id=gate_id,
                 opening=opening_percentage,
@@ -253,22 +252,36 @@ class DualModeGateController:
                 notes=notes,
                 previous_opening=previous_opening
             )
-            
-            # Update metrics
-            gate_opening_gauge.labels(gate_id=gate_id).set(opening_percentage)
-            
+
+            now = datetime.utcnow()
+            state.opening_percentage = opening_percentage
+            state.last_updated = now
+            state.last_command_time = now
+            if new_flow_rate is not None:
+                state.flow_rate = new_flow_rate
+
+            # Update metrics only after persistence succeeds
+            (self._metrics or get_default_metrics()).gate_opening_gauge.labels(gate_id=gate_id).set(opening_percentage)
+
             # Check for conflicts with automated gates
             await self._check_synchronization_conflicts()
-            
+
             logger.info(
-                f"Manual gate {gate_id} updated: {previous_opening}% -> {opening_percentage}%",
-                operator=operator_id
+                "Manual gate updated",
+                gate_id=gate_id,
+                previous_opening=previous_opening,
+                opening_percentage=opening_percentage,
+                operator=operator_id,
             )
-            
+
             return True
-            
+
         except Exception as e:
-            logger.error(f"Failed to update manual gate {gate_id}: {e}")
+            logger.error(
+                "Failed to update manual gate",
+                gate_id=gate_id,
+                error_type=type(e).__name__,
+            )
             return False
     
     async def validate_mode_transition(
@@ -362,7 +375,7 @@ class DualModeGateController:
                 if success:
                     current_state.mode = target_mode
                     current_state.control_status = ControlStatus.STANDBY
-                    gate_mode_gauge.labels(gate_id=gate_id).set(
+                    (self._metrics or get_default_metrics()).gate_mode_gauge.labels(gate_id=gate_id).set(
                         1 if target_mode == GateMode.AUTOMATED else 0
                     )
                     logger.info(f"Gate {gate_id} transitioned to {target_mode} mode")
@@ -373,9 +386,13 @@ class DualModeGateController:
                 return success
                 
             except Exception as e:
-                logger.error(f"Mode transition failed for gate {gate_id}: {e}")
+                logger.error(
+                    "Mode transition failed for gate",
+                    gate_id=gate_id,
+                    error_type=type(e).__name__,
+                )
                 current_state.control_status = ControlStatus.FAULT
-                current_state.error_state = str(e)
+                current_state.error_state = "Mode transition failed"
                 return False
     
     async def generate_manual_instructions(self) -> List[ManualInstruction]:
@@ -426,7 +443,7 @@ class DualModeGateController:
             # so the route reports "unavailable" rather than "no instructions needed".
             raise
         except Exception as e:
-            logger.error(f"Failed to generate manual instructions: {e}")
+            logger.error("Failed to generate manual instructions", error_type=type(e).__name__)
             return []
     
     async def get_synchronization_status(self) -> SynchronizationStatus:
@@ -474,22 +491,25 @@ class DualModeGateController:
         }
     
     async def _store_gate_update(self, **kwargs):
-        """Store gate update in database"""
+        """Store gate update in database (fail closed when unsupported or failing)."""
+        timescale = getattr(self.db_manager, "timescale", None)
+        execute = getattr(timescale, "execute", None)
+        if not callable(execute):
+            raise RuntimeError("Gate operation persistence is unavailable")
         try:
-            # Store in TimescaleDB for historical tracking
-            timescale = self.db_manager.timescale
-            await timescale.execute(
+            await execute(
                 """
                 INSERT INTO gate_operations 
                 (gate_id, opening, mode, operator_id, notes, previous_opening, timestamp)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
                 kwargs['gate_id'], kwargs['opening'], kwargs['mode'],
-                kwargs.get('operator_id'), kwargs.get('notes'), 
+                kwargs.get('operator_id'), kwargs.get('notes'),
                 kwargs.get('previous_opening'), datetime.utcnow()
             )
         except Exception as e:
-            logger.error(f"Failed to store gate update: {e}")
+            logger.error("Failed to store gate update", error_type=type(e).__name__)
+            raise
     
     async def _check_synchronization_conflicts(self):
         """Check for conflicts between automated and manual operations"""
@@ -524,7 +544,7 @@ class DualModeGateController:
             await asyncio.sleep(1)  # Simulate transition
             return True
         except Exception as e:
-            logger.error(f"Failed to transition to automated: {e}")
+            logger.error("Failed to transition to automated", error_type=type(e).__name__)
             return False
     
     async def _transition_to_manual(self, gate_id: str, transition_time: Optional[int]) -> bool:
@@ -536,7 +556,7 @@ class DualModeGateController:
             await asyncio.sleep(1)  # Simulate transition
             return True
         except Exception as e:
-            logger.error(f"Failed to transition to manual: {e}")
+            logger.error("Failed to transition to manual", error_type=type(e).__name__)
             return False
     
     async def _transition_to_hybrid(self, gate_id: str, transition_time: Optional[int]) -> bool:
@@ -546,7 +566,7 @@ class DualModeGateController:
             await asyncio.sleep(1)  # Simulate transition
             return True
         except Exception as e:
-            logger.error(f"Failed to transition to hybrid: {e}")
+            logger.error("Failed to transition to hybrid", error_type=type(e).__name__)
             return False
     
     async def _get_system_demand(self) -> Dict[str, float]:

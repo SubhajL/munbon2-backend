@@ -3,12 +3,12 @@ Unit tests for core.canal_capacity — real per-reach capacity from the canonica
 network (F-04), replacing the hardcoded 15.0; Wave 2.1a adds the canal-segment
 q_max bound (WAVE_2-4_PLAN §1.5 amendment #2: reach capacity = min of the
 downstream gate rating and the weakest surveyed segment). Pure/stdlib:
-    pytest --noconftest tests/unit/test_canal_capacity.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_canal_capacity.py
 """
 import json
 from pathlib import Path
 
-from core.canal_capacity import (
+from src.core.canal_capacity import (
     build_capacity_index,
     downstream_node,
     min_segment_q_max,

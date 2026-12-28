@@ -8,8 +8,8 @@ import numpy as np
 import json
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime
-from water_gate_controller_fixed import WaterGateControllerFixed
-from gate_hydraulics import (
+from .water_gate_controller_fixed import WaterGateControllerFixed
+from .gate_hydraulics import (
     GateHydraulics, GateProperties, HydraulicConditions, 
     GateType, FlowRegime
 )

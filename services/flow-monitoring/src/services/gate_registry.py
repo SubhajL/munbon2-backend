@@ -9,6 +9,8 @@ from typing import Dict, List, Optional, Set
 from pathlib import Path
 import structlog
 
+from ..core.resources import flow_config_path
+
 logger = structlog.get_logger()
 
 
@@ -20,7 +22,7 @@ class GateRegistry:
         
         # Load configuration
         if config_path is None:
-            config_path = Path(__file__).parent.parent / "config" / "gate_configuration.json"
+            config_path = flow_config_path("gate_configuration.json")
         
         with open(config_path, 'r') as f:
             self.config = json.load(f)

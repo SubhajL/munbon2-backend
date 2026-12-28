@@ -15,7 +15,7 @@ import inspect
 
 import pytest
 
-from core.demand_store import (
+from src.core.demand_store import (
     EXCLUDED_FROM_HASH,
     KINDS,
     DemandStoreError,
@@ -25,7 +25,7 @@ from core.demand_store import (
     VersionConflict,
     semantic_content_hash,
 )
-from db.demand_store_postgres import (
+from src.db.demand_store_postgres import (
     DDL_STATEMENTS,
     IDEMPOTENCY_TABLE,
     DemandStoreUnavailable,
@@ -279,7 +279,7 @@ class TestPostgresQueryShape:
     """Append-only means append-only at the SQL level too."""
 
     def test_no_update_or_upsert_anywhere(self):
-        import db.demand_store_postgres as mod
+        import src.db.demand_store_postgres as mod
 
         sql_blobs = [
             v for k, v in vars(mod).items() if isinstance(v, str) and k.isupper()

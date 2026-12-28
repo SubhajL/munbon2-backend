@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from core.demand_contract import content_hash
-from core.prediction_engine import (
+from src.core.demand_contract import content_hash
+from src.core.prediction_engine import (
     PREDICTION_ENGINE_ID,
     PREDICTION_ENGINE_MANIFEST,
     PREDICTION_ENGINE_MANIFEST_PREFIX,
@@ -24,7 +24,7 @@ from core.prediction_engine import (
     load_prediction_engine_descriptor,
     validate_prediction_engine_descriptor,
 )
-from core.prediction_repository import canonical_json_bytes
+from src.core.prediction_repository import canonical_json_bytes
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 COMMITTED_DESCRIPTOR = (

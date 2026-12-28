@@ -9,7 +9,7 @@ from typing import Dict, List, Set, Tuple
 from collections import defaultdict, deque
 import json
 
-from core.node_id import normalize_node_id
+from .core.node_id import normalize_node_id
 
 class PathBasedHydraulicSolver:
     """

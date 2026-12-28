@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 if TYPE_CHECKING:
-    from schemas.demand import DemandRecord
+    from ..schemas.demand import DemandRecord
 
 __all__ = [
     "DemandContractError",

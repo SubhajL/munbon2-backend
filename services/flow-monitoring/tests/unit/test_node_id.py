@@ -1,11 +1,11 @@
 """
 Unit tests for core.node_id — the canonical home of the M(i,j;...) gate-id grammar
 (Wave 1.2, PROGRAM_REVIEW_2026-07-09 §2.2). Pure/stdlib; run in isolation:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_node_id.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_node_id.py
 """
 import pytest
 
-from core.node_id import (
+from src.core.node_id import (
     NodeIdError,
     format_gate_tuples,
     normalize_gate_id,

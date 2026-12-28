@@ -1,6 +1,6 @@
 {
-  "build_digest": "ddc4e3a14e7f608105ea461dd9b239daf613844a1dd0e82b1c98e6584cbb3b6a",
-  "content_hash": "75dded20748a95e2e4b6af1d5fb5423ca3553f23efc8a3ddd197a04175c93f05",
+  "build_digest": "e4f6d9f217ee498d0f4047979aa54f09ce690c0e216006adbcb81091f27d5d97",
+  "content_hash": "441ccb6bbac0fc2f6faa3237c0faad13902f4043657d033fd1eba4bee59ba2c5",
   "engine_id": "munbon.flow-monitoring.network-transient",
   "schema_version": 1,
   "semantic_contract_version": 1

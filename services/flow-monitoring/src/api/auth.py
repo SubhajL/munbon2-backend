@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import HTTPException, Request, Response
 from pydantic import SecretStr
 
-from config import settings
+from ..config.settings import get_settings
 
 _FLOW_INTERNAL_HEADER = "X-Munbon-Internal-Token"
 _NO_STORE_HEADERS = {"Cache-Control": "no-store"}
@@ -29,10 +29,14 @@ def _extract_secret(value: object) -> Optional[str]:
 
 
 def _resolve_expected_auth(request: Request) -> Optional[str]:
+    if getattr(request.app.state, "isolated_runtime", False):
+        return _extract_secret(
+            getattr(request.app.state, "flow_monitoring_internal_auth", None)
+        )
     state_value = getattr(request.app.state, "flow_monitoring_internal_auth", _UNSET)
     if state_value is not _UNSET:
         return _extract_secret(state_value)
-    return _extract_secret(settings.flow_monitoring_internal_auth)
+    return _extract_secret(get_settings().flow_monitoring_internal_auth)
 
 
 def require_flow_internal_auth(request: Request, response: Response) -> None:

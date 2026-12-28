@@ -11,8 +11,8 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from core.conveyance_loss import parse_chainage_m
-from core.node_id import normalize_node_id
+from .core.conveyance_loss import parse_chainage_m
+from .core.node_id import normalize_node_id
 
 @dataclass
 class CanalSection:

@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 import pytest
 from hypothesis import given, settings, strategies as st
 
-import core.reach_response as reach_response_module
-from core.model_release import (
+import src.core.reach_response as reach_response_module
+from src.core.model_release import (
     EvidenceClass,
     HydraulicModelRelease,
     ModelLineage,
@@ -15,7 +15,7 @@ from core.model_release import (
     ReachResponseParameters,
     SourceArtifact,
 )
-from core.reach_response import (
+from src.core.reach_response import (
     ReachCapacityExceededError,
     ReachResponse,
     ReachResponseError,

@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime
 import math
 
-from core.fulfillment import (
+from ..core.fulfillment import (
     ClosureProjection,
     ClosureRequirement,
     earliest_safe_closure,
 )
-from core.network_transient import (
+from ..core.network_transient import (
     BranchAllocation,
     GateFlowEvent,
     NetworkReachCapacityExceededError,
@@ -23,15 +23,15 @@ from core.network_transient import (
     WithdrawalCapacityCheckStatus,
     simulate_network_timeline,
 )
-from core.model_release import HydraulicModelRelease
-from core.model_snapshot import ModelSnapshotError, build_model_snapshot
-from core.prediction_engine import (
+from ..core.model_release import HydraulicModelRelease
+from ..core.model_snapshot import ModelSnapshotError, build_model_snapshot
+from ..core.prediction_engine import (
     PredictionEngineError,
     validate_prediction_engine_descriptor,
 )
-from core.prediction_repository import PREDICTION_ENGINE_REQUEST_KEY
-from core.reach_response import ReachResponse, ReachState, ResponseMember
-from core.routing_topology import RoutingRole, RoutingTopology
+from ..core.prediction_repository import PREDICTION_ENGINE_REQUEST_KEY
+from ..core.reach_response import ReachResponse, ReachState, ResponseMember
+from ..core.routing_topology import RoutingRole, RoutingTopology
 
 _VOLUME_TOLERANCE_M3 = 1e-9
 _FLOW_TOLERANCE_M3S = 1e-9

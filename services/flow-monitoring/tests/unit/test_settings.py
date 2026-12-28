@@ -1,5 +1,5 @@
 import contextlib
-from config.settings import Settings
+from src.config.settings import Settings
 
 
 def test_env_mapping_uppercase_keys_resolved(monkeypatch):

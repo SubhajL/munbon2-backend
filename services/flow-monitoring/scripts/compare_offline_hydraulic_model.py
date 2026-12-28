@@ -18,9 +18,9 @@ from pathlib import Path
 import sys
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SERVICE_ROOT / "src"))
+sys.path.insert(0, str(SERVICE_ROOT))
 
-from core.offline_model_comparison import (  # noqa: E402
+from src.core.offline_model_comparison import (  # noqa: E402
     ComparisonStatus,
     ComparisonTolerance,
     GoldenComparisonReport,
@@ -31,25 +31,25 @@ from core.offline_model_comparison import (  # noqa: E402
     write_golden_comparison_report,
     write_offline_simulation_case,
 )
-from core.config_loader import (  # noqa: E402
+from src.core.config_loader import (  # noqa: E402
     ConfigError,
     file_sha256,
     load_canal_geometry_config,
     load_gate_calibrations_config,
     load_routing_topology,
 )
-from core.demand_contract import content_hash  # noqa: E402
-from core.model_release import load_hydraulic_model_release  # noqa: E402
-from core.model_snapshot import build_model_snapshot  # noqa: E402
-from core.network_topology import load_validated_network  # noqa: E402
-from core.prediction_engine import (  # noqa: E402
+from src.core.demand_contract import content_hash  # noqa: E402
+from src.core.model_release import load_hydraulic_model_release  # noqa: E402
+from src.core.model_snapshot import build_model_snapshot  # noqa: E402
+from src.core.network_topology import load_validated_network  # noqa: E402
+from src.core.prediction_engine import (  # noqa: E402
     build_prediction_engine_descriptor,
 )
-from core.reach_response import (  # noqa: E402
+from src.core.reach_response import (  # noqa: E402
     ReachState,
     reach_responses_from_model_release,
 )
-from services.control_prediction_service import (  # noqa: E402
+from src.services.control_prediction_service import (  # noqa: E402
     ControlPredictionService,
     build_withdrawal_structure_max_flow_map,
 )

@@ -1,0 +1,34 @@
+[build-system]
+requires = []
+build-backend = "pep517_backend"
+backend-path = ["_build"]
+
+[project]
+name = "munbon-canal-flow"
+version = "0.1.0"
+description = "Qualified Flow Monitoring domain boundary package (munbon_canal.flow) for the Munbon Canal Modular Monolith."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.109.0,<1",
+    "uvicorn[standard]>=0.27.0,<1",
+    "pydantic>=2.5.3,<3",
+    "pydantic-settings>=2.1.0,<3",
+    "asyncpg>=0.29.0,<1",
+    "redis>=5.0.1,<6",
+    "numpy>=1.26.3,<2",
+    "prometheus-client>=0.19.0,<1",
+    "structlog>=24.1.0,<25",
+    "python-dotenv>=1.0.0,<2",
+]
+
+[tool.munbon_packaging]
+package_name = "munbon_canal.flow"
+source_dir = "src"
+extra_data = [
+    "data/model-releases/engineering-prior-v5-v1.json",
+    "data/prediction-engine/prediction-engine-v1.json",
+    "requirements.txt",
+]
+
+[tool.munbon_packaging.subpackages]
+migrations = "migrations"

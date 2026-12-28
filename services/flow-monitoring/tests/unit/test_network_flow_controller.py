@@ -2,7 +2,7 @@
 Unit tests for core.network_flow_controller.NetworkFlowController — the spec-§10
 consolidation module. This increment covers only the A1–A3 aggregation entry point
 loaded against the real canonical network. Pure/stdlib; run in isolation:
-    pytest --noconftest tests/unit/test_network_flow_controller.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_network_flow_controller.py
 """
 import json
 import hashlib
@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from core.network_topology import NetworkTopologyError
-from core.network_flow_controller import NetworkFlowController
+from src.core.network_topology import NetworkTopologyError
+from src.core.network_flow_controller import NetworkFlowController
 
 # A fixed instant so freshness tests are deterministic (never wall-clock).
 NOW = datetime(2026, 7, 13, 12, 0, 0, tzinfo=timezone.utc)
@@ -109,7 +109,7 @@ class TestConstruction:
         # "M(0,1)" and "M (0,1)" are the same physical gate; a network carrying both
         # would make any-spacing demand resolution ambiguous — the strict loader
         # refuses it before the controller is even built.
-        from core.config_loader import ConfigError
+        from src.core.config_loader import ConfigError
 
         twin = tmp_path / "twin.json"
         twin.write_text(
@@ -296,7 +296,7 @@ class TestDryReachSemantics:
         assert gaps == {("M(0,0)", "M(0,2)"): 170.0}
 
     def test_charge_dry_reaches_restores_whole_network_seepage(self):
-        from core.conveyance_loss import reach_seepage_m3s
+        from src.core.conveyance_loss import reach_seepage_m3s
 
         ctrl = self._ctrl()
         flow = ctrl.required_flow_per_reach(
@@ -307,7 +307,7 @@ class TestDryReachSemantics:
         assert self._head(flow) > 2.0  # the legacy all-network figure (~2.46 m3/s)
 
     def test_always_wet_reach_stays_charged_in_an_empty_plan(self):
-        from core.conveyance_loss import normalize_edge, reach_seepage_m3s
+        from src.core.conveyance_loss import normalize_edge, reach_seepage_m3s
 
         ctrl = self._ctrl()
         edge = next(e for e in ctrl.edges if normalize_edge(*e) == ("M(0,0)", "M(0,2)"))
@@ -357,7 +357,7 @@ class TestReachCoverage:
         # Oracle: an INDEPENDENT calibration loader keyed on the reach's downstream node —
         # never the controller's own output. Every reach terminates at a real gate, so
         # the confidence/method must match that gate's calibration exactly.
-        from utils.gate_calibration_loader import GateCalibrationLoader
+        from src.utils.gate_calibration_loader import GateCalibrationLoader
 
         ctrl = self._ctrl()
         oracle = GateCalibrationLoader()
@@ -403,19 +403,19 @@ class TestOpeningsForDemand:
         )
 
     def _readings(self, **levels):
-        from core.network_flow_controller import LevelReading
+        from src.core.network_flow_controller import LevelReading
 
         return {node: LevelReading(level, NOW) for node, level in levels.items()}
 
     def _all_fresh(self, ctrl, level=2.0):
-        from core.network_flow_controller import LevelReading
-        from core.network_topology import nodes_of
+        from src.core.network_flow_controller import LevelReading
+        from src.core.network_topology import nodes_of
 
         return {node: LevelReading(level, NOW) for node in nodes_of(ctrl.edges)}
 
     # ---- _reach_targets: the pure level/capacity split (no approval, no all-or-nothing) ----
     def test_reach_targets_splits_commandable_from_capacity_unavailable(self):
-        from core.network_flow_controller import REASON_CAPACITY_UNSURVEYED
+        from src.core.network_flow_controller import REASON_CAPACITY_UNSURVEYED
 
         ctrl = self._ctrl()
         reach_flow = ctrl.required_flow_per_reach({"M(0,2)": 5.0})
@@ -441,7 +441,7 @@ class TestOpeningsForDemand:
         # Bug guard: self.sections is keyed by NORMALIZED edges; the fully-surveyed reach
         # M(0,0;2,0)->M(0,0;2,1) is the first surveyed RMC reach; a raw-edge lookup
         # would drop its 1.235 m3/s canal limit and use the gate's 1.375 rated q_max.
-        from core.conveyance_loss import normalize_edge
+        from src.core.conveyance_loss import normalize_edge
 
         ctrl = self._ctrl()
         target = next(
@@ -501,7 +501,7 @@ class TestOpeningsForDemand:
         assert edge in ctrl._reach_capacity_uncertain
 
     def test_missing_downstream_level_makes_that_reach_unavailable(self):
-        from core.network_flow_controller import REASON_LEVEL_MISSING
+        from src.core.network_flow_controller import REASON_LEVEL_MISSING
 
         ctrl = self._ctrl()
         reach_flow = ctrl.required_flow_per_reach({"M(0,2)": 5.0})
@@ -516,7 +516,7 @@ class TestOpeningsForDemand:
     # ---- _classify_level: freshness / validity of a single reading ----
     def test_classify_level_freshness_and_validity(self):
         from datetime import datetime as _dt
-        from core.network_flow_controller import (
+        from src.core.network_flow_controller import (
             LevelReading,
             REASON_LEVEL_FUTURE,
             REASON_LEVEL_INVALID,
@@ -552,8 +552,8 @@ class TestOpeningsForDemand:
 
     def test_one_bad_reading_does_not_abort_the_whole_request(self):
         from datetime import datetime as _dt
-        from core.network_flow_controller import LevelReading, REASON_LEVEL_INVALID
-        from core.node_id import normalize_node_id
+        from src.core.network_flow_controller import LevelReading, REASON_LEVEL_INVALID
+        from src.core.node_id import normalize_node_id
 
         ctrl = self._ctrl()
         node_levels = {
@@ -567,7 +567,7 @@ class TestOpeningsForDemand:
 
     # ---- openings_for_demand: approval + all-or-nothing orchestration ----
     def test_planning_only_bundle_commands_nothing(self):
-        from core.network_flow_controller import (
+        from src.core.network_flow_controller import (
             REASON_CAPACITY_UNSURVEYED,
             REASON_NOT_ACTUATION_APPROVED,
         )
@@ -588,7 +588,7 @@ class TestOpeningsForDemand:
         assert reasons[("M(0,0)", "M(0,2)")] == REASON_CAPACITY_UNSURVEYED
 
     def test_all_or_nothing_blocks_a_partially_commandable_plan(self, monkeypatch):
-        from core.network_flow_controller import (
+        from src.core.network_flow_controller import (
             REASON_CAPACITY_UNSURVEYED,
             REASON_PLAN_INCOMPLETE,
         )
@@ -611,8 +611,8 @@ class TestOpeningsForDemand:
     def test_fully_commandable_plan_matches_an_independent_branch_split(
         self, monkeypatch
     ):
-        from core.branch_split import ReachTarget, branch_split_openings
-        from core.network_flow_controller import LevelReading
+        from src.core.branch_split import ReachTarget, branch_split_openings
+        from src.core.network_flow_controller import LevelReading
 
         self._approve(monkeypatch)
         ctrl = self._ctrl()
@@ -648,7 +648,7 @@ class TestOpeningsForDemand:
         # branch_split (here: flat levels -> no driving head). That is the same partial-
         # actuation hazard discovered at solve time, so the whole plan must be blocked, not
         # emitted. (S->M(0,0) is the single commandable reach for a head-gate demand.)
-        from core.network_flow_controller import LevelReading, REASON_PLAN_INCOMPLETE
+        from src.core.network_flow_controller import LevelReading, REASON_PLAN_INCOMPLETE
 
         self._approve(monkeypatch)
         ctrl = self._ctrl()
@@ -691,7 +691,7 @@ class TestOpeningsForDemand:
             )
 
     def test_level_for_unknown_node_fails_closed(self):
-        from core.network_flow_controller import LevelReading
+        from src.core.network_flow_controller import LevelReading
 
         with pytest.raises(ValueError, match="unknown node"):
             self._ctrl().openings_for_demand(

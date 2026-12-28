@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from core.design_profile import (
+from src.core.design_profile import (
     DesignProfileError,
     TrapezoidSection,
     forecast_design_level_msl,

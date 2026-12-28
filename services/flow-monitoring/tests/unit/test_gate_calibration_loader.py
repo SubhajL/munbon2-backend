@@ -3,15 +3,15 @@ Unit tests for utils.gate_calibration_loader — the K1/K2 lookup joined by norm
 gate id (Wave 1.2). The old hardcoded PARTIAL alias table silently pushed unmapped
 compact ids (e.g. 'M(0,0;1,0)') onto generic defaults despite field calibration.
 Run in isolation:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_gate_calibration_loader.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_gate_calibration_loader.py
 """
 import json
 from pathlib import Path
 
 import pytest
 
-from core.node_id import NodeIdError, normalize_gate_id
-from utils.gate_calibration_loader import GateCalibrationData, GateCalibrationLoader
+from src.core.node_id import NodeIdError, normalize_gate_id
+from src.utils.gate_calibration_loader import GateCalibrationData, GateCalibrationLoader
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 CALIBRATIONS = str(SERVICE_ROOT / "src" / "config" / "gate_calibrations.json")
@@ -165,7 +165,7 @@ class TestBuildFlowCalibration:
     # NetworkFlowController both call it, never a re-implementation (C10). Oracle: the
     # same build_gate_flow_calibration primitive fed the loader's own inputs.
     def test_assembles_from_calibration_rated_capacity_and_geometry(self, loader):
-        from core.gate_flow import build_gate_flow_calibration
+        from src.core.gate_flow import build_gate_flow_calibration
 
         gate_id = "M(0,0)"  # measured, rated q_max 11.2 in the file
         cal = loader.get_calibration(gate_id)

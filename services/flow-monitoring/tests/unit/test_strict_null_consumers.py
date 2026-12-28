@@ -16,7 +16,7 @@ GEOMETRY = str(SERVICE_ROOT / "canal_geometry_template.json")
 
 
 def test_hydraulic_solver_initializes_on_strict_null_network():
-    from hydraulic_solver import HydraulicSolver
+    from src.hydraulic_solver import HydraulicSolver
 
     solver = HydraulicSolver(NETWORK, GEOMETRY)
     # gate init completed without TypeError on null q_max, and defaults were applied
@@ -24,7 +24,7 @@ def test_hydraulic_solver_initializes_on_strict_null_network():
 
 
 def test_enhanced_controller_export_survives_null_q_max():
-    from water_gate_controller_enhanced import WaterGateControllerEnhanced
+    from src.water_gate_controller_enhanced import WaterGateControllerEnhanced
 
     specs = WaterGateControllerEnhanced(NETWORK).export_gate_specifications()
     assert specs["summary"]["total_capacity"] >= 0

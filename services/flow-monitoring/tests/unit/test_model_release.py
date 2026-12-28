@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 import pytest
 from hypothesis import given, strategies as st
 
-from core.demand_contract import content_hash
-from core.model_release import (
+from src.core.demand_contract import content_hash
+from src.core.model_release import (
     EvidenceClass,
     ModelReleaseError,
     ParameterDistribution,
@@ -204,7 +204,7 @@ class TestLoadConfiguredHydraulicModelRelease:
 
 class TestValidateModelRelease:
     def _canonical_transport_reach_ids(self) -> tuple[str, ...]:
-        from core.routing_topology import derive_routing_topology
+        from src.core.routing_topology import derive_routing_topology
 
         config_dir = CANONICAL_NETWORK.parent
         network = json.loads(CANONICAL_NETWORK.read_text(encoding="utf-8"))

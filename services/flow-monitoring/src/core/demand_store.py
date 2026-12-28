@@ -13,7 +13,7 @@ by test) for the runtime path; this in-memory twin is the executable specificati
 from copy import deepcopy
 from dataclasses import dataclass
 
-from core.demand_contract import content_hash
+from .demand_contract import content_hash
 
 __all__ = [
     "EXCLUDED_FROM_HASH",

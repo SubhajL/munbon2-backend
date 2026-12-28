@@ -3,7 +3,7 @@ Unit tests for the C9 control API (POST /api/v1/control/plan) — the HTTP surfa
 exposes the NetworkFlowController aggregation engine. DB-free: `api/control.py` is loaded
 standalone (it imports only schemas + core + fastapi, never the settings-pulling api pkg),
 mounted on a MINIMAL FastAPI app, so it runs isolated:
-    pytest --noconftest tests/unit/test_control_api.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_control_api.py
 """
 import importlib.util
 import json
@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.network_flow_controller import NetworkFlowController
+from src.core.network_flow_controller import NetworkFlowController
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 NETWORK = str(SERVICE_ROOT / "src" / "config" / "network.json")
@@ -25,8 +25,9 @@ CONTROL_PY = SERVICE_ROOT / "src" / "api" / "control.py"
 
 def _load_control():
     """Load src/api/control.py in isolation (bypasses api/__init__ + its DB/settings imports)."""
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_control_under_test", str(CONTROL_PY)
+        "src.api._flowmon_control_under_test", str(CONTROL_PY)
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -57,7 +58,7 @@ def client():
 
 @pytest.fixture
 def design_client():
-    from services.design_profile_service import DesignProfileService
+    from src.services.design_profile_service import DesignProfileService
 
     control = _load_control()
     control.design_profile_service = DesignProfileService(
@@ -137,7 +138,7 @@ class TestPlanEndpoint:
         # Wave 2.8a: every reach exposes the confidence/method of its terminating gate
         # and whether it has surveyed geometry — surfaced regardless of apply_losses.
         # Oracle: an independent calibration loader keyed on the downstream node.
-        from utils.gate_calibration_loader import GateCalibrationLoader
+        from src.utils.gate_calibration_loader import GateCalibrationLoader
 
         oracle = GateCalibrationLoader()
         body = client.post("/api/v1/control/plan", json={"demands": {}}).json()
@@ -182,7 +183,7 @@ class TestPlanEndpoint:
     def test_response_reach_ids_are_canonical_compact(self, client):
         # Some upstream sources carry survey spacing; the response contract is the exact
         # normalized edge set — not merely "no spaces".
-        from core.node_id import normalize_node_id
+        from src.core.node_id import normalize_node_id
 
         resp = client.post(
             "/api/v1/control/plan", json={"demands": {"M (0,3; 1,0)": 2.0}}
@@ -197,7 +198,7 @@ class TestPlanEndpoint:
         assert all(" " not in node for edge in got for node in edge)
 
     def test_missing_geometry_ids_are_canonical_compact(self, client):
-        from core.node_id import normalize_node_id
+        from src.core.node_id import normalize_node_id
 
         resp = client.post(
             "/api/v1/control/plan", json={"demands": {}, "apply_losses": True}
@@ -365,7 +366,7 @@ class TestErrorMapping:
     def test_topology_error_maps_to_503_not_400(self):
         # NetworkTopologyError subclasses ValueError; a server/config topology error must
         # surface as 503, not be mis-reported as a 400 client error.
-        from core.network_topology import NetworkTopologyError
+        from src.core.network_topology import NetworkTopologyError
 
         control = _load_control()
 
@@ -410,7 +411,7 @@ class TestFailClosed:
         import asyncio
 
         # lazy import so this file's other tests don't depend on the DB/settings import chain
-        from controllers.dual_mode_gate_controller import DualModeGateController
+        from src.controllers.dual_mode_gate_controller import DualModeGateController
 
         controller = DualModeGateController.__new__(
             DualModeGateController

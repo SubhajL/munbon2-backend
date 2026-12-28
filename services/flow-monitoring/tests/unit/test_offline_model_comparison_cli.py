@@ -12,23 +12,23 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import file_sha256, load_routing_topology
-from core.demand_contract import content_hash
-from core.model_release import load_hydraulic_model_release
-from core.model_snapshot import build_model_snapshot
-from core.prediction_engine import build_prediction_engine_descriptor
-from core.network_transient import (
+from src.core.config_loader import file_sha256, load_routing_topology
+from src.core.demand_contract import content_hash
+from src.core.model_release import load_hydraulic_model_release
+from src.core.model_snapshot import build_model_snapshot
+from src.core.prediction_engine import build_prediction_engine_descriptor
+from src.core.network_transient import (
     BranchAllocation,
     GateFlowEvent,
     OperatorWithdrawalEvent,
 )
-from core.offline_model_comparison import (
+from src.core.offline_model_comparison import (
     OfflineModelComparisonError,
     build_offline_simulation_case,
     write_offline_simulation_case,
 )
-from core.reach_response import ResponseMember, reach_responses_from_model_release
-from core.routing_topology import (
+from src.core.reach_response import ResponseMember, reach_responses_from_model_release
+from src.core.routing_topology import (
     RoutingElement,
     RoutingGeometryStatus,
     RoutingRole,

@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from core.commandability_approval import commandability_approval_content_hash
-from core.demand_contract import content_hash
-from core.prediction_engine import (
+from src.core.commandability_approval import commandability_approval_content_hash
+from src.core.demand_contract import content_hash
+from src.core.prediction_engine import (
     build_prediction_engine_descriptor,
     descriptor_from_build_digest,
 )
-from core.model_release import (
+from src.core.model_release import (
     EvidenceClass,
     HydraulicModelRelease,
     ModelLineage,
@@ -21,9 +21,9 @@ from core.model_release import (
     UnavailableReach,
     model_release_content_hash,
 )
-from core.model_snapshot import ModelSnapshotError, build_model_snapshot
-from core.reach_response import reach_responses_from_model_release
-from core.routing_topology import (
+from src.core.model_snapshot import ModelSnapshotError, build_model_snapshot
+from src.core.reach_response import reach_responses_from_model_release
+from src.core.routing_topology import (
     RoutingElement,
     RoutingGeometryStatus,
     RoutingRole,
@@ -534,12 +534,12 @@ class TestBuildModelSnapshot:
 def test_committed_release_snapshot_reports_partial_41_available_1_unavailable():
     from pathlib import Path
 
-    from core.config_loader import (
+    from src.core.config_loader import (
         file_sha256,
         load_routing_topology,
     )
-    from core.model_release import load_configured_hydraulic_model_release
-    from core.reach_response import reach_responses_from_model_release
+    from src.core.model_release import load_configured_hydraulic_model_release
+    from src.core.reach_response import reach_responses_from_model_release
 
     service_root = Path(__file__).resolve().parents[2]
     config_dir = service_root / "src" / "config"

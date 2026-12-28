@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from core.fulfillment import PredictedFulfillmentStatus
-from core.network_transient import (
+from src.core.fulfillment import PredictedFulfillmentStatus
+from src.core.network_transient import (
     BranchAllocation,
     GateFlowEvent,
     NetworkMassBalanceAudit,
@@ -18,13 +18,13 @@ from core.network_transient import (
     route_gate_events,
     simulate_network_timeline,
 )
-from core.reach_response import (
+from src.core.reach_response import (
     ReachResponse,
     ReachState,
     ResponseMember,
     TransitVolume,
 )
-from core.routing_topology import (
+from src.core.routing_topology import (
     RoutingElement,
     RoutingGeometryStatus,
     RoutingRole,
@@ -1112,7 +1112,7 @@ class TestUnavailableTransportCoverage:
         )
 
     def test_capacity_exceedance_raises_structured_network_error(self):
-        from core.network_transient import NetworkReachCapacityExceededError
+        from src.core.network_transient import NetworkReachCapacityExceededError
 
         responses = (_response("S", "A", capacity_m3s=0.5),)
         with pytest.raises(NetworkReachCapacityExceededError) as excinfo:

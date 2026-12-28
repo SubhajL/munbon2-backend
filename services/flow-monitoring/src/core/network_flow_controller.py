@@ -194,7 +194,7 @@ class NetworkFlowController:
         # construction, Wave 1.1) so a mis-built release fails closed at startup, not on
         # a request. Every reach terminates at a real gate — the source S is only ever
         # upstream — so get_calibration is always called with a valid gate id.
-        from utils.gate_calibration_loader import GateCalibrationLoader
+        from ..utils.gate_calibration_loader import GateCalibrationLoader
 
         self._calibration = GateCalibrationLoader(calibration_path)
         self.config_sha256 = {

@@ -1,14 +1,14 @@
 """
 Unit tests for core.network_topology — the canonical topology loader + connectivity
 guard (F-11). Pure/stdlib; run in isolation:
-    pytest --noconftest tests/unit/test_network_topology.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_network_topology.py
 """
 import json
 from pathlib import Path
 
 import pytest
 
-from core.network_topology import (
+from src.core.network_topology import (
     NetworkTopologyError,
     assert_connected,
     children_of,
@@ -19,7 +19,7 @@ from core.network_topology import (
     reachable_from,
     topological_order,
 )
-from core.network_topology import _normalize_gate_id, _parse_gate_id
+from src.core.network_topology import _normalize_gate_id, _parse_gate_id
 
 # A tiny valid tree rooted at S:  S -> A -> {B, C};  C -> D
 GOOD = [("S", "A"), ("A", "B"), ("A", "C"), ("C", "D")]
@@ -249,7 +249,7 @@ class TestRegeneratedNetworkFileIsConsistent:
 def test_load_validated_network_rejects_malformed_file(tmp_path):
     # A structurally broken network file must raise the strict loader's ConfigError
     # (Wave 1.1), not a raw KeyError.
-    from core.config_loader import ConfigError
+    from src.core.config_loader import ConfigError
 
     bad = tmp_path / "no_edges.json"
     bad.write_text('{"nodes": []}')

@@ -19,8 +19,8 @@ from urllib.parse import urlsplit
 import asyncpg
 import pytest
 
-from core.prediction_engine import descriptor_from_build_digest, engine_identity_fields
-from core.prediction_repository import (
+from src.core.prediction_engine import descriptor_from_build_digest, engine_identity_fields
+from src.core.prediction_repository import (
     PREDICTION_ENGINE_REQUEST_KEY,
     PREDICTION_RUN_IDENTITY_VERSION_V2,
     PredictionArtifactCorrupt,
@@ -29,11 +29,11 @@ from core.prediction_repository import (
     canonical_json_bytes,
     prediction_run_id_for,
 )
-from services.prediction_artifact_service import (
+from src.services.prediction_artifact_service import (
     encode_prediction_artifact,
     summarize_prediction_members,
 )
-from db.prediction_repository import (
+from src.db.prediction_repository import (
     PostgresPredictionRepository,
     create_prediction_repository_if_migrated,
 )
@@ -64,10 +64,9 @@ def _test_url_loopback() -> str | None:
         # A destructive-suite guard must survive `python -O` (asserts are
         # stripped under -O) — raise, never assert.
         raise RuntimeError(
-            f"FLOW_PREDICTION_TEST_POSTGRES_URL host is {parsed.hostname!r} — "
-            "NOT a loopback address. This suite drops migration-owned "
-            "objects. Set the env to a disposable loopback Postgres or unset "
-            "it to skip."
+            "FLOW_PREDICTION_TEST_POSTGRES_URL host is NOT a loopback address. "
+            "This suite drops migration-owned objects. Set the env to a "
+            "disposable loopback Postgres or unset it to skip."
         )
     return url
 

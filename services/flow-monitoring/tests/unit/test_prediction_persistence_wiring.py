@@ -9,24 +9,25 @@ from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 MAIN_PY = (SERVICE_ROOT / "src" / "main.py").read_text(encoding="utf-8")
+RUNTIME_PY = (SERVICE_ROOT / "src" / "runtime.py").read_text(encoding="utf-8")
 CONTROL_PY = (SERVICE_ROOT / "src" / "api" / "control.py").read_text(encoding="utf-8")
 MIGRATIONS_DIR = SERVICE_ROOT / "migrations"
 
 
 def test_lifespan_wires_migration_probed_repository():
-    assert "create_prediction_repository_if_migrated" in MAIN_PY
-    assert "app.state.prediction_repository" in MAIN_PY
+    assert "create_app(" in MAIN_PY
+    assert "create_prediction_repository_if_migrated" in RUNTIME_PY
+    assert "app.state.prediction_repository" in RUNTIME_PY
 
 
 def test_lifespan_never_creates_prediction_schema():
     # The ONLY schema owner is the migration runner; the demand store's
     # ensure_schema pattern must not leak into prediction persistence.
-    # Check the actual prediction wiring block (from the first prediction
-    # mention in lifespan to the hydraulic-service section) for any
-    # schema-creating call.
-    start = MAIN_PY.index("prediction_repository_probe")
-    end = MAIN_PY.index("HydraulicService")
-    wiring_block = MAIN_PY[start:end]
+    # Check the actual prediction wiring block in runtime.py (non-empty slice).
+    start = RUNTIME_PY.index("self.prediction_repository_probe =")
+    end = RUNTIME_PY.index("self.hydraulic_service = HydraulicService")
+    assert end > start, "prediction wiring slice must be non-empty"
+    wiring_block = RUNTIME_PY[start:end]
     for forbidden in ("ensure_schema", "create_schema", "create_all", "CREATE TABLE"):
         assert forbidden not in wiring_block, (
             f"prediction wiring must not carry {forbidden!r} — the migration "
@@ -34,6 +35,8 @@ def test_lifespan_never_creates_prediction_schema():
         )
     assert "CREATE TABLE" not in MAIN_PY
     assert ".ensure_schema(" not in MAIN_PY
+    assert "CREATE TABLE" not in RUNTIME_PY
+    assert ".ensure_schema(" not in RUNTIME_PY
     src_root = SERVICE_ROOT / "src"
     ensure_callers = [
         p.relative_to(src_root).as_posix()
@@ -115,3 +118,59 @@ def test_engine_identity_v2_migration_pair_is_tracked_and_shaped():
         "engine_descriptor_content_hash",
     ):
         assert f"DROP COLUMN IF EXISTS {column}" in down_sql, column
+
+
+def test_behavioral_prediction_repository_probe_reprobes_on_runtime(monkeypatch):
+    import asyncio
+    from pydantic import SecretStr
+    from src.app_factory import create_app
+    from src.config.settings import Settings
+    from src.runtime import FlowRuntime
+
+    s = Settings.from_monolith_config(
+        {
+            "service_name": "flow-monitoring",
+            "environment": "production",
+            "log_level": "INFO",
+            "cors_origins": "https://app.example.com",
+            "postgres_url": SecretStr("postgresql://postgres:test-password@127.0.0.1:5432/munbon"),
+            "timescale_url": SecretStr("postgresql://postgres:test-password@127.0.0.1:5432/munbon_ts"),
+            "redis_url": SecretStr("redis://127.0.0.1:6379/3"),
+            "pg_pool_max": 4,
+            "ts_pool_max": 3,
+            "gates_api_enabled": False,
+            "flow_monitoring_internal_auth": SecretStr("unit-test-token"),
+            "commandability_approval_path": None,
+        }
+    )
+    app = create_app(s)
+    runtime: FlowRuntime = app.state.runtime
+    sentinel_repo = object()
+    calls = {"n": 0}
+
+    async def _connect_all():
+        return None
+
+    async def _disconnect_all():
+        return None
+
+    async def _probe(_pool):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else sentinel_repo
+
+    monkeypatch.setattr(runtime.db_manager, "connect_all", _connect_all)
+    monkeypatch.setattr(runtime.db_manager, "disconnect_all", _disconnect_all)
+    monkeypatch.setattr(
+        "src.runtime.create_prediction_repository_if_migrated", _probe
+    )
+
+    async def _exercise():
+        async with runtime.lifespan(app, bind_module_globals=False):
+            assert app.state.prediction_repository is None
+            assert callable(app.state.prediction_repository_probe)
+            assert await app.state.prediction_repository_probe() is sentinel_repo
+        assert app.state.prediction_repository_probe is None
+        assert app.state.prediction_repository is None
+
+    asyncio.run(_exercise())
+    assert calls["n"] == 2

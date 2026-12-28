@@ -2,7 +2,7 @@
 
 import math
 
-from core.config_loader import (
+from ..core.config_loader import (
     ConfigError,
     file_sha256,
     load_canal_geometry_config,
@@ -10,14 +10,14 @@ from core.config_loader import (
     load_network_config,
     load_zone_topology_config,
 )
-from core.design_profile import (
+from ..core.design_profile import (
     DesignProfileError,
     TrapezoidSection,
     forecast_design_level_msl,
     infer_effective_bed_msl,
 )
-from core.node_id import normalize_node_id
-from utils.gate_calibration_loader import GateCalibrationLoader
+from ..core.node_id import normalize_node_id
+from ..utils.gate_calibration_loader import GateCalibrationLoader
 
 
 class DesignProfileService:

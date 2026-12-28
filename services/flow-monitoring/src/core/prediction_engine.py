@@ -16,15 +16,18 @@ copy.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Literal, Mapping
 
 from .demand_contract import content_hash
 from .prediction_repository import canonical_json_bytes
+from .resources import flow_data_root, flow_layout_mode, flow_package_root
 
 __all__ = [
+    "DescriptorVerificationResult",
     "PredictionEngineError",
     "PREDICTION_ENGINE_ID",
     "PREDICTION_ENGINE_SCHEMA_VERSION",
@@ -33,9 +36,11 @@ __all__ = [
     "PREDICTION_ENGINE_MANIFEST_PREFIX",
     "PREDICTION_ENGINE_DESCRIPTOR_FIELDS",
     "build_prediction_engine_descriptor",
+    "build_prediction_engine_descriptor_from_package",
     "descriptor_from_build_digest",
     "load_prediction_engine_descriptor",
     "validate_prediction_engine_descriptor",
+    "verify_prediction_engine_descriptor",
     "engine_identity_fields",
 ]
 
@@ -113,27 +118,142 @@ def descriptor_from_build_digest(
     return {**fields, "content_hash": content_hash(fields)}
 
 
+def _fingerprint_manifest(
+    root: Path,
+    path_resolver: Callable[[Path, str], Path],
+) -> dict:
+    """Shared deterministic manifest fingerprinter parameterized by layout mapper."""
+    resolved_root = Path(root).resolve()
+    ordered: list[list[str]] = []
+    for relative_path in PREDICTION_ENGINE_MANIFEST:
+        file_path = path_resolver(Path(root), relative_path)
+        try:
+            if file_path.is_symlink():
+                raise PredictionEngineError("manifest_symlink")
+            resolved_file = file_path.resolve()
+            resolved_file.relative_to(resolved_root)
+            data = resolved_file.read_bytes()
+        except PredictionEngineError:
+            raise
+        except (OSError, ValueError):
+            raise PredictionEngineError("manifest_unreadable") from None
+        ordered.append([relative_path, hashlib.sha256(data).hexdigest()])
+    build_digest = hashlib.sha256(
+        PREDICTION_ENGINE_MANIFEST_PREFIX + canonical_json_bytes(ordered)
+    ).hexdigest()
+    return descriptor_from_build_digest(build_digest)
+
+
 def build_prediction_engine_descriptor(source_root: Path) -> dict:
     """Fingerprint the prediction closure from file bytes at ``source_root``.
 
     Reads every manifest file in the fixed sorted order, hashes each, then
     hashes the ordered ``(relative_path, file_sha256)`` list under a
     domain-separated prefix. Reproducible from bytes alone."""
-    root = Path(source_root)
-    ordered: list[list[str]] = []
-    for relative_path in PREDICTION_ENGINE_MANIFEST:
-        file_path = root / relative_path
-        try:
-            data = file_path.read_bytes()
-        except OSError as exc:
-            raise PredictionEngineError(
-                f"prediction engine manifest file is unreadable: {relative_path} ({exc})"
-            ) from exc
-        ordered.append([relative_path, hashlib.sha256(data).hexdigest()])
-    build_digest = hashlib.sha256(
-        PREDICTION_ENGINE_MANIFEST_PREFIX + canonical_json_bytes(ordered)
-    ).hexdigest()
-    return descriptor_from_build_digest(build_digest)
+    return _fingerprint_manifest(Path(source_root), lambda r, rel: r / rel)
+
+
+def build_prediction_engine_descriptor_from_package(package_root: Path) -> dict:
+    """Fingerprint the prediction closure from an installed wheel layout.
+
+    Maps ``requirements.txt`` to ``package_root / "requirements.txt"`` and
+    ``src/<rest>`` to ``package_root / "<rest>"`` while hashing under the
+    exact same logical manifest names and domain separator as source builds.
+    """
+
+    def _pkg_resolve(root: Path, rel: str) -> Path:
+        if rel == "requirements.txt":
+            return root / rel
+        if rel.startswith("src/"):
+            return root / rel[4:]
+        raise PredictionEngineError(f"unexpected manifest entry: {rel!r}")
+
+    return _fingerprint_manifest(Path(package_root), _pkg_resolve)
+
+
+VerificationStatus = Literal["ok", "missing", "malformed", "unreadable", "drifted"]
+
+
+@dataclass(frozen=True)
+class DescriptorVerificationResult:
+    status: VerificationStatus
+    descriptor: dict | None
+    reason: str | None = None
+
+
+def verify_prediction_engine_descriptor(
+    descriptor_path: Path,
+    *,
+    builder: Callable[[Path], dict] | None = None,
+    root: Path | None = None,
+) -> DescriptorVerificationResult:
+    """Load and verify a descriptor against live bytes for the active layout."""
+    path = Path(descriptor_path)
+    if not path.exists():
+        return DescriptorVerificationResult(
+            status="missing",
+            descriptor=None,
+            reason="descriptor_missing",
+        )
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError:
+        return DescriptorVerificationResult(
+            status="unreadable",
+            descriptor=None,
+            reason="descriptor_unreadable",
+        )
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return DescriptorVerificationResult(
+            status="malformed",
+            descriptor=None,
+            reason="descriptor_invalid_utf8",
+        )
+    try:
+        parsed = json.loads(raw_text)
+    except ValueError:
+        return DescriptorVerificationResult(
+            status="malformed",
+            descriptor=None,
+            reason="descriptor_invalid_json",
+        )
+    try:
+        validate_prediction_engine_descriptor(parsed)
+    except PredictionEngineError:
+        return DescriptorVerificationResult(
+            status="malformed",
+            descriptor=None,
+            reason="descriptor_schema_invalid",
+        )
+    descriptor = parsed
+
+    try:
+        if builder is not None:
+            active_root = root if root is not None else flow_data_root()
+            rebuilt = builder(active_root)
+        elif root is not None:
+            rebuilt = build_prediction_engine_descriptor(root)
+        elif flow_layout_mode() == "wheel":
+            rebuilt = build_prediction_engine_descriptor_from_package(flow_package_root())
+        else:
+            rebuilt = build_prediction_engine_descriptor(flow_data_root())
+    except (PredictionEngineError, OSError) as exc:
+        reason = "manifest_symlink" if "manifest_symlink" in str(exc) else "manifest_unreadable"
+        return DescriptorVerificationResult(
+            status="unreadable",
+            descriptor=None,
+            reason=reason,
+        )
+
+    if rebuilt.get("content_hash") != descriptor.get("content_hash"):
+        return DescriptorVerificationResult(
+            status="drifted",
+            descriptor=None,
+            reason="descriptor_content_hash_drift",
+        )
+    return DescriptorVerificationResult(status="ok", descriptor=descriptor, reason=None)
 
 
 def validate_prediction_engine_descriptor(descriptor: Mapping) -> None:
@@ -180,16 +300,14 @@ def load_prediction_engine_descriptor(path: Path) -> dict:
     file_path = Path(path)
     try:
         raw = file_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise PredictionEngineError(
-            f"engine descriptor is not readable at {file_path}: {exc}"
-        ) from exc
+    except UnicodeDecodeError:
+        raise PredictionEngineError("engine descriptor is not valid UTF-8") from None
+    except OSError:
+        raise PredictionEngineError("engine descriptor is not readable") from None
     try:
         descriptor = json.loads(raw)
-    except ValueError as exc:
-        raise PredictionEngineError(
-            f"engine descriptor at {file_path} is not valid JSON: {exc}"
-        ) from exc
+    except ValueError:
+        raise PredictionEngineError("engine descriptor is not valid JSON") from None
     validate_prediction_engine_descriptor(descriptor)
     return descriptor
 

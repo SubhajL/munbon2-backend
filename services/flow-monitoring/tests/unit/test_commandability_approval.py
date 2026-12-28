@@ -4,14 +4,14 @@ from datetime import datetime, timezone
 
 import pytest
 
-from core.commandability_approval import (
+from src.core.commandability_approval import (
     CommandabilityApprovalError,
     commandability_approval_content_hash,
     is_commandability_approved,
     load_commandability_approval,
     verify_commandability_approval,
 )
-from core.model_release import (
+from src.core.model_release import (
     EvidenceClass,
     HydraulicModelRelease,
     ModelLineage,

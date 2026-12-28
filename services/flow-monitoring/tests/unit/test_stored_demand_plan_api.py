@@ -10,8 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.demand_store import DemandStoreUnavailable, InMemoryDemandStore
-from core.network_flow_controller import NetworkFlowController
+from src.core.demand_store import DemandStoreUnavailable, InMemoryDemandStore
+from src.core.network_flow_controller import NetworkFlowController
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 CONTROL_PY = SERVICE_ROOT / "src" / "api" / "control.py"
@@ -49,8 +49,9 @@ def _record(**overrides) -> dict:
 
 
 def _load_control():
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_stored_demand_plan_under_test", str(CONTROL_PY)
+        "src.api._flowmon_stored_demand_plan_under_test", str(CONTROL_PY)
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
