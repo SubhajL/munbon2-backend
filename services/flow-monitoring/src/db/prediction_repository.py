@@ -15,7 +15,7 @@ from datetime import timezone
 import asyncpg
 import structlog
 
-from core.prediction_repository import (
+from ..core.prediction_repository import (
 
     PredictionArtifactCorrupt,
     PredictionArtifactRecord,
@@ -65,7 +65,7 @@ def _row_to_run(row: dict) -> PredictionRunRecord:
         # conflict — surface it as such.
         raise PredictionArtifactCorrupt(
             f"stored prediction run {row['prediction_run_id']!r} fails "
-            f"identity recomputation: {exc}"
+            "identity recomputation"
         ) from exc
 
 
@@ -108,7 +108,7 @@ async def create_prediction_repository_if_migrated(
     except (asyncpg.PostgresError, OSError) as exc:
         logger.warning(
             "prediction_repository.migration_probe_failed",
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         return None
 
@@ -148,15 +148,23 @@ class PostgresPredictionRepository:
             )
         except (asyncpg.PostgresError, OSError) as exc:
             # EVERY non-race DB failure is fail-closed unavailability — the
-            # route must answer 503, never a raw 500.
+            # route must answer 503, never a raw 500 or driver-text leak.
+            logger.error(
+                "prediction_repository.persist_failed",
+                error_type=type(exc).__name__,
+            )
             raise PredictionStoreUnavailable(
-                f"failed to persist prediction run: {exc}"
+                "Prediction store is unavailable"
             ) from exc
         try:
             winner = await self.load_prediction_run(run.prediction_run_id)
         except (asyncpg.PostgresError, OSError) as exc:
+            logger.error(
+                "prediction_repository.post_race_load_failed",
+                error_type=type(exc).__name__,
+            )
             raise PredictionStoreUnavailable(
-                f"failed to load prediction run after race: {exc}"
+                "Prediction store is unavailable"
             ) from exc
         if winner is None:
             raise PredictionStoreUnavailable(
@@ -283,8 +291,12 @@ class PostgresPredictionRepository:
                     prediction_run_id,
                 )
         except (asyncpg.PostgresError, OSError) as exc:
+            logger.error(
+                "prediction_repository.load_failed",
+                error_type=type(exc).__name__,
+            )
             raise PredictionStoreUnavailable(
-                f"failed to load prediction run: {exc}"
+                "Prediction store is unavailable"
             ) from exc
 
         if row is None:

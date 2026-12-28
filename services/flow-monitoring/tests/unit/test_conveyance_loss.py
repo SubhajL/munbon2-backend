@@ -2,7 +2,7 @@
 Unit tests for core.conveyance_loss — Tier-1 seepage + operational loss model (B5),
 multi-segment reach geometry (Wave 2.1a, WAVE_2-4_PLAN §1.5 amendment #2).
 Pure/stdlib; run in isolation:
-    pytest --noconftest tests/unit/test_conveyance_loss.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_conveyance_loss.py
 
 Oracles are hand-computed from raw formulas (not from the functions under test):
     wetted_perimeter P = b + 2*y*sqrt(1 + m^2)     [trapezoid, y = operating depth]
@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import ConfigError
-from core.conveyance_loss import (
+from src.core.config_loader import ConfigError
+from src.core.conveyance_loss import (
     SEEPAGE_RATE_BY_LINING,
     make_reach_loss,
     parse_chainage_m,
@@ -31,7 +31,7 @@ from core.conveyance_loss import (
     seepage_rate_for_lining,
     wetted_perimeter,
 )
-from core.demand_aggregation import required_flow_per_reach
+from src.core.demand_aggregation import required_flow_per_reach
 
 GEOMETRY_CFG = (
     Path(__file__).resolve().parents[2] / "src" / "config" / "canal_geometry.json"
@@ -164,7 +164,7 @@ class TestReachLossUplift:
         # QCHECK 2.1a HIGH: a 99-subsegment reach with no explicit op fractions must
         # charge the reach default ONCE, not 99x. (The default is currently 0.0 — this
         # locks the semantics for any future non-zero default.)
-        import core.conveyance_loss as cl
+        import src.core.conveyance_loss as cl
 
         monkeypatch.setattr(cl, "DEFAULT_OPERATIONAL_LOSS_FRAC", 0.05)
         segments = [
@@ -187,7 +187,7 @@ class TestReachLossUplift:
         )
 
     def test_explicit_fractions_win_over_the_reach_default(self, monkeypatch):
-        import core.conveyance_loss as cl
+        import src.core.conveyance_loss as cl
 
         monkeypatch.setattr(cl, "DEFAULT_OPERATIONAL_LOSS_FRAC", 0.05)
         segments = [
@@ -338,7 +338,7 @@ class TestSectionsByEdgeFromGeometry:
         # QCHECK 2.1a MED: partial surveys are LEGAL (6 gates lack lengths) but must be
         # measurable, so coverage consumers (2.1b report / 2.8a observability) can
         # surface incomplete reaches instead of understating seepage silently.
-        from core.conveyance_loss import reach_chainage_gap_m
+        from src.core.conveyance_loss import reach_chainage_gap_m
 
         geo = {
             "canal_sections": [
@@ -350,7 +350,7 @@ class TestSectionsByEdgeFromGeometry:
         assert reach_chainage_gap_m(segments) == pytest.approx(400.0)
 
     def test_touching_spans_have_zero_gap(self):
-        from core.conveyance_loss import reach_chainage_gap_m
+        from src.core.conveyance_loss import reach_chainage_gap_m
 
         geo = {
             "canal_sections": [
@@ -362,7 +362,7 @@ class TestSectionsByEdgeFromGeometry:
         assert reach_chainage_gap_m(segments) == 0.0
 
     def test_gap_is_none_when_chainage_is_unknown(self):
-        from core.conveyance_loss import reach_chainage_gap_m
+        from src.core.conveyance_loss import reach_chainage_gap_m
 
         geo = {"canal_sections": [_survey_row("M(0,1)", "M(0,2)", None, None, 1000)]}
         segments = sections_by_edge_from_geometry(geo)[("M(0,1)", "M(0,2)")]
@@ -373,7 +373,7 @@ class TestSectionsByEdgeFromGeometry:
         # reach HEAD or TAIL (flume 0-170 on M(0,0)->M(0,1); trailing 30-1200 m
         # elsewhere) — between-segment measurement alone reports {} for all of
         # them. With the reach span, boundary gaps are measured too.
-        from core.conveyance_loss import reach_chainage_gap_m
+        from src.core.conveyance_loss import reach_chainage_gap_m
 
         geo = {
             "canal_sections": [
@@ -388,7 +388,7 @@ class TestSectionsByEdgeFromGeometry:
         )
 
     def test_reach_span_adds_boundary_to_interior_gaps(self):
-        from core.conveyance_loss import reach_chainage_gap_m
+        from src.core.conveyance_loss import reach_chainage_gap_m
 
         geo = {
             "canal_sections": [
@@ -403,7 +403,7 @@ class TestSectionsByEdgeFromGeometry:
         )
 
     def test_reach_spans_from_geometry_keys_by_normalized_edge(self):
-        from core.conveyance_loss import reach_spans_from_geometry
+        from src.core.conveyance_loss import reach_spans_from_geometry
 
         geo = {
             "reaches": [
@@ -419,7 +419,7 @@ class TestSectionsByEdgeFromGeometry:
         assert spans == {("M(0,3;1,0)", "M(0,3;1,1)"): (0.0, 5750.0)}
 
     def test_reach_spans_absent_block_is_empty(self):
-        from core.conveyance_loss import reach_spans_from_geometry
+        from src.core.conveyance_loss import reach_spans_from_geometry
 
         assert reach_spans_from_geometry({"canal_sections": []}) == {}
 

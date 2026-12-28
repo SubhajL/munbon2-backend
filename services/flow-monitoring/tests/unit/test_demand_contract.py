@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.demand_contract import (
+from src.core.demand_contract import (
     DemandContractError,
     canonical_json,
     content_hash,
@@ -28,7 +28,7 @@ from core.demand_contract import (
     validate_period_bounds,
     validate_timezone_name,
 )
-from schemas.demand import DemandRecord
+from src.schemas.demand import DemandRecord
 
 UTC = timezone.utc
 

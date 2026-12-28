@@ -3,8 +3,8 @@ from typing import List, Dict, Any, Tuple
 from uuid import UUID
 import structlog
 
-from db import DatabaseManager, TimeSeriesStoreUnavailableError
-from schemas import VolumeData, WaterBalance
+from ..db import DatabaseManager, TimeSeriesStoreUnavailableError
+from ..schemas import VolumeData, WaterBalance
 
 logger = structlog.get_logger()
 
@@ -131,7 +131,7 @@ class VolumeService:
             return water_balance
             
         except Exception as e:
-            logger.error("Failed to calculate water balance", error=str(e))
+            logger.error("Failed to calculate water balance", error_type=type(e).__name__)
             raise
     
     async def get_daily_volumes(
@@ -203,7 +203,7 @@ class VolumeService:
                 return balances, total
                 
         except Exception as e:
-            logger.error("Failed to get balance history", error=str(e))
+            logger.error("Failed to get balance history", error_type=type(e).__name__)
             raise
     
     async def trigger_balance_calculations(
@@ -230,14 +230,18 @@ class VolumeService:
                     )
                     results["triggered"].append(str(segment_id))
                 except Exception as e:
-                    logger.error(f"Failed to calculate balance for segment {segment_id}", error=str(e))
+                    logger.error(
+                        "Failed to calculate balance for segment",
+                        segment_id=str(segment_id),
+                        error_type=type(e).__name__,
+                    )
                     results["failed"].append({
                         "segment_id": str(segment_id),
-                        "error": str(e)
+                        "error": "Water balance calculation failed"
                     })
             
             return results
             
         except Exception as e:
-            logger.error("Failed to trigger balance calculations", error=str(e))
+            logger.error("Failed to trigger balance calculations", error_type=type(e).__name__)
             raise

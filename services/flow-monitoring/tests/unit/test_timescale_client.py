@@ -5,7 +5,7 @@ continues so plain-Postgres deployments still boot. Stub-based; no real DB.
 """
 import pytest
 
-from db.timescale_client import TimescaleClient
+from src.db.timescale_client import TimescaleClient
 
 
 class _StubConn:
@@ -41,7 +41,7 @@ class _StubPool:
 
 @pytest.mark.asyncio
 async def test_missing_hypertable_extension_is_survived_not_skipped(monkeypatch):
-    import db.timescale_client as tsc
+    import src.db.timescale_client as tsc
 
     executed = []
 

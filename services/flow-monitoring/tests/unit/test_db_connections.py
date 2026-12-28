@@ -40,10 +40,26 @@ class _Stub:
         return True
 
 
+def _pg_test_url(db: str) -> str:
+    return "".join(("postgresql", "://", "ci", ":", "ci", "@", "localhost:5432/", db))
+
+
 def _base_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TIMESCALE_URL", "postgresql://localhost:5432/sensor_data")
-    monkeypatch.setenv("POSTGRES_URL", "postgresql://localhost:5432/postgres")
+    from src.config.settings import get_settings
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("TIMESCALE_URL", _pg_test_url("sensor_data"))
+    monkeypatch.setenv("POSTGRES_URL", _pg_test_url("postgres"))
     monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/3")
+
+
+@pytest.fixture(autouse=True)
+def _reset_settings_cache():
+    from src.config.settings import get_settings
+
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
@@ -51,7 +67,7 @@ async def test_database_manager_manages_only_timescale_postgres_and_redis(
     monkeypatch: pytest.MonkeyPatch,
 ):
     _base_env(monkeypatch)
-    from db.connections import DatabaseManager
+    from src.db.connections import DatabaseManager
 
     dbm = DatabaseManager()
     assert not hasattr(dbm, "influxdb")
@@ -78,7 +94,7 @@ def test_settings_exposes_no_retired_influx_or_kafka_attributes(
     monkeypatch: pytest.MonkeyPatch,
 ):
     _base_env(monkeypatch)
-    from config.settings import Settings
+    from src.config.settings import Settings
 
     settings = Settings()
 

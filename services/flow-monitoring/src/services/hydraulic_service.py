@@ -8,19 +8,20 @@ import os
 from typing import Dict, List, Optional, Any, Tuple
 import structlog
 
-from hydraulic_solver import HydraulicSolver, ConvergenceResult
-from path_based_hydraulic_solver import PathBasedHydraulicSolver
-from db.connections import DatabaseManager
-from utils.gate_calibration_loader import GateCalibrationLoader
-from core.metrics import hydraulic_solver_iterations, hydraulic_verification_duration
-from core.config_loader import (
+from ..hydraulic_solver import HydraulicSolver, ConvergenceResult
+from ..path_based_hydraulic_solver import PathBasedHydraulicSolver
+from ..db.connections import DatabaseManager
+from ..utils.gate_calibration_loader import GateCalibrationLoader
+from ..core.metrics import FlowMetrics, get_default_metrics
+from ..core.resources import flow_config_path
+from ..core.config_loader import (
     load_canal_geometry_config,
     load_network_config,
 )
-from core.conveyance_loss import sections_by_edge_from_geometry
-from core.gate_flow import gate_flow_m3s, required_opening_m
-from core.network_topology import ROOT, load_validated_network
-from core.canal_capacity import build_capacity_index, reach_capacity
+from ..core.conveyance_loss import sections_by_edge_from_geometry
+from ..core.gate_flow import gate_flow_m3s, required_opening_m
+from ..core.network_topology import ROOT, load_validated_network
+from ..core.canal_capacity import build_capacity_index, reach_capacity
 
 # P0 (F-01) fallback water levels: used ONLY when real sensor/solver levels are
 # unavailable. Real levels are threaded in P1 (see docs/remediation/FIX_F01_GATE_FLOW_LAW_SPEC.md §7).
@@ -35,8 +36,14 @@ logger = structlog.get_logger()
 class HydraulicService:
     """Service for hydraulic calculations and modeling"""
 
-    def __init__(self, db_manager: DatabaseManager):
+    def __init__(
+        self,
+        db_manager: DatabaseManager,
+        *,
+        metrics: Optional[FlowMetrics] = None,
+    ):
         self.db_manager = db_manager
+        self._metrics = metrics
         self.hydraulic_solver = None
         self.path_solver = None
         self.temporal_scheduler = None
@@ -53,9 +60,8 @@ class HydraulicService:
             # Wave 1.3: same canonical configs as /control, anchored to __file__ (the
             # old geometry path was container-absolute and failed everywhere else).
             # F-11 guard: never run hydraulics on a fragmented graph.
-            config_dir = os.path.join(os.path.dirname(__file__), "..", "config")
-            network_file = os.path.join(config_dir, "network.json")
-            geometry_file = os.path.join(config_dir, "canal_geometry.json")
+            network_file = str(flow_config_path("network.json"))
+            geometry_file = str(flow_config_path("canal_geometry.json"))
             self._network_edges = load_validated_network(network_file)
 
             self.hydraulic_solver = HydraulicSolver(network_file, geometry_file)
@@ -72,7 +78,7 @@ class HydraulicService:
 
             logger.info("Hydraulic solvers initialized successfully")
         except Exception as e:
-            logger.error(f"Failed to initialize hydraulic solvers: {e}")
+            logger.error("Failed to initialize hydraulic solvers", error_type=type(e).__name__)
             raise
 
     async def verify_schedule(
@@ -81,7 +87,7 @@ class HydraulicService:
         safety_margin: float = 0.1
     ) -> Dict[str, Any]:
         """Verify if irrigation schedule is hydraulically feasible"""
-        with hydraulic_verification_duration.time():
+        with (self._metrics or get_default_metrics()).hydraulic_verification_duration.time():
             try:
                 # Extract delivery requirements
                 delivery_nodes = {}
@@ -205,14 +211,14 @@ class HydraulicService:
                     )
 
                 # Record metric
-                hydraulic_solver_iterations.observe(
+                (self._metrics or get_default_metrics()).hydraulic_solver_iterations.observe(
                     convergence.iterations if convergence else 0
                 )
 
                 return result
 
             except Exception as e:
-                logger.error(f"Failed to verify schedule: {e}")
+                logger.error("Failed to verify schedule", error_type=type(e).__name__)
                 raise
 
     # Helper methods
@@ -273,9 +279,7 @@ class HydraulicService:
         construction alongside it."""
         cache = getattr(self, "_canal_sections_cache", None)
         if cache is None:
-            path = os.path.join(
-                os.path.dirname(__file__), "..", "config", "canal_geometry.json"
-            )
+            path = str(flow_config_path("canal_geometry.json"))
             cache = sections_by_edge_from_geometry(load_canal_geometry_config(path))
             self._canal_sections_cache = cache
         return cache
@@ -290,7 +294,7 @@ class HydraulicService:
         """
         cache = getattr(self, "_canal_cap_index_cache", None)
         if cache is None:
-            path = os.path.join(os.path.dirname(__file__), "..", "config", "network.json")
+            path = str(flow_config_path("network.json"))
             cache = build_capacity_index(load_network_config(path))
             self._canal_cap_index_cache = cache
         return cache
@@ -388,7 +392,7 @@ class HydraulicService:
             # Solve
             return self.hydraulic_solver.solve()
         except Exception as e:
-            logger.error(f"Schedule simulation failed: {e}")
+            logger.error("Schedule simulation failed", error_type=type(e).__name__)
             return None
 
     def _generate_schedule_recommendations(

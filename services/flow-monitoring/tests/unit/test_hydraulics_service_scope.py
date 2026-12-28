@@ -7,7 +7,7 @@ simulation seam fails.
 
 Needs numpy + the full requirements (like test_strict_null_consumers); DB objects are
 constructed but never connected. Run isolated from the service root:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_hydraulics_service_scope.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_hydraulics_service_scope.py
 """
 import asyncio
 import importlib.util
@@ -20,12 +20,12 @@ np = pytest.importorskip("numpy")
 
 import math  # noqa: E402
 
-from controllers.dual_mode_gate_controller import DualModeGateController  # noqa: E402
-from core.gate_flow import NOMINAL_GATE_VELOCITY_MS, gate_flow_m3s  # noqa: E402
-from core.node_id import normalize_node_id  # noqa: E402
-from db.connections import DatabaseManager  # noqa: E402
-from services.hydraulic_service import HydraulicService  # noqa: E402
-from utils.gate_calibration_loader import GateCalibrationData  # noqa: E402
+from src.controllers.dual_mode_gate_controller import DualModeGateController  # noqa: E402
+from src.core.gate_flow import NOMINAL_GATE_VELOCITY_MS, gate_flow_m3s  # noqa: E402
+from src.core.node_id import normalize_node_id  # noqa: E402
+from src.db.connections import DatabaseManager  # noqa: E402
+from src.services.hydraulic_service import HydraulicService  # noqa: E402
+from src.utils.gate_calibration_loader import GateCalibrationData  # noqa: E402
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 NETWORK = SERVICE_ROOT / "src" / "config" / "network.json"
@@ -69,7 +69,7 @@ class TestAppScopedConstruction:
         # The aggregate CanalSection is: span length, WEAKEST piece q_max, and
         # the UPSTREAM-most piece's cross-section by CHAINAGE (not file order —
         # the pieces below are deliberately listed downstream-first).
-        from water_gate_controller_integrated import WaterGateControllerIntegrated
+        from src.water_gate_controller_integrated import WaterGateControllerIntegrated
 
         def piece(from_km, to_km, length, width, q_max):
             return {
@@ -227,8 +227,9 @@ class TestVerifySchedule:
 
 
 def _load_router_module():
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_hydraulics_under_test", str(HYDRAULICS_PY)
+        "src.api._flowmon_hydraulics_under_test", str(HYDRAULICS_PY)
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -335,7 +336,7 @@ class TestHonestCapacities:
     def test_gate_capacity_fallback_on_inferred_calibration_is_logged(
         self, service, monkeypatch
     ):
-        import services.hydraulic_service as hs
+        import src.services.hydraulic_service as hs
 
         monkeypatch.setattr(
             service.calibration_loader, "rated_q_max", lambda _gate: None

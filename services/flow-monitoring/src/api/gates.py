@@ -3,35 +3,52 @@ Gate Control API endpoints for dual-mode operation
 Supports both automated (SCADA) and manual gate operations
 """
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from typing import Dict, List, Optional
 from datetime import datetime
-from pydantic import BaseModel, Field
 import structlog
 
-from controllers.dual_mode_gate_controller import DualModeGateController
-from schemas.gate_control import (
+from ..controllers.dual_mode_gate_controller import DualModeGateController
+from ..schemas.gate_control import (
     GateState,
     GateStateResponse,
     ManualGateCommand,
     GateMode,
     GateTransitionRequest
 )
-from db.connections import DatabaseManager
-from core.metrics import gate_operations_counter
+from .dependencies import resolve_request_metrics
 
 logger = structlog.get_logger()
 router = APIRouter()
 
-# Initialize controller (will be properly initialized in lifespan)
+# Legacy module globals (standalone / direct-call test compatibility ONLY).
+# Qualified isolated apps (app.state.isolated_runtime=True) NEVER consult these.
 gate_controller = None
-# Set by main.py when the legacy stack is feature-flagged off (Wave 1.5, Decision 2);
-# a clear "disabled" 503 must never be confused with "still starting up".
 disabled_reason: Optional[str] = None
 
+_DEMAND_SOURCE_NOT_WIRED = (
+    "demand source is not wired; manual instructions are unavailable"
+)
 
-def get_gate_controller() -> DualModeGateController:
-    """Dependency to get gate controller instance"""
+
+def get_gate_controller(request: Request = None) -> DualModeGateController:
+    """Dependency to get gate controller instance (fail-closed in isolated mode)."""
+    if request is not None and getattr(request.app.state, "isolated_runtime", False):
+        state_disabled = getattr(request.app.state, "gate_disabled_reason", None)
+        if state_disabled is not None:
+            raise HTTPException(status_code=503, detail=state_disabled)
+        state_controller = getattr(request.app.state, "gate_controller", None)
+        if state_controller is None:
+            raise HTTPException(status_code=503, detail="Gate controller not initialized")
+        return state_controller
+
+    if request is not None:
+        state_disabled = getattr(request.app.state, "gate_disabled_reason", None)
+        if state_disabled is not None:
+            raise HTTPException(status_code=503, detail=state_disabled)
+        state_controller = getattr(request.app.state, "gate_controller", None)
+        if state_controller is not None:
+            return state_controller
     if disabled_reason is not None:
         raise HTTPException(status_code=503, detail=disabled_reason)
     if gate_controller is None:
@@ -52,8 +69,8 @@ async def get_all_gates_state(
         logger.info("Retrieved gate states", count=len(states))
         return states
     except Exception as e:
-        logger.error("Failed to get gate states", error=str(e))
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve gate states: {str(e)}")
+        logger.error("Failed to get gate states", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve gate states")
 
 
 @router.get("/state/{gate_id}", response_model=GateStateResponse)
@@ -70,14 +87,15 @@ async def get_gate_state(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to get gate state", gate_id=gate_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve gate state: {str(e)}")
+        logger.error("Failed to get gate state", gate_id=gate_id, error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve gate state")
 
 
 @router.put("/manual/{gate_id}/state")
 async def update_manual_gate_state(
     gate_id: str,
     command: ManualGateCommand,
+    request: Request,
     controller: DualModeGateController = Depends(get_gate_controller)
 ):
     """
@@ -89,13 +107,13 @@ async def update_manual_gate_state(
         gate_state = await controller.get_gate_state(gate_id)
         if gate_state is None:
             raise HTTPException(status_code=404, detail=f"Gate {gate_id} not found")
-        
+
         if gate_state.mode != GateMode.MANUAL:
             raise HTTPException(
-                status_code=400, 
+                status_code=400,
                 detail=f"Gate {gate_id} is in {gate_state.mode} mode, cannot update manually"
             )
-        
+
         # Update gate state
         success = await controller.update_manual_gate_state(
             gate_id=gate_id,
@@ -103,36 +121,37 @@ async def update_manual_gate_state(
             operator_id=command.operator_id,
             notes=command.notes
         )
-        
+
         if not success:
             raise HTTPException(status_code=500, detail="Failed to update gate state")
-        
-        # Record metric
-        gate_operations_counter.labels(
+
+        # Record metric on owning runtime registry
+        metrics = resolve_request_metrics(request)
+        metrics.gate_operations_counter.labels(
             gate_id=gate_id,
             operation="manual_update",
             mode="manual"
         ).inc()
-        
+
         logger.info(
             "Manual gate state updated",
             gate_id=gate_id,
             opening=command.opening_percentage,
             operator=command.operator_id
         )
-        
+
         return {"status": "success", "message": f"Gate {gate_id} updated to {command.opening_percentage}%"}
-        
+
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to update manual gate", gate_id=gate_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Failed to update gate: {str(e)}")
+        logger.error("Failed to update manual gate", gate_id=gate_id, error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to update gate")
 
 
 @router.post("/mode/transition")
 async def request_mode_transition(
-    request: GateTransitionRequest,
+    transition_req: GateTransitionRequest,
     controller: DualModeGateController = Depends(get_gate_controller)
 ):
     """
@@ -142,45 +161,49 @@ async def request_mode_transition(
     try:
         # Validate transition
         validation = await controller.validate_mode_transition(
-            gate_id=request.gate_id,
-            target_mode=request.target_mode,
-            force=request.force
+            gate_id=transition_req.gate_id,
+            target_mode=transition_req.target_mode,
+            force=transition_req.force
         )
-        
-        if not validation.is_valid and not request.force:
+
+        if not validation.is_valid and not transition_req.force:
             return {
                 "status": "blocked",
                 "reason": validation.reason,
                 "current_mode": validation.current_mode,
                 "recommendations": validation.recommendations
             }
-        
+
         # Execute transition
         success = await controller.execute_mode_transition(
-            gate_id=request.gate_id,
-            target_mode=request.target_mode,
-            transition_time=request.transition_time
+            gate_id=transition_req.gate_id,
+            target_mode=transition_req.target_mode,
+            transition_time=transition_req.transition_time
         )
-        
+
         if not success:
             raise HTTPException(status_code=500, detail="Mode transition failed")
-        
+
         logger.info(
             "Gate mode transition completed",
-            gate_id=request.gate_id,
-            target_mode=request.target_mode
+            gate_id=transition_req.gate_id,
+            target_mode=transition_req.target_mode
         )
-        
+
         return {
             "status": "success",
-            "message": f"Gate {request.gate_id} transitioning to {request.target_mode} mode"
+            "message": f"Gate {transition_req.gate_id} transitioning to {transition_req.target_mode} mode"
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Mode transition failed", gate_id=request.gate_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Mode transition failed: {str(e)}")
+        logger.error(
+            "Mode transition failed",
+            gate_id=transition_req.gate_id,
+            error_type=type(e).__name__,
+        )
+        raise HTTPException(status_code=500, detail="Mode transition failed")
 
 
 @router.get("/manual/instructions")
@@ -200,11 +223,11 @@ async def get_manual_instructions(
         }
     except RuntimeError as e:
         # Demand source not wired (F-03/C9): report unavailable, not a fake empty success.
-        logger.error("Manual instructions unavailable", error=str(e))
-        raise HTTPException(status_code=503, detail=str(e))
+        logger.error("Manual instructions unavailable", error_type=type(e).__name__)
+        raise HTTPException(status_code=503, detail=_DEMAND_SOURCE_NOT_WIRED)
     except Exception as e:
-        logger.error("Failed to generate manual instructions", error=str(e))
-        raise HTTPException(status_code=500, detail=f"Failed to generate instructions: {str(e)}")
+        logger.error("Failed to generate manual instructions", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to generate instructions")
 
 
 @router.get("/synchronization/status")
@@ -216,8 +239,8 @@ async def get_synchronization_status(
         status = await controller.get_synchronization_status()
         return status
     except Exception as e:
-        logger.error("Failed to get synchronization status", error=str(e))
-        raise HTTPException(status_code=500, detail=f"Failed to get status: {str(e)}")
+        logger.error("Failed to get synchronization status", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to get status")
 
 
 # Export router

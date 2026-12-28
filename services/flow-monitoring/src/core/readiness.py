@@ -23,7 +23,11 @@ import asyncio
 from dataclasses import dataclass
 from typing import Mapping
 
-from core.model_release import EvidenceClass
+from .model_release import EvidenceClass
+from .prediction_engine import (
+    PredictionEngineError,
+    validate_prediction_engine_descriptor,
+)
 
 PREDICTION_TABLES: tuple[str, ...] = (
     "prediction_runs",
@@ -105,8 +109,42 @@ def evaluate_commandability_approval(approval) -> str:
     return "invalid"
 
 
+def evaluate_prediction_engine(descriptor, service=None, *, verification=None) -> str:
+    """Verify prediction-engine descriptor shape, verification evidence, and service binding."""
+    if verification is not None:
+        v_status = getattr(verification, "status", None)
+        if v_status == "missing":
+            return "missing"
+        if v_status != "ok":
+            return "invalid"
+    if descriptor is None:
+        return "missing"
+    try:
+        validate_prediction_engine_descriptor(descriptor)
+    except PredictionEngineError:
+        return "invalid"
+    if service is not None:
+        bound = getattr(service, "prediction_engine_descriptor", None)
+        if not isinstance(bound, Mapping):
+            return "invalid"
+        if bound.get("content_hash") != descriptor["content_hash"]:
+            return "invalid"
+    return "ok"
+
+
+def _load_migrations_module():
+    """Load the Flow migration runner without colliding with other domains' ``migrations``."""
+    if __package__ and __package__.startswith("munbon_canal.flow."):
+        from ..migrations import migrate as qualified_migrate
+
+        return qualified_migrate
+    import importlib
+
+    return importlib.import_module("migrations.migrate")
+
+
 def _tracked_flow_migrations() -> dict[str, str]:
-    import migrations.migrate as migrate
+    migrate = _load_migrations_module()
 
     return {
         migration_id: migrate.migration_checksum(migration_id)
@@ -189,10 +227,10 @@ async def check_flow_readiness(
     app,
     db_manager,
     postgres_probe_timeout_seconds: float = DEFAULT_POSTGRES_PROBE_TIMEOUT_SECONDS,
+    *,
+    require_prediction_engine: bool = False,
 ) -> ReadinessResult:
     """Fail-closed dependency truth for flow-monitoring's `/ready` endpoint."""
-    postgres_ok = await _probe_postgres(db_manager, postgres_probe_timeout_seconds)
-
     release_status = evaluate_release(
         getattr(app.state, "hydraulic_model_release", None)
     )
@@ -202,11 +240,20 @@ async def check_flow_readiness(
     service = getattr(app.state, "control_prediction_service", None)
     service_status = "ok" if service is not None else "uninitialized"
 
-    if postgres_ok:
-        pool = getattr(getattr(db_manager, "postgres", None), "pool", None)
-        persistence_status = await _check_prediction_persistence(pool)
-        demand_persistence_status = await _check_demand_persistence(pool)
-    else:
+    postgres_ok = False
+    persistence_status = "unreachable"
+    demand_persistence_status = "unreachable"
+    try:
+        async with asyncio.timeout(postgres_probe_timeout_seconds):
+            postgres_ok = await _probe_postgres(
+                db_manager, postgres_probe_timeout_seconds
+            )
+            if postgres_ok:
+                pool = getattr(getattr(db_manager, "postgres", None), "pool", None)
+                persistence_status = await _check_prediction_persistence(pool)
+                demand_persistence_status = await _check_demand_persistence(pool)
+    except Exception:
+        postgres_ok = False
         persistence_status = "unreachable"
         demand_persistence_status = "unreachable"
 
@@ -226,4 +273,26 @@ async def check_flow_readiness(
         and persistence_status == "ok"
         and demand_persistence_status == "ok"
     )
+    if require_prediction_engine:
+        engine_status = evaluate_prediction_engine(
+            getattr(app.state, "prediction_engine_descriptor", None),
+            service,
+            verification=getattr(app.state, "prediction_engine_verification", None),
+        )
+        checks["prediction_engine"] = engine_status
+        ready = ready and engine_status == "ok"
     return ReadinessResult(ready, checks)
+
+
+async def check_flow_local_readiness(
+    app,
+    db_manager,
+    postgres_probe_timeout_seconds: float = DEFAULT_POSTGRES_PROBE_TIMEOUT_SECONDS,
+) -> ReadinessResult:
+    """Monolith local readiness requiring a verified prediction-engine descriptor."""
+    return await check_flow_readiness(
+        app,
+        db_manager,
+        postgres_probe_timeout_seconds=postgres_probe_timeout_seconds,
+        require_prediction_engine=True,
+    )

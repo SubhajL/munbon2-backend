@@ -2,7 +2,7 @@
 Unit tests for core.gate_flow — the single, correct gate-flow law (F-01).
 
 These are pure, I/O-free tests. Run in isolation with:
-    pytest --noconftest tests/unit/test_gate_flow.py
+    PYTHONPATH=. pytest --noconftest tests/unit/test_gate_flow.py
 (the shared tests/conftest.py eagerly imports the heavy service stack, which the
 pure flow law does not need.)
 
@@ -15,7 +15,7 @@ import math
 
 import pytest
 
-from core.gate_flow import (
+from src.core.gate_flow import (
     CS_MAX,
     CS_MIN,
     NOMINAL_GATE_VELOCITY_MS,

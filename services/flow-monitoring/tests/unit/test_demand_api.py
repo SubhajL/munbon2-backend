@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.demand_store import InMemoryDemandStore
+from src.core.demand_store import InMemoryDemandStore
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 CONTROL_PY = SERVICE_ROOT / "src" / "api" / "control.py"
@@ -24,8 +24,9 @@ UTC = timezone.utc
 
 
 def _load_control():
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_demand_api_under_test", str(CONTROL_PY)
+        "src.api._flowmon_demand_api_under_test", str(CONTROL_PY)
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -430,7 +431,7 @@ class TestStoreLifecycleFailureModes:
         assert resp.status_code == 503
 
     def test_unavailable_store_is_503_never_silent(self):
-        from core.demand_store import DemandStoreUnavailable
+        from src.core.demand_store import DemandStoreUnavailable
 
         class _DownStore:
             async def put(self, kind, logical_key, version, idempotency_key, record):

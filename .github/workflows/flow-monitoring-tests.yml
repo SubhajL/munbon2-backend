@@ -47,13 +47,12 @@ jobs:
 
       - name: Isolated unit suites (pure core + control API + settings; DB-free)
         env:
-          PYTHONPATH: src
-          # config/settings.py instantiates Settings() at import time with required DB
-          # fields; locally a git-ignored .env masks this. CI provides clearly-dummy
-          # values — the suites never open a connection (stubs only).
+          PYTHONPATH: .
+          # Settings are lazily loaded on demand via get_settings() (W2-S1d); CI still
+          # provides clearly-dummy values for standalone entrypoint/settings tests.
           TIMESCALE_URL: postgresql://ci:ci@ci-dummy:5432/sensor_data
           POSTGRES_URL: postgresql://ci:ci@ci-dummy:5432/postgres
-          REDIS_URL: redis://ci-dummy:6379/0
+          REDIS_URL: redis://ci-dummy:6379/3
         # Wave 1.9: bare pytest IS the gate — the dead-code purges made the whole
         # tree collectible and green, so the explicit isolated-suite list (and its
         # drift-guard manifest) is retired. Coverage is scoped to the pure core/

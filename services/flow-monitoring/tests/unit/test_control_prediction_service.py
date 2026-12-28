@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from core.prediction_engine import build_prediction_engine_descriptor
+from src.core.prediction_engine import build_prediction_engine_descriptor
 
-from core.fulfillment import (
+from src.core.fulfillment import (
     ClosureProjection,
     ClosureRequirement,
     VolumeBounds,
 )
-from core.model_release import (
+from src.core.model_release import (
     EvidenceClass,
     HydraulicModelRelease,
     ModelLineage,
@@ -21,25 +21,25 @@ from core.model_release import (
     SourceArtifact,
     model_release_content_hash,
 )
-from core.model_snapshot import ModelSnapshotError
-from core.network_transient import (
+from src.core.model_snapshot import ModelSnapshotError
+from src.core.network_transient import (
     GateFlowEvent,
     NetworkTransientError,
     SectionRequirement,
 )
-from core.reach_response import (
+from src.core.reach_response import (
     ReachResponse,
     ReachState,
     ResponseMember,
     reach_responses_from_model_release,
 )
-from core.routing_topology import (
+from src.core.routing_topology import (
     RoutingElement,
     RoutingGeometryStatus,
     RoutingRole,
     build_routing_topology,
 )
-from services.control_prediction_service import (
+from src.services.control_prediction_service import (
     ControlPredictionService,
     PredictionLineageConflictError,
     PredictionModelUnavailableError,
@@ -183,7 +183,7 @@ def test_prediction_service_derives_closure_descendants_from_its_runtime_topolog
 
 
 def test_closure_at_a_non_gate_routing_node_fails_closed():
-    from core.routing_topology import (
+    from src.core.routing_topology import (
         RoutingElement,
         RoutingGeometryStatus,
         RoutingRole,
@@ -233,7 +233,7 @@ def test_closure_at_a_non_gate_routing_node_fails_closed():
 
 
 def test_prediction_service_routes_operator_withdrawal_events():
-    from core.network_transient import OperatorWithdrawalEvent
+    from src.core.network_transient import OperatorWithdrawalEvent
 
     elements = (
         RoutingElement(

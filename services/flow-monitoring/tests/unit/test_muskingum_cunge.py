@@ -12,7 +12,7 @@ import math
 
 import pytest
 
-from core.muskingum_cunge import (
+from src.core.muskingum_cunge import (
     CascadeSection,
     MuskingumCungeError,
     TrapezoidSection,

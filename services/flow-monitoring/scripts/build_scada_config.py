@@ -52,12 +52,12 @@ from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = SERVICE_ROOT.parents[1]
-sys.path.insert(0, str(SERVICE_ROOT / "src"))
+sys.path.insert(0, str(SERVICE_ROOT))
 
-from core.conveyance_loss import parse_chainage_m  # noqa: E402
-from core.network_topology import ROOT, edges_from_names  # noqa: E402
-from core.node_id import normalize_gate_id, parse_gate_id  # noqa: E402
-from core.routing_topology import (  # noqa: E402
+from src.core.conveyance_loss import parse_chainage_m  # noqa: E402
+from src.core.network_topology import ROOT, edges_from_names  # noqa: E402
+from src.core.node_id import normalize_gate_id, parse_gate_id  # noqa: E402
+from src.core.routing_topology import (  # noqa: E402
     derive_routing_topology,
     routing_topology_payload,
 )

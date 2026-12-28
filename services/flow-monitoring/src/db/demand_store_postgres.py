@@ -16,8 +16,8 @@ import json
 import asyncpg
 import structlog
 
-from core.demand_contract import canonical_json
-from core.demand_store import (
+from ..core.demand_contract import canonical_json
+from ..core.demand_store import (
     KINDS,
     DemandStoreError,
     DemandStoreUnavailable,
@@ -145,7 +145,8 @@ class PostgresDemandStore:
                 for statement in DDL_STATEMENTS:
                     await conn.execute(statement)
         except Exception as exc:
-            raise DemandStoreUnavailable(f"demand store DDL failed: {exc}") from exc
+            logger.error("demand store DDL failed", error_type=type(exc).__name__)
+            raise DemandStoreUnavailable("demand store unavailable") from exc
 
     async def put(
         self,
@@ -169,9 +170,7 @@ class PostgresDemandStore:
                 # honestly (replay / conflict) instead of reporting 503.
                 race = exc
                 continue
-        raise DemandStoreUnavailable(
-            f"demand store unavailable: persistent unique-constraint race: {race}"
-        )
+        raise DemandStoreUnavailable("demand store unavailable")
 
     async def _put_attempt(
         self,
@@ -246,8 +245,8 @@ class PostgresDemandStore:
         except (DemandStoreError, asyncpg.exceptions.UniqueViolationError):
             raise
         except Exception as exc:
-            logger.error("demand store put failed", kind=kind, error=str(exc))
-            raise DemandStoreUnavailable(f"demand store unavailable: {exc}") from exc
+            logger.error("demand store put failed", kind=kind, error_type=type(exc).__name__)
+            raise DemandStoreUnavailable("demand store unavailable") from exc
 
     async def latest(self, kind: str, logical_key: str) -> dict | None:
         require_known_kind(kind)
@@ -257,8 +256,8 @@ class PostgresDemandStore:
                     SELECT_LATEST.format(table=TABLES[kind]), logical_key
                 )
         except Exception as exc:
-            logger.error("demand store read failed", kind=kind, error=str(exc))
-            raise DemandStoreUnavailable(f"demand store unavailable: {exc}") from exc
+            logger.error("demand store read failed", kind=kind, error_type=type(exc).__name__)
+            raise DemandStoreUnavailable("demand store unavailable") from exc
         return _envelope(row) if row is not None else None
 
     async def get_version(
@@ -272,8 +271,8 @@ class PostgresDemandStore:
                     SELECT_VERSION.format(table=TABLES[kind]), logical_key, version
                 )
         except Exception as exc:
-            logger.error("demand store read failed", kind=kind, error=str(exc))
-            raise DemandStoreUnavailable(f"demand store unavailable: {exc}") from exc
+            logger.error("demand store read failed", kind=kind, error_type=type(exc).__name__)
+            raise DemandStoreUnavailable("demand store unavailable") from exc
         return _envelope(row) if row is not None else None
 
     async def current(self, kind: str) -> list[dict]:
@@ -282,8 +281,8 @@ class PostgresDemandStore:
             async with self._pool.acquire() as conn:
                 rows = await conn.fetch(SELECT_CURRENT.format(table=TABLES[kind]))
         except Exception as exc:
-            logger.error("demand store read failed", kind=kind, error=str(exc))
-            raise DemandStoreUnavailable(f"demand store unavailable: {exc}") from exc
+            logger.error("demand store read failed", kind=kind, error_type=type(exc).__name__)
+            raise DemandStoreUnavailable("demand store unavailable") from exc
         return [_envelope(row) for row in rows]
 
     async def current_page(
@@ -303,7 +302,7 @@ class PostgresDemandStore:
                         SELECT_CURRENT_PAGE.format(table=table), limit, offset
                     )
         except Exception as exc:
-            logger.error("demand store read failed", kind=kind, error=str(exc))
+            logger.error("demand store read failed", kind=kind, error_type=type(exc).__name__)
             raise DemandStoreUnavailable("demand store unavailable") from exc
         return [_envelope(row) for row in rows], int(total or 0)
 
@@ -315,6 +314,6 @@ class PostgresDemandStore:
                     SELECT_HISTORY.format(table=TABLES[kind]), logical_key
                 )
         except Exception as exc:
-            logger.error("demand store read failed", kind=kind, error=str(exc))
-            raise DemandStoreUnavailable(f"demand store unavailable: {exc}") from exc
+            logger.error("demand store read failed", kind=kind, error_type=type(exc).__name__)
+            raise DemandStoreUnavailable("demand store unavailable") from exc
         return [_envelope(row) for row in rows]

@@ -9,7 +9,7 @@ no tracked Dockerfile and PM2 is the documented topology. The class that used to
 lock the workflow's shipped configs now locks its removal + the PM2 replacement.
 
 Run isolated from the service root:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_legacy_gates_quarantine.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_legacy_gates_quarantine.py
 """
 import importlib.util
 import json
@@ -35,8 +35,9 @@ REQUIRED_ENV = {
 
 
 def _load_gates_module():
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_gates_under_test", str(GATES_PY)
+        "src.api._flowmon_gates_under_test", str(GATES_PY)
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -48,7 +49,7 @@ class TestFeatureFlag:
         for key, value in REQUIRED_ENV.items():
             monkeypatch.setenv(key, value)
         monkeypatch.delenv("GATES_API_ENABLED", raising=False)
-        from config.settings import Settings
+        from src.config.settings import Settings
 
         assert Settings().gates_api_enabled is False
 
@@ -56,7 +57,7 @@ class TestFeatureFlag:
         for key, value in REQUIRED_ENV.items():
             monkeypatch.setenv(key, value)
         monkeypatch.setenv("GATES_API_ENABLED", "true")
-        from config.settings import Settings
+        from src.config.settings import Settings
 
         assert Settings().gates_api_enabled is True
 
@@ -90,8 +91,8 @@ class TestGateControllerDependency:
 
 class TestControllerOnCanonicalConfigs:
     def test_constructs_offline_with_all_58_gates(self):
-        from controllers.dual_mode_gate_controller import DualModeGateController
-        from db.connections import DatabaseManager
+        from src.controllers.dual_mode_gate_controller import DualModeGateController
+        from src.db.connections import DatabaseManager
 
         controller = DualModeGateController(DatabaseManager(), NETWORK, GEOMETRY)
         assert len(controller.gate_properties) == 58
@@ -103,9 +104,9 @@ class TestControllerOnCanonicalConfigs:
         # DB seam is not under test here.
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from controllers.dual_mode_gate_controller import DualModeGateController
-        from db.connections import DatabaseManager
-        from api import gates as gates_module
+        from src.controllers.dual_mode_gate_controller import DualModeGateController
+        from src.db.connections import DatabaseManager
+        from src.api import gates as gates_module
 
         controller = DualModeGateController(DatabaseManager(), NETWORK, GEOMETRY)
 
@@ -134,8 +135,8 @@ class TestControllerOnCanonicalConfigs:
 class TestManualUpdateFlowLaw:
     @staticmethod
     def _controller_with_stubbed_seams(upstream, downstream):
-        from controllers.dual_mode_gate_controller import DualModeGateController
-        from db.connections import DatabaseManager
+        from src.controllers.dual_mode_gate_controller import DualModeGateController
+        from src.db.connections import DatabaseManager
 
         controller = DualModeGateController(DatabaseManager(), NETWORK, GEOMETRY)
 
@@ -159,7 +160,7 @@ class TestManualUpdateFlowLaw:
         import asyncio
         import math
 
-        from core.gate_flow import gate_flow_m3s
+        from src.core.gate_flow import gate_flow_m3s
 
         probe = self._controller_with_stubbed_seams(0.0, 0.0)
         gate_id = next(iter(probe.gate_properties))
@@ -204,7 +205,7 @@ class TestManualUpdateFlowLaw:
         upstream, downstream = cal.sill_m + 0.5, cal.sill_m + 0.2
         controller = self._controller_with_stubbed_seams(upstream, downstream)
 
-        from core.gate_flow import gate_flow_m3s
+        from src.core.gate_flow import gate_flow_m3s
 
         # guard the premise: 30%% and 50%% of travel must sit in the law's
         # differentiating band for these heads (between the Cs floor and cap) —
@@ -233,8 +234,8 @@ class TestGateConfigRouterQuarantined:
         # legacy-gates quarantine, not slip past it.
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from api import gate_config as gate_config_module
-        from api import gates as gates_module
+        from src.api import gate_config as gate_config_module
+        from src.api import gates as gates_module
 
         gates_module.gate_controller = None
         gates_module.disabled_reason = "legacy gates API disabled per decision 2"

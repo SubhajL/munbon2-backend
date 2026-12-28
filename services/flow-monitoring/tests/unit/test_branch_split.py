@@ -11,7 +11,7 @@ quantization, and below-floor demands flagged for pulsing rather than a tiny ope
 """
 import pytest
 
-from core.branch_split import (
+from src.core.branch_split import (
     REASON_BELOW_FLOOR_PULSING,
     REASON_CAPACITY_BELOW_FLOOR,
     REASON_CAPACITY_CLAMPED,
@@ -26,7 +26,7 @@ from core.branch_split import (
     branch_split_openings,
     branch_split_summary,
 )
-from core.gate_flow import (
+from src.core.gate_flow import (
     build_gate_flow_calibration,
     gate_flow_m3s,
     min_deliverable_flow_m3s,

@@ -11,9 +11,16 @@ python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt          # numpy, pytest, pytest-asyncio, pytest-cov, hypothesis
 pytest -v                                # tests live in tests/unit/test_*.py
 pytest tests/unit/test_gate_flow.py -v   # (P0) the F-01 regression/invariant suite
-python src/main.py                       # dev server (uvicorn src.main:app CANNOT boot: config imports are src-rooted)
+python src/main.py                       # dev server (or PYTHONPATH=. uvicorn src.main:app)
 ```
-Gate before PR: `pytest`.
+Gate before PR: `PYTHONPATH=. pytest -q --cov-fail-under=90` (legacy `tests/run_tests.sh` marker modes are non-authoritative).
+
+## Qualified Package (`munbon_canal.flow`, W2-S1d)
+- Distribution: `munbon-canal-flow==0.1.0` (`pyproject.toml` + `_build/pep517_backend.py`, PEP 420 namespace `munbon_canal`, domain `munbon_canal.flow`, migrations `munbon_canal.flow.migrations`).
+- Canonical source stays in `services/flow-monitoring/src/`; all internal imports are package-relative (zero bare internal imports).
+- `src/config/settings.py`: lazy `get_settings()` for standalone; hermetic 12-key `Settings.from_monolith_config()` (extra-forbidden `BaseModel`, zero env/`.env` reads, Redis DB 3 enforced, `run_startup_ddl=False`, `strict_timescale=True`).
+- `src/runtime.py` (`FlowRuntime`): sole production `DatabaseManager` and `GateRegistry` owner with per-runtime `FlowMetrics` registry (zero import-time global collector registration). `src/app_factory.py` (`create_app`) enforces `isolated_runtime=True` (no global fallback) and sanitized `B-20` error responses.
+- `prediction-engine-v1.json` provenance note: packaged `requirements.txt` remains the standalone manifest input (historical provenance); it does not prove converged monolith dependency versions (tracked separately in converged qualification).
 
 ## Structure (`src/`)
 - `core/` — pure hydraulic/domain logic (**put I/O-free code here so it's unit-testable**): `gate_flow.py` (the SINGLE flow law), `network_topology.py`, `node_id.py`, `config_loader.py`, `demand_aggregation.py`, `conveyance_loss.py`, `canal_capacity.py`, `network_flow_controller.py`. (The live gate registry is `services/gate_registry.py`, feeding the `/gates/config` API; the legacy duplicates — `calibrated_flow_model*.py`, `enhanced_hydraulic_solver.py` — were deleted in Waves 1.6/1.8.)

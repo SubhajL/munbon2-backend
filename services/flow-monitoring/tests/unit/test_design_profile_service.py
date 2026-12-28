@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import ConfigError
-from core.design_profile import DesignProfileError
-from services.design_profile_service import DesignProfileService
+from src.core.config_loader import ConfigError
+from src.core.design_profile import DesignProfileError
+from src.services.design_profile_service import DesignProfileService
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 CONFIG = SERVICE_ROOT / "src" / "config"

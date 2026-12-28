@@ -1,4 +1,4 @@
-from config.settings import Settings
+from src.config.settings import Settings
 
 
 def _base_settings_payload() -> dict[str, str]:

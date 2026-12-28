@@ -3,7 +3,7 @@ Unit tests for core.config_loader — strict, fail-closed loading of the canonic
 configs (Wave 1.1, PROGRAM_REVIEW_2026-07-09 §2.2). Three failure classes must never
 reach the hydraulics: corrupt JSON (bare NaN/Infinity), missing schema, and
 metadata<->content drift. Pure/stdlib; run in isolation:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_config_loader.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_config_loader.py
 """
 import json
 import hashlib
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import (
+from src.core.config_loader import (
     ConfigError,
     file_sha256,
     load_canal_geometry_config,
@@ -739,7 +739,7 @@ def test_calibration_ids_match_network_ids_when_normalized():
     # describe exactly the canonical network's gates — no missing, no extras. The
     # provenance pipeline (PR 2.1) will generate both from one source; until then
     # this test is the drift tripwire.
-    from core.node_id import normalize_gate_id
+    from src.core.node_id import normalize_gate_id
 
     network_gates = load_network_config(NETWORK)["gates"]
     calibration_gates = load_gate_calibrations_config(CALIBRATIONS)["gates"]
@@ -753,7 +753,7 @@ class TestRuntimeWiring:
     'used by all runtime loads') — not just exist beside them."""
 
     def test_load_validated_network_rejects_nan_network(self, tmp_path):
-        from core.network_topology import load_validated_network
+        from src.core.network_topology import load_validated_network
 
         bad = tmp_path / "nan_net.json"
         bad.write_text(
@@ -764,7 +764,7 @@ class TestRuntimeWiring:
             load_validated_network(str(bad))
 
     def test_network_flow_controller_rejects_metadata_drift(self, tmp_path):
-        from core.network_flow_controller import NetworkFlowController
+        from src.core.network_flow_controller import NetworkFlowController
 
         net = _valid_network()
         net["metadata"]["total_gates"] = 40
@@ -772,7 +772,7 @@ class TestRuntimeWiring:
             NetworkFlowController(_write(tmp_path, net))
 
     def test_gate_calibration_loader_fails_closed_on_missing_file(self, tmp_path):
-        from utils.gate_calibration_loader import GateCalibrationLoader
+        from src.utils.gate_calibration_loader import GateCalibrationLoader
 
         with pytest.raises(ConfigError):
             GateCalibrationLoader(str(tmp_path / "missing.json"))
@@ -780,7 +780,7 @@ class TestRuntimeWiring:
     def test_gate_calibration_loader_fails_closed_on_drift(self, tmp_path):
         # The old loader swallowed every error and served generic defaults for all
         # all canonical gates (fail-open); a drifted file must now refuse to load.
-        from utils.gate_calibration_loader import GateCalibrationLoader
+        from src.utils.gate_calibration_loader import GateCalibrationLoader
 
         cal = _valid_calibrations()
         cal["metadata"]["gates_by_calibration_method"]["measured"] = 2
@@ -793,7 +793,7 @@ class TestRuntimeWiring:
         geo = _valid_geometry()
         geo["canal_sections"][0]["from_node"] = "M(5,5)"
         geo["canal_sections"][0]["to_node"] = "M(5,6)"
-        from core.network_flow_controller import NetworkFlowController
+        from src.core.network_flow_controller import NetworkFlowController
 
         with pytest.raises(ValueError, match="not network reaches"):
             NetworkFlowController(
@@ -807,7 +807,7 @@ class TestRuntimeWiring:
         # extraneous one. The loader's per-gate fallback would then fabricate a generic
         # default (confidence 0.6) for the missing gate — a silent number the confidence
         # field exists to prevent. Construction must fail closed on that cross-file drift.
-        from core.network_flow_controller import NetworkFlowController
+        from src.core.network_flow_controller import NetworkFlowController
 
         cal = _valid_calibrations()
         # The network needs M(0,0)+M(0,1); swap the extraneous M(5,5) in for M(0,1),
@@ -822,7 +822,7 @@ class TestRuntimeWiring:
             )
 
     def test_gate_calibration_loader_still_serves_canonical_file(self):
-        from utils.gate_calibration_loader import GateCalibrationLoader
+        from src.utils.gate_calibration_loader import GateCalibrationLoader
 
         loader = GateCalibrationLoader(CALIBRATIONS)
         assert len(loader.calibrations) == 58
@@ -841,7 +841,7 @@ class TestLoadRoutingTopology:
     hand edit, drift, or stale regeneration fails startup."""
 
     def _load_committed(self):
-        from core.config_loader import load_routing_topology
+        from src.core.config_loader import load_routing_topology
 
         return load_routing_topology(
             ROUTING_TOPOLOGY, NETWORK, GEOMETRY_COVERAGE, GEOMETRY
@@ -859,7 +859,7 @@ class TestLoadRoutingTopology:
         return _write(tmp_path, artifact, name="routing.json")
 
     def _load_tampered(self, path):
-        from core.config_loader import load_routing_topology
+        from src.core.config_loader import load_routing_topology
 
         return load_routing_topology(path, NETWORK, GEOMETRY_COVERAGE, GEOMETRY)
 
@@ -892,7 +892,7 @@ class TestLoadRoutingTopology:
             self._load_tampered(path)
 
     def test_rejects_missing_artifact_file(self, tmp_path):
-        from core.config_loader import load_routing_topology
+        from src.core.config_loader import load_routing_topology
 
         with pytest.raises(ConfigError, match="cannot read"):
             load_routing_topology(

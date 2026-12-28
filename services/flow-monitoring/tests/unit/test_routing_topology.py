@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from core.routing_topology import (
+from src.core.routing_topology import (
     RoutingRole,
     RoutingTopology,
     RoutingTopologyError,
@@ -224,7 +224,7 @@ def test_element_ids_are_unique_and_role_prefixed(topology):
 
 
 def test_structural_constructor_rejects_empty_or_mislabeled_elements():
-    from core.routing_topology import (
+    from src.core.routing_topology import (
         RoutingElement,
         RoutingGeometryStatus,
         build_routing_topology,

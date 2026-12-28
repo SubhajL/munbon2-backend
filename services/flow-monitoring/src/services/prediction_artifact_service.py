@@ -12,7 +12,7 @@ import hashlib
 import json
 import zlib
 
-from core.prediction_repository import (
+from ..core.prediction_repository import (
     PredictionArtifactCorrupt,
     PredictionArtifactRecord,
     canonical_json_bytes,
@@ -30,7 +30,7 @@ def _require_canonical(response_bytes: bytes) -> None:
         payload = json.loads(response_bytes.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise PredictionArtifactCorrupt(
-            f"artifact bytes are not valid UTF-8 JSON: {exc}"
+            "artifact bytes are not valid UTF-8 JSON"
         ) from exc
     if canonical_json_bytes(payload) != response_bytes:
         raise PredictionArtifactCorrupt(
@@ -80,7 +80,7 @@ def decode_prediction_artifact(record: PredictionArtifactRecord) -> bytes:
             record.compressed_payload, record.uncompressed_size_bytes
         )
     except zlib.error as exc:
-        raise PredictionArtifactCorrupt(f"artifact zlib stream failed: {exc}") from exc
+        raise PredictionArtifactCorrupt("artifact zlib stream failed") from exc
     if decompressor.unconsumed_tail or not decompressor.eof or (
         decompressor.unused_data
     ):

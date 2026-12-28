@@ -1,61 +1,220 @@
-from typing import List, Dict, Any, Optional
-from datetime import datetime, timedelta
+import asyncio
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 import asyncpg
 import structlog
 
-from config import settings
-from core.metrics import db_operations_total, db_operation_duration_seconds
+from ..config.settings import get_settings
+from ..core.metrics import FlowMetrics, get_default_metrics
+from .dsn import parse_asyncpg_dsn_kwargs
+from .postgres_client import _resolve_pool_bounds
 
 logger = structlog.get_logger()
+
+_NON_MISSING_EXTENSION_TYPES = (
+    PermissionError,
+    TimeoutError,
+    asyncio.TimeoutError,
+    OSError,
+    ConnectionError,
+    asyncpg.InsufficientPrivilegeError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.QueryCanceledError,
+)
+
+
+def _is_missing_timescale_extension_error(exc: Exception, *, operation: str) -> bool:
+    """Narrow standalone compatibility check for missing TimescaleDB extension/function.
+
+    Permission, timeout, connection, and unrelated SQL errors MUST propagate.
+    """
+    if isinstance(exc, _NON_MISSING_EXTENSION_TYPES):
+        return False
+    msg = str(exc).lower()
+    if any(bad in msg for bad in ("permission denied", "timeout", "connection")):
+        return False
+    if operation == "create_extension":
+        if isinstance(exc, (asyncpg.UndefinedFileError, asyncpg.FeatureNotSupportedError)):
+            return "timescaledb" in msg or "extension" in msg
+        if isinstance(exc, asyncpg.PostgresError):
+            return False
+        if type(exc) is Exception:
+            return ("timescaledb" in msg or "extension" in msg) and (
+                "not available" in msg or "does not exist" in msg
+            )
+        return False
+    if operation == "create_hypertable":
+        if isinstance(exc, asyncpg.UndefinedFunctionError):
+            return "create_hypertable" in msg
+        if isinstance(exc, asyncpg.PostgresError):
+            return False
+        if type(exc) is Exception:
+            return "create_hypertable" in msg and (
+                "does not exist" in msg or "not available" in msg
+            )
+        return False
+    return False
 
 
 class TimescaleClient:
     """Async TimescaleDB client for aggregated hydraulic data"""
-    
-    def __init__(self):
-        self.connection_url = settings.timescale_url
+
+    def __init__(
+        self,
+        connection_url: Optional[str] = None,
+        *,
+        min_size: Optional[int] = None,
+        max_size: Optional[int] = None,
+        run_startup_ddl: Optional[bool] = None,
+        strict_timescale: Optional[bool] = None,
+        metrics: Optional[FlowMetrics] = None,
+    ):
+        settings = get_settings() if (
+            connection_url is None
+            or (max_size is None and min_size is None)
+            or run_startup_ddl is None
+            or strict_timescale is None
+        ) else None
+        self.connection_url = (
+            connection_url if connection_url is not None else settings.timescale_url
+        )
+        default_max = settings.ts_pool_max if settings is not None else 20
+        default_min = 5 if (min_size is None and max_size is not None) else (
+            settings.ts_pool_min if settings is not None else 5
+        )
+        self.min_size, self.max_size = _resolve_pool_bounds(
+            min_size,
+            max_size,
+            default_max=default_max,
+            default_min=default_min,
+        )
+        self.run_startup_ddl = (
+            run_startup_ddl if run_startup_ddl is not None else settings.run_startup_ddl
+        )
+        self.strict_timescale = (
+            strict_timescale
+            if strict_timescale is not None
+            else settings.strict_timescale
+        )
+        self._metrics = metrics
         self.pool: Optional[asyncpg.Pool] = None
-    
+
+    def _metrics_obj(self) -> FlowMetrics:
+        return self._metrics if self._metrics is not None else get_default_metrics()
+
     async def connect(self) -> None:
         """Connect to TimescaleDB"""
+        dsn_kwargs = parse_asyncpg_dsn_kwargs(self.connection_url)
+        pool = None
         try:
-            self.pool = await asyncpg.create_pool(
-                self.connection_url,
-                min_size=5,
-                max_size=20,
-                command_timeout=60
+            pool = await asyncpg.create_pool(
+                **dsn_kwargs,
+                min_size=self.min_size,
+                max_size=self.max_size,
+                command_timeout=60,
             )
-            
-            # Create tables if they don't exist
-            await self._create_tables()
-            
-        except Exception as e:
-            logger.error("Failed to connect to TimescaleDB", error=str(e))
+            self.pool = pool
+
+            if self.run_startup_ddl:
+                await self.ensure_timescale_schema(strict_timescale=self.strict_timescale)
+
+        except BaseException as e:
+            if pool is not None:
+                try:
+                    await pool.close()
+                except BaseException as close_err:
+                    logger.error(
+                        "Failed to close TimescaleDB pool during connect rollback",
+                        error_type=type(close_err).__name__,
+                    )
+            self.pool = None
+            logger.error(
+                "Failed to connect to TimescaleDB",
+                error_type=type(e).__name__,
+            )
             raise
-    
+
     async def disconnect(self) -> None:
         """Disconnect from TimescaleDB"""
-        if self.pool:
-            await self.pool.close()
-    
+        pool = self.pool
+        try:
+            if pool is not None:
+                await pool.close()
+        finally:
+            self.pool = None
+
     async def ping(self) -> bool:
         """Check if TimescaleDB is reachable"""
+        if self.pool is None:
+            return False
         try:
             async with self.pool.acquire() as conn:
                 result = await conn.fetchval("SELECT 1")
                 return result == 1
         except Exception as e:
-            logger.error("TimescaleDB ping failed", error=str(e))
+            logger.error("TimescaleDB ping failed", error_type=type(e).__name__)
             return False
-    
-    async def _create_tables(self) -> None:
-        """Create necessary tables and hypertables"""
+
+    async def verify_timescale_capabilities(self) -> Dict[str, bool]:
+        """Read-only probe for TimescaleDB extension and required hypertables."""
+        if self.pool is None:
+            raise RuntimeError("TimescaleDB pool is not initialized")
         async with self.pool.acquire() as conn:
-            # Try to ensure Timescale extension exists (may fail without superuser)
+            ext_present = bool(
+                await conn.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')"
+                )
+            )
+            if not ext_present:
+                return {
+                    "extension": False,
+                    "flow_aggregates_hypertable": False,
+                    "water_balance_hypertable": False,
+                }
+            fa_hypertable = bool(
+                await conn.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM timescaledb_information.hypertables "
+                    "WHERE hypertable_name = $1)",
+                    "flow_aggregates",
+                )
+            )
+            wb_hypertable = bool(
+                await conn.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM timescaledb_information.hypertables "
+                    "WHERE hypertable_name = $1)",
+                    "water_balance",
+                )
+            )
+            return {
+                "extension": True,
+                "flow_aggregates_hypertable": fa_hypertable,
+                "water_balance_hypertable": wb_hypertable,
+            }
+
+    async def ensure_timescale_schema(self, *, strict_timescale: bool = True) -> None:
+        """Provision TimescaleDB tables and hypertables.
+
+        When ``strict_timescale=True`` (qualified monolith default), EVERY error
+        propagates. Standalone compatibility (``strict_timescale=False``) narrows
+        suppression strictly to missing-extension/function errors on extension
+        creation and hypertable conversion.
+        """
+        if self.pool is None:
+            raise RuntimeError("TimescaleDB pool is not initialized")
+        async with self.pool.acquire() as conn:
+            # Ensure Timescale extension exists
             try:
                 await conn.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
             except Exception as e:
-                logger.error("Failed to ensure timescaledb extension", error=str(e))
+                if strict_timescale or not _is_missing_timescale_extension_error(
+                    e, operation="create_extension"
+                ):
+                    raise
+                logger.warning(
+                    "TimescaleDB extension unavailable; continuing in standalone compat mode",
+                    error_type=type(e).__name__,
+                )
+
             # Create flow aggregates table
             await conn.execute('''
                 CREATE TABLE IF NOT EXISTS flow_aggregates (
@@ -71,7 +230,7 @@ class TimescaleClient:
                     PRIMARY KEY (time, location_id, channel_id)
                 )
             ''')
-            
+
             # Convert to hypertable if not already
             try:
                 await conn.execute('''
@@ -83,8 +242,15 @@ class TimescaleClient:
                     )
                 ''')
             except Exception as e:
-                logger.error("Timescale extension not available; skipping hypertable for flow_aggregates", error=str(e))
-            
+                if strict_timescale or not _is_missing_timescale_extension_error(
+                    e, operation="create_hypertable"
+                ):
+                    raise
+                logger.warning(
+                    "Timescale extension not available; skipping hypertable for flow_aggregates",
+                    error_type=type(e).__name__,
+                )
+
             # Create water balance table
             await conn.execute('''
                 CREATE TABLE IF NOT EXISTS water_balance (
@@ -98,7 +264,7 @@ class TimescaleClient:
                     PRIMARY KEY (time, segment_id)
                 )
             ''')
-            
+
             # Convert to hypertable if not already
             try:
                 await conn.execute('''
@@ -110,8 +276,15 @@ class TimescaleClient:
                     )
                 ''')
             except Exception as e:
-                logger.error("Timescale extension not available; skipping hypertable for water_balance", error=str(e))
-            
+                if strict_timescale or not _is_missing_timescale_extension_error(
+                    e, operation="create_hypertable"
+                ):
+                    raise
+                logger.warning(
+                    "Timescale extension not available; skipping hypertable for water_balance",
+                    error_type=type(e).__name__,
+                )
+
             # Create anomalies table
             await conn.execute('''
                 CREATE TABLE IF NOT EXISTS flow_anomalies (
@@ -128,27 +301,32 @@ class TimescaleClient:
                     PRIMARY KEY (time, location_id, anomaly_type)
                 )
             ''')
-            
+
             # Create indexes
             await conn.execute('''
                 CREATE INDEX IF NOT EXISTS idx_flow_aggregates_location_time 
                 ON flow_aggregates (location_id, time DESC)
             ''')
-            
+
             await conn.execute('''
                 CREATE INDEX IF NOT EXISTS idx_water_balance_segment_time 
                 ON water_balance (segment_id, time DESC)
             ''')
-            
+
             await conn.execute('''
                 CREATE INDEX IF NOT EXISTS idx_flow_anomalies_unresolved 
                 ON flow_anomalies (location_id, resolved) 
                 WHERE resolved = FALSE
             ''')
-    
+
+    async def _create_tables(self) -> None:
+        """Legacy helper delegating to ensure_timescale_schema."""
+        await self.ensure_timescale_schema(strict_timescale=self.strict_timescale)
+
     async def insert_flow_aggregate(self, data: Dict[str, Any]) -> None:
         """Insert aggregated flow data"""
-        with db_operation_duration_seconds.labels(operation="insert", database="timescale").time():
+        m = self._metrics_obj()
+        with m.db_operation_duration_seconds.labels(operation="insert", database="timescale").time():
             try:
                 async with self.pool.acquire() as conn:
                     await conn.execute('''
@@ -165,19 +343,19 @@ class TimescaleClient:
                             total_volume = EXCLUDED.total_volume,
                             water_level = EXCLUDED.water_level,
                             quality_score = EXCLUDED.quality_score
-                    ''', 
+                    ''',
                         data['time'], data['location_id'], data.get('channel_id', 'main'),
                         data['avg_flow_rate'], data['max_flow_rate'], data['min_flow_rate'],
                         data['total_volume'], data['water_level'], data.get('quality_score', 1.0)
                     )
-                    
-                db_operations_total.labels(operation="insert", database="timescale", status="success").inc()
-                
+
+                m.db_operations_total.labels(operation="insert", database="timescale", status="success").inc()
+
             except Exception as e:
-                logger.error("Failed to insert flow aggregate", error=str(e))
-                db_operations_total.labels(operation="insert", database="timescale", status="error").inc()
+                logger.error("Failed to insert flow aggregate", error_type=type(e).__name__)
+                m.db_operations_total.labels(operation="insert", database="timescale", status="error").inc()
                 raise
-    
+
     async def get_flow_history(
         self,
         location_id: str,
@@ -186,7 +364,8 @@ class TimescaleClient:
         interval: str = '1 hour'
     ) -> List[Dict[str, Any]]:
         """Get historical flow data with time bucketing"""
-        with db_operation_duration_seconds.labels(operation="query", database="timescale").time():
+        m = self._metrics_obj()
+        with m.db_operation_duration_seconds.labels(operation="query", database="timescale").time():
             try:
                 async with self.pool.acquire() as conn:
                     rows = await conn.fetch('''
@@ -206,20 +385,21 @@ class TimescaleClient:
                         GROUP BY bucket, location_id, channel_id
                         ORDER BY bucket DESC
                     ''', interval, location_id, start_time, end_time)
-                    
+
                     result = [dict(row) for row in rows]
-                    
-                db_operations_total.labels(operation="query", database="timescale", status="success").inc()
+
+                m.db_operations_total.labels(operation="query", database="timescale", status="success").inc()
                 return result
-                
+
             except Exception as e:
-                logger.error("Failed to get flow history", error=str(e))
-                db_operations_total.labels(operation="query", database="timescale", status="error").inc()
+                logger.error("Failed to get flow history", error_type=type(e).__name__)
+                m.db_operations_total.labels(operation="query", database="timescale", status="error").inc()
                 raise
-    
+
     async def insert_water_balance(self, data: Dict[str, Any]) -> None:
         """Insert water balance data"""
-        with db_operation_duration_seconds.labels(operation="insert", database="timescale").time():
+        m = self._metrics_obj()
+        with m.db_operation_duration_seconds.labels(operation="insert", database="timescale").time():
             try:
                 async with self.pool.acquire() as conn:
                     await conn.execute('''
@@ -232,17 +412,18 @@ class TimescaleClient:
                         data['outflow_volume'], data['balance_volume'],
                         data['loss_volume'], data['efficiency_percent']
                     )
-                    
-                db_operations_total.labels(operation="insert", database="timescale", status="success").inc()
-                
+
+                m.db_operations_total.labels(operation="insert", database="timescale", status="success").inc()
+
             except Exception as e:
-                logger.error("Failed to insert water balance", error=str(e))
-                db_operations_total.labels(operation="insert", database="timescale", status="error").inc()
+                logger.error("Failed to insert water balance", error_type=type(e).__name__)
+                m.db_operations_total.labels(operation="insert", database="timescale", status="error").inc()
                 raise
-    
+
     async def record_anomaly(self, anomaly: Dict[str, Any]) -> None:
         """Record a detected anomaly"""
-        with db_operation_duration_seconds.labels(operation="insert", database="timescale").time():
+        m = self._metrics_obj()
+        with m.db_operation_duration_seconds.labels(operation="insert", database="timescale").time():
             try:
                 async with self.pool.acquire() as conn:
                     await conn.execute('''
@@ -255,10 +436,10 @@ class TimescaleClient:
                         anomaly['severity'], anomaly['detected_value'], anomaly['expected_value'],
                         anomaly['deviation'], anomaly.get('description', '')
                     )
-                    
-                db_operations_total.labels(operation="insert", database="timescale", status="success").inc()
-                
+
+                m.db_operations_total.labels(operation="insert", database="timescale", status="success").inc()
+
             except Exception as e:
-                logger.error("Failed to record anomaly", error=str(e))
-                db_operations_total.labels(operation="insert", database="timescale", status="error").inc()
+                logger.error("Failed to record anomaly", error_type=type(e).__name__)
+                m.db_operations_total.labels(operation="insert", database="timescale", status="error").inc()
                 raise

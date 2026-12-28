@@ -3,8 +3,8 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 import structlog
 
-from db import DatabaseManager, TimeSeriesStoreUnavailableError
-from schemas import (
+from ..db import DatabaseManager, TimeSeriesStoreUnavailableError
+from ..schemas import (
     FlowReading,
     FlowReadingCreate,
     FlowHistory,
@@ -105,7 +105,7 @@ class FlowService:
             )
 
         except Exception as e:
-            logger.error("Failed to get flow history", error=str(e))
+            logger.error("Failed to get flow history", error_type=type(e).__name__)
             raise
 
     async def ingest_flow_data(self, readings: List[FlowReadingCreate]) -> int:
@@ -138,7 +138,7 @@ class FlowService:
                         sensor_type=sensor["sensor_type"],
                     )
         except Exception as e:
-            logger.error("Failed to get latest reading", error=str(e))
+            logger.error("Failed to get latest reading", error_type=type(e).__name__)
             raise
 
         raise TimeSeriesStoreUnavailableError(_RETIRED_TIMESERIES_MESSAGE)

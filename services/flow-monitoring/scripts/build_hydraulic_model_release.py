@@ -17,20 +17,20 @@ import sys
 from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SERVICE_ROOT / "src"))
+sys.path.insert(0, str(SERVICE_ROOT))
 
-from core.config_loader import (  # noqa: E402
+from src.core.config_loader import (  # noqa: E402
     file_sha256,
     load_gate_calibrations_config,
     load_routing_topology,
     load_strict_json_object,
 )
-from core.engineering_response_generator import (  # noqa: E402
+from src.core.engineering_response_generator import (  # noqa: E402
     generate_engineering_model_release,
     load_engineering_policy,
     model_release_artifact_payload,
 )
-from core.model_release import SourceArtifact  # noqa: E402
+from src.core.model_release import SourceArtifact  # noqa: E402
 
 DEFAULT_CONFIG_DIR = SERVICE_ROOT / "src" / "config"
 DEFAULT_POLICY = (

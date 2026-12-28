@@ -10,9 +10,9 @@ from dataclasses import dataclass
 import json
 from datetime import datetime
 
-from core.node_id import normalize_node_id
-from gate_hydraulics import GateHydraulics, GateProperties, HydraulicConditions, GateType
-from water_gate_controller_fixed import WaterGateControllerFixed
+from .core.node_id import normalize_node_id
+from .gate_hydraulics import GateHydraulics, GateProperties, HydraulicConditions, GateType
+from .water_gate_controller_fixed import WaterGateControllerFixed
 
 @dataclass
 class ConvergenceResult:

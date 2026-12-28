@@ -5,7 +5,7 @@ fail-closed inverse round-trip (F-01b), grammar-derived spanning trees (F-11b),
 and demand/loss conservation (A1–A3 + B5 seam).
 
 Run isolated from the service root:
-    PYTHONPATH=src pytest --noconftest -o addopts="" tests/unit/test_property_physics.py
+    PYTHONPATH=. pytest --noconftest -o addopts="" tests/unit/test_property_physics.py
 """
 import math
 
@@ -18,15 +18,15 @@ from hypothesis import assume, given, settings, strategies as st
 settings.register_profile("flowmon", database=None, derandomize=True)
 settings.load_profile("flowmon")
 
-from core.demand_aggregation import required_flow_per_reach  # noqa: E402
-from core.gate_flow import (  # noqa: E402
+from src.core.demand_aggregation import required_flow_per_reach  # noqa: E402
+from src.core.gate_flow import (  # noqa: E402
     build_gate_flow_calibration,
     gate_flow_m3s,
     min_deliverable_flow_m3s,
     required_opening_m,
 )
-from core.network_topology import edges_from_names, is_spanning_tree  # noqa: E402
-from core.node_id import format_gate_tuples, normalize_gate_id, parse_gate_id  # noqa: E402
+from src.core.network_topology import edges_from_names, is_spanning_tree  # noqa: E402
+from src.core.node_id import format_gate_tuples, normalize_gate_id, parse_gate_id  # noqa: E402
 
 # Field-plausible calibration/hydraulic ranges: k1 spans the measured Munbon gates
 # (0.78–1.57) with margin; k2 stays negative per the rejected-k2>0 guard (PR #26).

@@ -16,8 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 import migrations.migrate as migrate
-from core.model_release import EvidenceClass
-from core.readiness import (
+from src.core.model_release import EvidenceClass
+from src.core.readiness import (
     ReadinessResult,
     check_flow_readiness,
     evaluate_commandability_approval,
@@ -355,7 +355,7 @@ class TestCheckFlowReadiness:
 class TestHealthLivenessOnly:
     @pytest.mark.asyncio
     async def test_flow_health_is_liveness_only(self):
-        from main import health_check
+        from src.main import health_check
 
         body = await health_check()
         assert body["status"] == "healthy"

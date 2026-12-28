@@ -19,12 +19,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.config_loader import (
+from src.core.config_loader import (
     file_sha256,
     load_gate_calibrations_config,
     load_routing_topology,
 )
-from core.model_release import (
+from src.core.model_release import (
     EvidenceClass,
     HydraulicModelRelease,
     ModelLineage,
@@ -35,24 +35,24 @@ from core.model_release import (
     load_configured_hydraulic_model_release,
     model_release_content_hash,
 )
-from core.network_flow_controller import NetworkFlowController
-from core.reach_response import reach_responses_from_model_release
-from core.routing_topology import (
+from src.core.network_flow_controller import NetworkFlowController
+from src.core.reach_response import reach_responses_from_model_release
+from src.core.routing_topology import (
     RoutingElement,
     RoutingGeometryStatus,
     RoutingRole,
     build_routing_topology,
 )
-from core.prediction_engine import (
+from src.core.prediction_engine import (
     build_prediction_engine_descriptor,
     descriptor_from_build_digest,
 )
-from core.prediction_repository import (
+from src.core.prediction_repository import (
     InMemoryPredictionRepository,
     PredictionRunRecord,
     prediction_run_id_for,
 )
-from services.control_prediction_service import (
+from src.services.control_prediction_service import (
     ControlPredictionService,
     build_withdrawal_structure_max_flow_map,
 )
@@ -92,8 +92,9 @@ VIOLATION_KINDS = {
 
 
 def _load_control():
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_control_prediction_api_under_test",
+        "src.api._flowmon_control_prediction_api_under_test",
         str(CONTROL_PY),
     )
     module = importlib.util.module_from_spec(spec)
@@ -833,14 +834,14 @@ class TestPredictionPersistence:
 def _normalized_payload(request: dict) -> dict:
     """THE normalization the route hashes: the validated request re-serialized
     in JSON mode — pinned here so identity can never silently drift."""
-    from schemas.control import ControlPredictionRequest
+    from src.schemas.control import ControlPredictionRequest
 
     return ControlPredictionRequest.model_validate(request).model_dump(mode="json")
 
 
 def _record_for(payload: dict) -> PredictionRunRecord:
-    from core.prediction_repository import canonical_json_bytes
-    from services.prediction_artifact_service import encode_prediction_artifact
+    from src.core.prediction_repository import canonical_json_bytes
+    from src.services.prediction_artifact_service import encode_prediction_artifact
 
     body = json.loads(
         canonical_json_bytes({"seeded": True, "for": payload["starts_at"]})
@@ -1170,9 +1171,9 @@ class TestPredictionIdentityV2:
         assert response.headers["X-Prediction-Identity-Version"] == "2"
 
     def test_legacy_v1_run_replays_in_accept_mode(self, real_setup):
-        from schemas.control import ControlPredictionRequest
-        from core.prediction_repository import canonical_json_bytes
-        from services.prediction_artifact_service import (
+        from src.schemas.control import ControlPredictionRequest
+        from src.core.prediction_repository import canonical_json_bytes
+        from src.services.prediction_artifact_service import (
             encode_prediction_artifact,
             summarize_prediction_members,
         )
@@ -1228,8 +1229,8 @@ class TestEngineDescriptorDriftFailsClosed:
     otherwise the server advertises engine A while running engine B."""
 
     def test_load_descriptor_returns_none_on_source_drift(self, tmp_path, monkeypatch):
-        import main
-        from core.prediction_engine import PredictionEngineError
+        from src import main
+        from src.core.prediction_engine import PredictionEngineError
 
         path = tmp_path / "engine.json"
         path.write_text(json.dumps(ENGINE_DESCRIPTOR))
@@ -1267,7 +1268,7 @@ class TestEngineDescriptorDriftFailsClosed:
         )
 
     def test_missing_committed_descriptor_returns_none(self, tmp_path):
-        import main
+        from src import main
 
         assert (
             main._load_prediction_engine_descriptor(
@@ -1277,9 +1278,9 @@ class TestEngineDescriptorDriftFailsClosed:
         )
 
     def test_drift_none_fails_snapshot_and_fresh_but_replays_v1(self, real_setup):
-        from schemas.control import ControlPredictionRequest
-        from core.prediction_repository import canonical_json_bytes
-        from services.prediction_artifact_service import (
+        from src.schemas.control import ControlPredictionRequest
+        from src.core.prediction_repository import canonical_json_bytes
+        from src.services.prediction_artifact_service import (
             encode_prediction_artifact,
             summarize_prediction_members,
         )

@@ -11,13 +11,14 @@ from typing import Dict, Optional, Tuple
 from dataclasses import dataclass
 import logging
 
-from core.config_loader import is_positive_finite, load_gate_calibrations_config
-from core.gate_flow import (
+from ..core.config_loader import is_positive_finite, load_gate_calibrations_config
+from ..core.gate_flow import (
     GateFlowCalibration,
     binding_flow_capacity,
     build_gate_flow_calibration,
 )
-from core.node_id import normalize_gate_id
+from ..core.node_id import normalize_gate_id
+from ..core.resources import flow_config_path
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +51,7 @@ class GateCalibrationLoader:
     def __init__(self, calibration_file: Optional[str] = None):
         """Initialize with calibration file path"""
         if calibration_file is None:
-            # Default path
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            calibration_file = os.path.join(
-                base_dir, "config", "gate_calibrations.json"
-            )
+            calibration_file = str(flow_config_path("gate_calibrations.json"))
 
         self.calibration_file = calibration_file
         self.calibrations = {}

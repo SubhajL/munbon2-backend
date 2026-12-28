@@ -17,7 +17,7 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from core.demand_contract import ensure_aware_utc
+from ..core.demand_contract import ensure_aware_utc
 
 
 def _aware_utc(value: datetime) -> datetime:

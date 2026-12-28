@@ -9,9 +9,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from core.commandability_approval import commandability_approval_content_hash
-from core.demand_contract import content_hash
-from core.model_release import (
+from src.core.commandability_approval import commandability_approval_content_hash
+from src.core.demand_contract import content_hash
+from src.core.model_release import (
     EvidenceClass,
     HydraulicModelRelease,
     ModelLineage,
@@ -22,12 +22,12 @@ from core.model_release import (
     UnavailableReach,
     model_release_content_hash,
 )
-from core.config_loader import load_routing_topology
-from core.network_flow_controller import NetworkFlowController
-from core.prediction_engine import build_prediction_engine_descriptor
-from core.reach_response import reach_responses_from_model_release
-from schemas.control import ModelSnapshotResponse
-from services.control_prediction_service import ControlPredictionService
+from src.core.config_loader import load_routing_topology
+from src.core.network_flow_controller import NetworkFlowController
+from src.core.prediction_engine import build_prediction_engine_descriptor
+from src.core.reach_response import reach_responses_from_model_release
+from src.schemas.control import ModelSnapshotResponse
+from src.services.control_prediction_service import ControlPredictionService
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 NETWORK = str(SERVICE_ROOT / "src" / "config" / "network.json")
@@ -42,8 +42,9 @@ TOPOLOGY = load_routing_topology(ROUTING_TOPOLOGY, NETWORK, GEOMETRY_COVERAGE, G
 
 
 def _load_control():
+    import src.api  # noqa: F401
     spec = importlib.util.spec_from_file_location(
-        "flowmon_model_snapshot_api_under_test",
+        "src.api._flowmon_model_snapshot_api_under_test",
         str(CONTROL_PY),
     )
     module = importlib.util.module_from_spec(spec)
@@ -170,7 +171,7 @@ def _approval(
 
 
 def _withdrawal_capacity() -> tuple:
-    from core.routing_topology import RoutingRole
+    from src.core.routing_topology import RoutingRole
 
     return tuple(
         sorted(
@@ -182,7 +183,7 @@ def _withdrawal_capacity() -> tuple:
 
 
 def _config_sha256(controller: NetworkFlowController) -> dict:
-    from core.config_loader import file_sha256
+    from src.core.config_loader import file_sha256
 
     return {
         **controller.config_sha256,

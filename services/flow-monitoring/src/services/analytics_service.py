@@ -4,8 +4,8 @@ from typing import List, Optional, Tuple
 from uuid import UUID
 from datetime import datetime
 
-from schemas import EfficiencyMetrics, FlowAnomaly
-from db import DatabaseManager
+from ..schemas import EfficiencyMetrics, FlowAnomaly
+from ..db import DatabaseManager
 
 
 class AnalyticsService:

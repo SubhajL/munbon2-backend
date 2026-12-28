@@ -704,7 +704,7 @@ def validate_routing_topology_artifact(
     with truthful root/summary/lineage — shared by startup loading (against
     the re-derived topology) and the offline CLI (against the case topology).
     """
-    from core.routing_topology import ROOT, routing_topology_payload
+    from .routing_topology import ROOT, routing_topology_payload
 
     expected_keys = {
         "metadata",
@@ -816,7 +816,7 @@ def load_routing_topology(
     truth. Any element, schema, root, summary, lineage, or hash disagreement
     with the in-process derivation is drift and fails startup.
     """
-    from core.routing_topology import (
+    from .routing_topology import (
         RoutingTopologyError,
         derive_routing_topology,
     )

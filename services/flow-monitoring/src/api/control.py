@@ -26,7 +26,7 @@ from fastapi import Path as FastApiPath
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
-from core.demand_contract import (
+from ..core.demand_contract import (
     MAX_CLOCK_SKEW,
     DemandContractError,
     demand_flow_at,
@@ -38,7 +38,7 @@ from core.demand_contract import (
     validate_period_bounds,
     validate_timezone_name,
 )
-from core.demand_store import (
+from ..core.demand_store import (
     DemandStoreError,
     DemandStoreUnavailable,
     DuplicateIdempotencyKey,
@@ -46,24 +46,24 @@ from core.demand_store import (
     semantic_content_hash,
     VersionConflict,
 )
-from core.design_profile import DesignProfileError
-from core.model_release import HydraulicModelRelease
-from core.model_snapshot import ModelSnapshotError
-from core.network_transient import (
+from ..core.design_profile import DesignProfileError
+from ..core.model_release import HydraulicModelRelease
+from ..core.model_snapshot import ModelSnapshotError
+from ..core.network_transient import (
     BranchAllocation,
     GateFlowEvent,
     OperatorWithdrawalEvent,
     SectionRequirement,
 )
-from core.branch_split import branch_split_summary
-from core.network_flow_controller import (
+from ..core.branch_split import branch_split_summary
+from ..core.network_flow_controller import (
     LevelReading,
     NetworkFlowController,
 )
-from core.network_topology import NetworkTopologyError
-from core.node_id import NodeIdError, normalize_gate_id, normalize_node_id
-from core.prediction_engine import engine_identity_fields
-from core.prediction_repository import (
+from ..core.network_topology import NetworkTopologyError
+from ..core.node_id import NodeIdError, normalize_gate_id, normalize_node_id
+from ..core.prediction_engine import engine_identity_fields
+from ..core.prediction_repository import (
     PREDICTION_RUN_IDENTITY_VERSION,
     PREDICTION_RUN_IDENTITY_VERSION_V2,
     PredictionArtifactCorrupt,
@@ -73,7 +73,7 @@ from core.prediction_repository import (
     canonical_json_bytes,
     prediction_run_id_for,
 )
-from schemas.control import (
+from ..schemas.control import (
     ControlConfigSha256,
     ControlPredictionRequest,
     ControlPredictionResponse,
@@ -109,7 +109,7 @@ from schemas.control import (
     WithdrawalCapacityUnavailableViolationOut,
     WithdrawalShortfallViolationOut,
 )
-from schemas.demand import (
+from ..schemas.demand import (
     CurrentRecordsResponse,
     DemandRecord,
     DemandSubmissionRequest,
@@ -117,15 +117,15 @@ from schemas.demand import (
     RecordResult,
     StoredRecordEnvelope,
 )
-from services.design_profile_service import DesignProfileService
-from services.control_prediction_service import (
+from ..services.design_profile_service import DesignProfileService
+from ..services.control_prediction_service import (
     ControlPredictionService,
     PredictionEngineIdentityError,
     PredictionLineageConflictError,
     PredictionModelUnavailableError,
     normalize_prediction_request_identity_v2,
 )
-from services.prediction_artifact_service import (
+from ..services.prediction_artifact_service import (
     decode_prediction_artifact,
     encode_prediction_artifact,
     summarize_prediction_members,
@@ -142,14 +142,36 @@ demand_store = (
 )
 
 
-def get_flow_controller() -> NetworkFlowController:
+def get_flow_controller(request: Request = None) -> NetworkFlowController:
     """Dependency: the loaded controller, or 503 if the service has not initialized it."""
+    if request is not None and getattr(request.app.state, "isolated_runtime", False):
+        state_controller = getattr(request.app.state, "flow_controller", None)
+        if state_controller is None:
+            raise HTTPException(status_code=503, detail="Flow controller not initialized")
+        return state_controller
+    if request is not None:
+        state_controller = getattr(request.app.state, "flow_controller", None)
+        if state_controller is not None:
+            return state_controller
     if flow_controller is None:
         raise HTTPException(status_code=503, detail="Flow controller not initialized")
     return flow_controller
 
 
-def get_design_profile_service() -> DesignProfileService:
+def get_design_profile_service(
+    request: Request = None,
+) -> DesignProfileService:
+    if request is not None and getattr(request.app.state, "isolated_runtime", False):
+        state_service = getattr(request.app.state, "design_profile_service", None)
+        if state_service is None:
+            raise HTTPException(
+                status_code=503, detail="Design profile service not initialized"
+            )
+        return state_service
+    if request is not None:
+        state_service = getattr(request.app.state, "design_profile_service", None)
+        if state_service is not None:
+            return state_service
     if design_profile_service is None:
         raise HTTPException(
             status_code=503, detail="Design profile service not initialized"
@@ -157,8 +179,17 @@ def get_design_profile_service() -> DesignProfileService:
     return design_profile_service
 
 
-def get_demand_store():
+def get_demand_store(request: Request = None):
     """Dependency: the versioned contract store, or 503 until lifespan wires it."""
+    if request is not None and getattr(request.app.state, "isolated_runtime", False):
+        state_store = getattr(request.app.state, "demand_store", None)
+        if state_store is None:
+            raise HTTPException(status_code=503, detail="Demand store not initialized")
+        return state_store
+    if request is not None:
+        state_store = getattr(request.app.state, "demand_store", None)
+        if state_store is not None:
+            return state_store
     if demand_store is None:
         raise HTTPException(status_code=503, detail="Demand store not initialized")
     return demand_store
@@ -958,9 +989,13 @@ def _validated_stored_bytes(stored, expected_run_id: str) -> bytes:
     try:
         parsed = ControlPredictionResponse.model_validate(payload)
     except ValidationError as exc:
+        logger.error(
+            "Stored prediction artifact failed schema validation",
+            error_type=type(exc).__name__,
+        )
         raise PredictionArtifactCorrupt(
-            f"stored artifact is not a valid prediction response: {exc}"
-        ) from exc
+            "stored artifact is not a valid prediction response"
+        ) from None
     if parsed.prediction_run_id != expected_run_id:
         raise PredictionArtifactCorrupt(
             "stored artifact's embedded run id does not match its header"
@@ -1144,9 +1179,10 @@ async def control_predictions(
     try:
         normalized_request = request.model_dump(mode="json")
     except (ValueError, UnicodeEncodeError) as exc:
+        logger.error("Request canonical serialization failed", error_type=type(exc).__name__)
         raise HTTPException(
             status_code=400,
-            detail=f"request is not canonically serializable: {exc}",
+            detail="request is not canonically serializable",
         ) from exc
 
     v2_payload: dict | None = None
@@ -1217,17 +1253,26 @@ async def control_predictions(
     except PredictionRunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PredictionArtifactCorrupt as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.error("Stored prediction artifact corrupt", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="stored prediction artifact is corrupt",
+        ) from None
     except PredictionStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.error("Prediction store unavailable", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Prediction store is unavailable",
+        ) from None
     except PredictionEngineIdentityError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         # e.g. a non-finite float escaping the engine into canonical
         # serialization — a server-side fault, never a silent 500.
+        logger.error("Prediction result serialization failed", error_type=type(exc).__name__)
         raise HTTPException(
             status_code=503,
-            detail=f"prediction result is not canonically serializable: {exc}",
+            detail="prediction result is not canonically serializable",
         ) from exc
 
 
@@ -1251,6 +1296,14 @@ async def get_control_prediction(
             )
         return await _serve_stored_prediction(stored, prediction_run_id)
     except (PredictionArtifactCorrupt, PredictionRunConflict) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.error("Stored prediction replay rejected", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="stored prediction artifact is corrupt",
+        ) from None
     except PredictionStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.error("Prediction store unavailable", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Prediction store is unavailable",
+        ) from None

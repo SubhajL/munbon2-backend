@@ -10,13 +10,13 @@ import zlib
 
 import pytest
 
-from core.prediction_repository import (
+from src.core.prediction_repository import (
     PredictionArtifactCorrupt,
     PredictionArtifactRecord,
     canonical_json_bytes,
     prediction_run_id_for,
 )
-from services.prediction_artifact_service import (
+from src.services.prediction_artifact_service import (
     decode_prediction_artifact,
     encode_prediction_artifact,
     summarize_prediction_members,

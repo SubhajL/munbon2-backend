@@ -5,7 +5,7 @@ Correctly calculates water depth based on flow rate
 """
 
 import numpy as np
-from water_gate_controller_integrated import WaterGateControllerIntegrated, CanalSection
+from .water_gate_controller_integrated import WaterGateControllerIntegrated, CanalSection
 
 class WaterGateControllerFixed(WaterGateControllerIntegrated):
     """Enhanced controller with correct hydraulic calculations"""

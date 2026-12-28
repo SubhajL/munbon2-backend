@@ -32,12 +32,12 @@ from pathlib import Path
 
 import pytest
 
-from core.config_loader import (
+from src.core.config_loader import (
     load_canal_geometry_config,
     load_network_config,
 )
-from core.conveyance_loss import parse_chainage_m, sections_by_edge_from_geometry
-from core.network_topology import edges_from_names
+from src.core.conveyance_loss import parse_chainage_m, sections_by_edge_from_geometry
+from src.core.network_topology import edges_from_names
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = SERVICE_ROOT.parents[1]
@@ -703,7 +703,7 @@ class TestRealWorkbookGeneration:
         }
 
     def test_all_generated_gate_ids_are_compact_and_collision_free(self, artifacts):
-        from core.node_id import normalize_gate_id
+        from src.core.node_id import normalize_gate_id
 
         for artifact_name in ("network", "gate_calibrations"):
             gate_ids = list(artifacts[artifact_name]["gates"])
@@ -1040,7 +1040,7 @@ class TestRegenerationLock:
         assert (CONFIG_DIR / filename).read_bytes() == expected
 
     def test_routing_topology_artifact_matches_core_derivation(self, artifacts):
-        from core.routing_topology import derive_routing_topology
+        from src.core.routing_topology import derive_routing_topology
 
         derived = derive_routing_topology(
             artifacts["network"],

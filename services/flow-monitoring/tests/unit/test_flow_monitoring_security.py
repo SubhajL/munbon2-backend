@@ -14,8 +14,8 @@ _UNSET = object()
 
 @pytest.fixture()
 def flow_app(monkeypatch):
-    import main
-    from api import control as control_api
+    from src import main
+    from src.api import control as control_api
 
     prev_auth = getattr(main.app.state, "flow_monitoring_internal_auth", _UNSET)
     prev_dbm = getattr(main.app.state, "db_manager", _UNSET)
@@ -42,7 +42,7 @@ class TestRouteInventoryAndAuthPerimeter:
     def test_only_health_and_ready_are_public_and_all_49_api_routes_are_protected(
         self, flow_app
     ):
-        from api.auth import require_flow_internal_auth
+        from src.api.auth import require_flow_internal_auth
 
         api_routes: list[APIRoute] = []
         public_paths: set[str] = set()
@@ -65,7 +65,7 @@ class TestRouteInventoryAndAuthPerimeter:
         assert len(api_routes) == 49
 
     def test_unconfigured_auth_returns_503_with_no_store(self, flow_app, monkeypatch):
-        import main
+        from src import main
 
         monkeypatch.setattr(main.settings, "flow_monitoring_internal_auth", None)
         flow_app.state.flow_monitoring_internal_auth = None
@@ -89,7 +89,7 @@ class TestRouteInventoryAndAuthPerimeter:
             assert resp.headers.get("cache-control") == "no-store"
 
     def test_whitespace_auth_fails_closed_with_503(self, flow_app, monkeypatch):
-        import main
+        from src import main
 
         monkeypatch.setattr(main.settings, "flow_monitoring_internal_auth", "   ")
         flow_app.state.flow_monitoring_internal_auth = "   "
@@ -107,7 +107,7 @@ class TestRouteInventoryAndAuthPerimeter:
     ):
         from pydantic import SecretStr
 
-        import main
+        from src import main
 
         expected_val = "s4-internal-auth-value"
         monkeypatch.setattr(
@@ -131,7 +131,7 @@ class TestRouteInventoryAndAuthPerimeter:
 
         from fastapi import HTTPException, Response
         from starlette.requests import Request
-        from api.auth import require_flow_internal_auth
+        from src.api.auth import require_flow_internal_auth
 
         scope = {
             "type": "http",
@@ -148,8 +148,8 @@ class TestRouteInventoryAndAuthPerimeter:
     def test_valid_header_allows_api_root_and_metrics_with_no_store(
         self, flow_app, monkeypatch
     ):
-        from core.demand_store import InMemoryDemandStore
-        from api import control as control_api
+        from src.core.demand_store import InMemoryDemandStore
+        from src.api import control as control_api
 
         expected_val = "s4-internal-auth-value"
         flow_app.state.flow_monitoring_internal_auth = expected_val
@@ -198,12 +198,12 @@ class TestDocsAndCorsHardening:
         ],
     )
     def test_docs_urls_enabled_only_in_development(self, environment, expected):
-        import main
+        from src import main
 
         assert main._docs_urls(environment) == expected
 
     def test_cors_defaults_empty_and_rejects_wildcard_or_null(self, monkeypatch):
-        from config.settings import Settings
+        from src.config.settings import Settings
 
         monkeypatch.setenv(
             "POSTGRES_URL",
@@ -230,15 +230,27 @@ class TestDocsAndCorsHardening:
 
 class TestLifespanDbManagerAndRetiredTimeseries:
     def test_only_main_constructs_database_manager_in_src(self):
+        import ast
+
         src_root = Path(__file__).resolve().parents[2] / "src"
         callers = []
-        for path in src_root.rglob("*.py"):
+        ast_call_count = 0
+        for path in sorted(src_root.rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8")
             if "DatabaseManager(" in text:
                 callers.append(path.relative_to(src_root).as_posix())
-        assert callers == ["main.py"]
+            tree = ast.parse(text, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    if (isinstance(func, ast.Name) and func.id == "DatabaseManager") or (
+                        isinstance(func, ast.Attribute) and func.attr == "DatabaseManager"
+                    ):
+                        ast_call_count += 1
+        assert callers == ["runtime.py"]
+        assert ast_call_count == 1
 
     def test_api_routers_return_503_when_db_manager_unset_and_use_injected_instance(
         self, flow_app
@@ -266,7 +278,7 @@ class TestLifespanDbManagerAndRetiredTimeseries:
     def test_retired_timeseries_store_returns_503_without_leaking_internal_error(
         self, flow_app
     ):
-        from db.connections import DatabaseManager
+        from src.db.connections import DatabaseManager
 
         expected_val = "s4-internal-auth-value"
         flow_app.state.flow_monitoring_internal_auth = expected_val
