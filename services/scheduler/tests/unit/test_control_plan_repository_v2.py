@@ -14,12 +14,12 @@ from functools import partial
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from core.control_plan import control_plan_draft_hash
-from repositories.control_plan_projection_repository import build_summary_query
-from repositories.control_plan_repository import (
+from src.core.control_plan import control_plan_draft_hash
+from src.repositories.control_plan_projection_repository import build_summary_query
+from src.repositories.control_plan_repository import (
     DraftStoreCorruptError,
     build_draft_hash_document,
     build_provenance_reference_document,
@@ -27,8 +27,8 @@ from repositories.control_plan_repository import (
     provenance_reference_sha256,
     verify_stored_draft,
 )
-from schemas.control_plan import ControlPlanListFilters, DraftControlPlanRequest
-from services.control_plan_service import ControlPlanDraftService
+from src.schemas.control_plan import ControlPlanListFilters, DraftControlPlanRequest
+from src.services.control_plan_service import ControlPlanDraftService
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeRepository,

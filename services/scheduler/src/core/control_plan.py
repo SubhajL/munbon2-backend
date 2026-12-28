@@ -14,7 +14,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Collection, Mapping, Sequence
 
-from algorithms.hydraulic_schedule_optimizer import (
+from ..algorithms.hydraulic_schedule_optimizer import (
     DeliveryObligation,
     GateEventKind,
     GatePlanEvent,

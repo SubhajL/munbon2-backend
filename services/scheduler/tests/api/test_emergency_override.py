@@ -1,10 +1,10 @@
 from typing import Dict
 from fastapi.testclient import TestClient
-from core.deps import get_current_user
-from core.database import get_db
-from core.deps import get_db as deps_get_db
-from main import app
-import main as _main
+from src.core.deps import get_current_user
+from src.core.database import get_db
+from src.core.deps import get_db as deps_get_db
+from src.main import app
+import src.main as _main
 
 
 async def _db_stub():

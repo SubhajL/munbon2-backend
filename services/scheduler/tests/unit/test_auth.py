@@ -9,7 +9,7 @@ import hashlib
 
 import pytest
 
-from core.auth import (
+from src.core.auth import (
     ClaimPolicy,
     InvalidClaimsError,
     build_authorization_evidence,
@@ -18,7 +18,7 @@ from core.auth import (
     token_revocation_key,
     validate_access_token_claims,
 )
-from core.config import Settings
+from src.core.config import Settings
 
 _STRONG_SECRET = "prod-grade-jwt-secret-with-enough-entropy-32b"
 
@@ -356,7 +356,7 @@ class TestIsTrustedAuthorizationEvidence:
         return base
 
     def test_complete_strict_evidence_is_trusted(self):
-        from core.auth import is_trusted_authorization_evidence
+        from src.core.auth import is_trusted_authorization_evidence
 
         assert is_trusted_authorization_evidence(self._evidence()) is True
 
@@ -375,11 +375,11 @@ class TestIsTrustedAuthorizationEvidence:
         ],
     )
     def test_incomplete_or_weak_evidence_is_untrusted(self, overrides):
-        from core.auth import is_trusted_authorization_evidence
+        from src.core.auth import is_trusted_authorization_evidence
 
         assert is_trusted_authorization_evidence(self._evidence(**overrides)) is False
 
     def test_non_mapping_is_untrusted(self):
-        from core.auth import is_trusted_authorization_evidence
+        from src.core.auth import is_trusted_authorization_evidence
 
         assert is_trusted_authorization_evidence(None) is False

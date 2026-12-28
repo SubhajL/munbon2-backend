@@ -34,16 +34,16 @@ from pydantic import ValidationError
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import is_trusted_shadow_approval
-from core.control_plan_cursor import (
+from ..core.auth import is_trusted_shadow_approval
+from ..core.control_plan_cursor import (
     decode_plan_cursor,
     encode_plan_cursor,
 )
-from core.control_plan_lifecycle import (
+from ..core.control_plan_lifecycle import (
     LifecycleHistoryCorruptError,
     derive_control_plan_state,
 )
-from core.open_loop_execution import (
+from ..core.open_loop_execution import (
     EXECUTION_HELD,
     EXECUTION_RESUMED,
     INTENT_CLAIMED,
@@ -51,7 +51,7 @@ from core.open_loop_execution import (
     derive_intent_execution_state,
     is_plan_held,
 )
-from core.predicted_delivery_ledger import (
+from ..core.predicted_delivery_ledger import (
     GateEvent,
     LedgerEntry,
     LedgerProjectionError,
@@ -60,7 +60,7 @@ from core.predicted_delivery_ledger import (
     predicted_delivery_ledger_sha256,
     verify_ledger_entry_columns,
 )
-from models.control_plan import (
+from ..models.control_plan import (
     ControlCommandExecutionEvent,
     ControlCommandOutboxRow,
     ControlCommandValidationReceipt,
@@ -72,7 +72,7 @@ from models.control_plan import (
     GatePlanEventRow,
     SectionDeliveryLedgerEntry,
 )
-from schemas.control_plan import (
+from ..schemas.control_plan import (
     PROJECTION_SCHEMA_VERSION,
     ControlPlanExecutionStateResponse,
     ControlPlanIntentTimelineResponse,
@@ -306,7 +306,7 @@ def _parse_projection_json(text: str):
         return json.loads(text)
     except ValueError as error:
         raise ProjectionCorruptError(
-            f"a stored control-plan document is corrupt: {error}"
+            "a stored control-plan document is corrupt"
         ) from error
 
 
@@ -328,7 +328,7 @@ def _model_or_corrupt(build):
         return build()
     except (ValidationError, TypeError, KeyError) as error:
         raise ProjectionCorruptError(
-            f"a stored control-plan document has an invalid shape: {error}"
+            "a stored control-plan document has an invalid shape"
         ) from error
 
 

@@ -18,8 +18,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 from uuid import UUID, uuid4
 
-from core.auth import is_trusted_authorization_evidence
-from core.authority_grant import (
+from ..core.auth import is_trusted_authorization_evidence
+from ..core.authority_grant import (
     AUTHORITY_GRANT_SCHEMA_VERSION,
     EVENT_GRANTED,
     EVENT_RENEWED,
@@ -42,11 +42,11 @@ from core.authority_grant import (
     verify_command_intent_row,
     verify_execution_authority,
 )
-from core.canonical_json import canonicalize, sha256_hex
-from core.config import settings
-from core.control_plan_lifecycle import derive_control_plan_state
-from core.logger import get_logger
-from repositories.control_plan_repository import (
+from ..core.canonical_json import canonicalize, sha256_hex
+from ..core.config import get_settings
+from ..core.control_plan_lifecycle import derive_control_plan_state
+from ..core.logger import get_logger
+from ..repositories.control_plan_repository import (
     AuthorityEvidenceStoreCorruptError,
     AuthorityGrantEventRow,
     AuthorityGrantRow,
@@ -111,6 +111,7 @@ class AuthorityGrantService:
         *,
         snapshot,
         lease_hours: Optional[int] = None,
+        authorization_policy_version: Optional[str] = None,
         clock: Optional[Callable[[], datetime]] = None,
     ):
         self._repository = repository
@@ -118,7 +119,12 @@ class AuthorityGrantService:
         self._lease_hours = (
             lease_hours
             if lease_hours is not None
-            else settings.control_authority_lease_hours
+            else get_settings().control_authority_lease_hours
+        )
+        self._authorization_policy_version = (
+            authorization_policy_version
+            if authorization_policy_version is not None
+            else get_settings().control_plan_authorization_policy_version
         )
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
@@ -164,9 +170,8 @@ class AuthorityGrantService:
                 "the authorization evidence subject does not match the actor",
             )
 
-    @staticmethod
     def _require_trusted_actor(
-        authorization_evidence: Mapping, actor_subject: str
+        self, authorization_evidence: Mapping, actor_subject: str
     ) -> None:
         AuthorityGrantService._require_actor_identity(
             authorization_evidence, actor_subject
@@ -174,7 +179,7 @@ class AuthorityGrantService:
         if (
             not is_trusted_authorization_evidence(authorization_evidence)
             or authorization_evidence.get("authorization_policy_version")
-            != settings.control_plan_authorization_policy_version
+            != self._authorization_policy_version
         ):
             raise AuthorityEvidenceError(
                 "evidence_incomplete",

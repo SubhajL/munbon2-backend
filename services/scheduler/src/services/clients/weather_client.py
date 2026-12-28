@@ -5,14 +5,14 @@ Integrates with weather service to get historical data and forecasts
 for applying weather-based adjustments to irrigation schedules.
 """
 
-from typing import Dict, List, Any, Optional
+from typing import Any, Dict, List, Optional
 from datetime import date, datetime, timedelta
-import os
 
 import httpx
 
-from services.clients.base_client import BaseClient
-from core.logger import get_logger
+from ...core.config import Settings, get_settings
+from ...core.logger import get_logger
+from .base_client import BaseClient
 
 
 logger = get_logger(__name__)
@@ -20,10 +20,20 @@ logger = get_logger(__name__)
 
 class WeatherClient(BaseClient):
     """Client for weather service integration"""
-    
-    def __init__(self):
-        base_url = os.getenv("WEATHER_SERVICE_URL", "http://localhost:3004")
-        super().__init__(base_url, "weather")
+
+    def __init__(
+        self,
+        *,
+        settings: Optional[Settings] = None,
+        client: Optional[httpx.AsyncClient] = None,
+    ):
+        active_settings = settings or get_settings()
+        super().__init__(
+            active_settings.weather_service_url,
+            "weather",
+            client=client,
+            settings=active_settings,
+        )
         self.logger = logger
     
     async def get_zone_weather(self, zone_id: str, date: date) -> Dict[str, Any]:
@@ -39,19 +49,18 @@ class WeatherClient(BaseClient):
             - evapotranspiration_mm: ET for the day
         """
         try:
-            response = await self.client.get(
-                f"{self.base_url}/api/v1/weather/zone/{zone_id}",
-                params={"date": date.isoformat()}
+            return await self._make_request(
+                "GET",
+                f"/api/v1/weather/zone/{zone_id}",
+                params={"date": date.isoformat()},
             )
-            response.raise_for_status()
-            return response.json()
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 404:
-                logger.warning(f"No weather data for zone {zone_id} on {date}")
+                logger.warning("No weather data for zone {} on {}", zone_id, date)
                 return self._get_default_weather(zone_id, date)
             raise
         except Exception as e:
-            logger.error(f"Failed to get weather data: {str(e)}")
+            logger.error("Failed to get weather data: {}", type(e).__name__)
             return self._get_default_weather(zone_id, date)
     
     async def get_zone_weather_range(
@@ -62,18 +71,16 @@ class WeatherClient(BaseClient):
     ) -> List[Dict[str, Any]]:
         """Get weather data for a date range"""
         try:
-            response = await self.client.get(
-                f"{self.base_url}/api/v1/weather/zone/{zone_id}/range",
+            return await self._make_request(
+                "GET",
+                f"/api/v1/weather/zone/{zone_id}/range",
                 params={
                     "start_date": start_date.isoformat(),
-                    "end_date": end_date.isoformat()
-                }
+                    "end_date": end_date.isoformat(),
+                },
             )
-            response.raise_for_status()
-            return response.json()
         except Exception as e:
-            logger.error(f"Failed to get weather range: {str(e)}")
-            # Return daily defaults
+            logger.error("Failed to get weather range: {}", type(e).__name__)
             days = (end_date - start_date).days + 1
             return [
                 self._get_default_weather(zone_id, start_date + timedelta(days=i))
@@ -87,18 +94,17 @@ class WeatherClient(BaseClient):
     ) -> Dict[str, Any]:
         """Get weather forecast for a zone"""
         try:
-            response = await self.client.get(
-                f"{self.base_url}/api/v1/weather/forecast/{zone_id}",
-                params={"days": days}
+            return await self._make_request(
+                "GET",
+                f"/api/v1/weather/forecast/{zone_id}",
+                params={"days": days},
             )
-            response.raise_for_status()
-            return response.json()
         except Exception as e:
-            logger.error(f"Failed to get weather forecast: {str(e)}")
+            logger.error("Failed to get weather forecast: {}", type(e).__name__)
             return {
                 "zone_id": zone_id,
                 "forecast_days": days,
-                "forecast": self._get_default_forecast(days)
+                "forecast": self._get_default_forecast(days),
             }
     
     async def get_extreme_weather_alerts(
@@ -110,15 +116,13 @@ class WeatherClient(BaseClient):
             params = {}
             if zone_ids:
                 params["zone_ids"] = ",".join(zone_ids)
-            
-            response = await self.client.get(
-                f"{self.base_url}/api/v1/weather/alerts",
-                params=params
+            return await self._make_request(
+                "GET",
+                "/api/v1/weather/alerts",
+                params=params,
             )
-            response.raise_for_status()
-            return response.json()
         except Exception as e:
-            logger.error(f"Failed to get weather alerts: {str(e)}")
+            logger.error("Failed to get weather alerts: {}", type(e).__name__)
             return []
     
     async def get_historical_averages(
@@ -129,14 +133,13 @@ class WeatherClient(BaseClient):
     ) -> Dict[str, Any]:
         """Get historical weather averages for planning"""
         try:
-            response = await self.client.get(
-                f"{self.base_url}/api/v1/weather/historical/{zone_id}",
-                params={"month": month, "metric": metric}
+            return await self._make_request(
+                "GET",
+                f"/api/v1/weather/historical/{zone_id}",
+                params={"month": month, "metric": metric},
             )
-            response.raise_for_status()
-            return response.json()
         except Exception as e:
-            logger.error(f"Failed to get historical averages: {str(e)}")
+            logger.error("Failed to get historical averages: {}", type(e).__name__)
             return self._get_default_historical(zone_id, month)
     
     def _get_default_weather(self, zone_id: str, date: date) -> Dict[str, Any]:

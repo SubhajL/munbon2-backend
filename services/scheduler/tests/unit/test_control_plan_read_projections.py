@@ -21,13 +21,13 @@ from uuid import UUID
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from api.v1.endpoints.control_plans import _response_from_record
-from core.control_plan import control_plan_draft_hash
-from core.control_plan_lifecycle import LifecycleHistoryCorruptError
-from repositories.control_plan_projection_repository import (
+from src.api.v1.endpoints.control_plans import _response_from_record
+from src.core.control_plan import control_plan_draft_hash
+from src.core.control_plan_lifecycle import LifecycleHistoryCorruptError
+from src.repositories.control_plan_projection_repository import (
     ProjectionCorruptError,
     build_ledger_projection,
     build_lifecycle_history,
@@ -45,11 +45,11 @@ from repositories.control_plan_projection_repository import (
     timeline_outbox_query,
     timeline_receipts_query,
 )
-from repositories.control_plan_repository import (
+from src.repositories.control_plan_repository import (
     build_draft_hash_document,
     text_sha256,
 )
-from schemas.control_plan import (
+from src.schemas.control_plan import (
     ControlPlanLedgerResponse,
     ControlPlanLifecycleHistoryResponse,
     ControlPlanPredictionCoverageResponse,
@@ -57,8 +57,8 @@ from schemas.control_plan import (
     LedgerEntryOut,
     MemberBoundsOut,
 )
-from services.control_plan_service import ControlPlanDraftService
-from schemas.control_plan import DraftControlPlanRequest
+from src.services.control_plan_service import ControlPlanDraftService
+from src.schemas.control_plan import DraftControlPlanRequest
 from tests.control_plan_test_support import (
     REQ_ID,
     TRUSTED_APPROVAL_DOCUMENT,
@@ -69,14 +69,14 @@ from tests.control_plan_test_support import (
     requirement_item,
     snapshot_mirror,
 )
-from core.predicted_delivery_ledger import (
+from src.core.predicted_delivery_ledger import (
     GateEvent,
     ScheduledRequirement,
     evaluate_safe_handover,
     ledger_row_sha256,
     predicted_delivery_ledger_sha256,
 )
-from repositories.control_plan_repository import TransitionRecord
+from src.repositories.control_plan_repository import TransitionRecord
 
 _V1_PLAN_ID = UUID("00000000-0000-4000-8000-0000000000a1")
 

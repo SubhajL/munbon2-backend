@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from api.v1.operator_controls import consume_operator_step_up
+from src.api.v1.operator_controls import consume_operator_step_up
 
 
 class _AtomicReplayStore:

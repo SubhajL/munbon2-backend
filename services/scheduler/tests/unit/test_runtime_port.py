@@ -15,7 +15,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from core.config import Settings
+from src.core.config import Settings
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 START_SH = SERVICE_ROOT / "start.sh"

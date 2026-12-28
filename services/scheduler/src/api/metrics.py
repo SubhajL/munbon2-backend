@@ -18,15 +18,15 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
-from core.control_metrics import (
+from ..core.control_metrics import (
     ControlPlaneMetricSnapshot,
     WorkerHeartbeat,
     build_control_plane_metric_families,
     render_metric_families,
     scrape_error_family,
 )
-from core.logger import get_logger
-from core.worker_heartbeat import heartbeat_age_seconds, read_dispatch_heartbeat
+from ..core.logger import get_logger
+from ..core.worker_heartbeat import heartbeat_age_seconds, read_dispatch_heartbeat
 
 logger = get_logger(__name__)
 

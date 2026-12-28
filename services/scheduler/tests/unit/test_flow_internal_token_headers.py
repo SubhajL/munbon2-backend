@@ -2,9 +2,9 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from core.config import Settings
-from services.clients.control_flow_client import ControlFlowClient
-from services.clients.flow_monitoring_client import FlowMonitoringClient
+from src.core.config import Settings
+from src.services.clients.control_flow_client import ControlFlowClient
+from src.services.clients.flow_monitoring_client import FlowMonitoringClient
 from tests.unit.test_config import _seed_required_env
 from tests.unit.test_control_service_clients import (
     _prediction_body,
@@ -97,7 +97,7 @@ async def test_control_flow_client_omits_internal_auth_when_unset(
 def test_flow_monitoring_client_sends_or_omits_internal_auth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from services.clients import flow_monitoring_client as fmc
+    from src.services.clients import flow_monitoring_client as fmc
 
     monkeypatch.setattr(fmc.settings, "flow_monitoring_internal_auth", None)
     assert _FLOW_HEADER not in FlowMonitoringClient()._get_default_headers()
@@ -121,8 +121,8 @@ def test_flow_monitoring_client_sends_or_omits_internal_auth(
 async def test_flow_monitoring_client_sends_and_omits_header_on_http_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from services.clients import base_client
-    from services.clients import flow_monitoring_client as fmc
+    from src.services.clients import base_client
+    from src.services.clients import flow_monitoring_client as fmc
 
     seen_headers: list[httpx.Headers] = []
     real_async_client = httpx.AsyncClient
@@ -156,7 +156,7 @@ async def test_get_control_plan_service_wires_flow_internal_auth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from types import SimpleNamespace
-    from api.v1.endpoints import control_plans
+    from src.api.v1.endpoints import control_plans
 
     fake_request = SimpleNamespace(
         app=SimpleNamespace(

@@ -118,8 +118,8 @@ async def _insert_mutex(conn, plan_id, version, *, section="sec-1", gate="G1",
 
 
 def _service(**kwargs):
-    from repositories.control_plan_repository import PostgresControlPlanRepository
-    from services.open_loop_execution_service import OpenLoopExecutionService
+    from src.repositories.control_plan_repository import PostgresControlPlanRepository
+    from src.services.open_loop_execution_service import OpenLoopExecutionService
 
     return OpenLoopExecutionService(PostgresControlPlanRepository(), **kwargs)
 
@@ -404,7 +404,7 @@ async def test_new_daily_run_cannot_replan_active_campaign():
         # the one-per-scope mutex PK — no automatic replan of the active campaign.
         engine, sessions = _sessions()
         from datetime import datetime as _dt
-        from repositories.control_plan_repository import (
+        from src.repositories.control_plan_repository import (
             PostgresControlPlanRepository, ScopeConflictError, ScopeRow,
             TransitionRecord,
         )

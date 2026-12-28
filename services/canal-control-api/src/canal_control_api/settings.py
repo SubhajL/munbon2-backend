@@ -690,6 +690,7 @@ class CanalMonolithSettings(BaseSettings):
             "log_level": self.log_level,
             "cors_origins": list(self.cors_origins),
             "database_url": sa_url,
+            "database_connect_args": parsed_dsn.sqlalchemy_connect_args(),
             "redis_url": self._require_redis_url("scheduler"),
             "database_pool_size": budget.scheduler_sa_max,
             "database_max_overflow": 0,

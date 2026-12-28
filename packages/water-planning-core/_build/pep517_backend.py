@@ -26,6 +26,13 @@ EXCLUDED_FILENAMES = frozenset({".DS_Store"})
 EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo"})
 _SAFE_DIST_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+!-]*$")
+_SAFE_EXTRA_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+
+
+def _reject_ctrl(value: str, label: str) -> str:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError(f"{label} must not contain control characters")
+    return value
 
 
 def _normalize_dist_name(name: str) -> str:
@@ -52,24 +59,65 @@ def _load_project_metadata() -> dict[str, object]:
 
 
 def _metadata_bytes(project: dict[str, object]) -> bytes:
+    name = _reject_ctrl(str(project["name"]), "[project].name")
+    version = _reject_ctrl(str(project["version"]), "[project].version")
     lines = [
         "Metadata-Version: 2.1",
-        f"Name: {project['name']}",
-        f"Version: {project['version']}",
+        f"Name: {name}",
+        f"Version: {version}",
     ]
     summary = project.get("description")
-    if isinstance(summary, str) and summary.strip():
-        lines.append(f"Summary: {summary.strip()}")
+    if isinstance(summary, str):
+        summary_clean = _reject_ctrl(summary, "[project].description").strip()
+        if summary_clean:
+            lines.append(f"Summary: {summary_clean}")
     requires_python = project.get("requires-python")
-    if isinstance(requires_python, str) and requires_python.strip():
-        lines.append(f"Requires-Python: {requires_python.strip()}")
+    if isinstance(requires_python, str):
+        req_py_clean = _reject_ctrl(requires_python, "[project].requires-python").strip()
+        if req_py_clean:
+            lines.append(f"Requires-Python: {req_py_clean}")
     dependencies = project.get("dependencies", [])
     if not isinstance(dependencies, list):
         raise ValueError("[project].dependencies must be a list")
     for dep in dependencies:
-        if not isinstance(dep, str) or not dep.strip():
+        if not isinstance(dep, str):
             raise ValueError("Each dependency must be a non-empty string")
-        lines.append(f"Requires-Dist: {dep.strip()}")
+        dep_clean = _reject_ctrl(dep, "dependency").strip()
+        if not dep_clean:
+            raise ValueError("Each dependency must be a non-empty string")
+        lines.append(f"Requires-Dist: {dep_clean}")
+    optional_deps = project.get("optional-dependencies", {})
+    if not isinstance(optional_deps, dict):
+        raise ValueError("[project.optional-dependencies] must be a table")
+    for extra in sorted(optional_deps.keys()):
+        if not isinstance(extra, str) or not _SAFE_EXTRA_NAME_RE.fullmatch(extra):
+            raise ValueError(f"Invalid optional-dependencies extra name: {extra!r}")
+        _reject_ctrl(extra, "extra")
+        req_list = optional_deps[extra]
+        if not isinstance(req_list, list):
+            raise ValueError(f"optional-dependencies.{extra} must be a list")
+        lines.append(f"Provides-Extra: {extra}")
+        for raw_req in req_list:
+            if not isinstance(raw_req, str):
+                raise ValueError(f"Each dependency in extra {extra!r} must be a non-empty string")
+            req = _reject_ctrl(raw_req, f"optional-dependencies.{extra}").strip()
+            if not req:
+                raise ValueError(f"Each dependency in extra {extra!r} must be a non-empty string")
+            if ";" in req:
+                if req.count(";") > 1:
+                    raise ValueError(
+                        f"Malformed optional-dependencies marker in extra {extra!r}"
+                    )
+                spec, marker = req.split(";", 1)
+                if not spec.strip() or not marker.strip():
+                    raise ValueError(
+                        f"Malformed optional-dependencies marker in extra {extra!r}"
+                    )
+                lines.append(
+                    f'Requires-Dist: {spec.strip()} ; ({marker.strip()}) and extra == "{extra}"'
+                )
+            else:
+                lines.append(f'Requires-Dist: {req} ; extra == "{extra}"')
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -180,25 +228,44 @@ def _write_dist_info(metadata_directory: str, project: dict[str, object]) -> str
     return dist_info
 
 
-def get_requires_for_build_wheel(config_settings=None) -> list[str]:
+def get_requires_for_build_wheel(
+    config_settings: dict[str, object] | None = None,
+) -> list[str]:
+    del config_settings
     return []
 
 
-def get_requires_for_build_editable(config_settings=None) -> list[str]:
+def get_requires_for_build_editable(
+    config_settings: dict[str, object] | None = None,
+) -> list[str]:
+    del config_settings
     return []
 
 
-def prepare_metadata_for_build_wheel(metadata_directory: str, config_settings=None) -> str:
+def prepare_metadata_for_build_wheel(
+    metadata_directory: str,
+    config_settings: dict[str, object] | None = None,
+) -> str:
+    del config_settings
     project = _load_project_metadata()
     return _write_dist_info(metadata_directory, project)
 
 
-def prepare_metadata_for_build_editable(metadata_directory: str, config_settings=None) -> str:
+def prepare_metadata_for_build_editable(
+    metadata_directory: str,
+    config_settings: dict[str, object] | None = None,
+) -> str:
+    del config_settings
     project = _load_project_metadata()
     return _write_dist_info(metadata_directory, project)
 
 
-def build_wheel(wheel_directory: str, config_settings=None, metadata_directory=None) -> str:
+def build_wheel(
+    wheel_directory: str,
+    config_settings: dict[str, object] | None = None,
+    metadata_directory: str | None = None,
+) -> str:
+    del config_settings, metadata_directory
     project = _load_project_metadata()
     dist_info = _dist_info_dir(project)
     wheel_name = _wheel_filename(project)
@@ -213,7 +280,12 @@ def build_wheel(wheel_directory: str, config_settings=None, metadata_directory=N
     return wheel_name
 
 
-def build_editable(wheel_directory: str, config_settings=None, metadata_directory=None) -> str:
+def build_editable(
+    wheel_directory: str,
+    config_settings: dict[str, object] | None = None,
+    metadata_directory: str | None = None,
+) -> str:
+    del config_settings, metadata_directory
     project = _load_project_metadata()
     dist_info = _dist_info_dir(project)
     wheel_name = _wheel_filename(project)

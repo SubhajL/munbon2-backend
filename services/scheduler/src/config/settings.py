@@ -98,4 +98,17 @@ class Settings(BaseSettings):
         return [item.strip() for item in stripped.split(",") if item.strip()]
 
 
-settings = Settings()
+_legacy_settings_cache: Settings | None = None
+
+
+def get_legacy_settings() -> Settings:
+    global _legacy_settings_cache
+    if _legacy_settings_cache is None:
+        _legacy_settings_cache = Settings()
+    return _legacy_settings_cache
+
+
+def __getattr__(name: str):
+    if name == "settings":
+        return get_legacy_settings()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

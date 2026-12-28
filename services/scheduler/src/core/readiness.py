@@ -18,11 +18,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Mapping
+import importlib
+from typing import Mapping, Optional
 
 from sqlalchemy import text
 
-from core.worker_heartbeat import heartbeat_age_seconds, read_dispatch_heartbeat
+from .config import Settings
+from .worker_heartbeat import heartbeat_age_seconds, read_dispatch_heartbeat
 
 # The control-plane tables are migration-owned (ControlBase, never create_all).
 # Readiness proves EVERY migration-owned table exists before claiming the plane
@@ -102,10 +104,16 @@ def evaluate_control_tables(present: Mapping[str, bool]) -> str:
     return "missing"
 
 
+def _load_migrations_module():
+    if (__package__ or "").startswith("munbon_canal.scheduler."):
+        from ..migrations import migrate
+
+        return migrate
+    return importlib.import_module("migrations.migrate")
+
+
 def _tracked_scheduler_migrations() -> dict[str, str]:
-    # Imported lazily so importing this module never depends on the migrations
-    # package being importable (it is at service-root, not under src/).
-    import migrations.migrate as migrate
+    migrate = _load_migrations_module()
 
     return {
         migration_id: migrate.migration_checksum(migration_id)
@@ -202,6 +210,7 @@ async def check_scheduler_readiness(
     engine,
     redis,
     *,
+    settings: Optional[Settings] = None,
     worker_armed: bool | None = None,
     heartbeat_stale_seconds: int | None = None,
     worker_health_gates_readiness: bool | None = None,
@@ -239,23 +248,31 @@ async def check_scheduler_readiness(
         or heartbeat_stale_seconds is None
         or worker_health_gates_readiness is None
     ):
-        from core.config import settings
+        from . import config as _config_mod
+
+        active_settings = (
+            settings
+            if settings is not None
+            else _config_mod.__dict__.get("settings") or _config_mod.get_settings()
+        )
 
         if worker_armed is None:
             # Both shadow validation and operator-approved execution share the bounded
             # dispatch tick and heartbeat. Base URL alone is not armed: without the
             # dedicated service secret neither path can cross the SCADA boundary.
             worker_armed = (
-                settings.control_execution_mode
+                active_settings.control_execution_mode
                 in ("shadow", "operator_approved_open_loop")
-                and bool(settings.scheduler_scada_base_url)
-                and bool(settings.scheduler_service_jwt_secret)
+                and bool(active_settings.scheduler_scada_base_url)
+                and bool(active_settings.scheduler_service_jwt_secret)
             )
         if heartbeat_stale_seconds is None:
-            heartbeat_stale_seconds = settings.control_worker_heartbeat_stale_seconds
+            heartbeat_stale_seconds = (
+                active_settings.control_worker_heartbeat_stale_seconds
+            )
         if worker_health_gates_readiness is None:
             worker_health_gates_readiness = (
-                settings.control_worker_health_gates_readiness
+                active_settings.control_worker_health_gates_readiness
             )
 
     if worker_armed:

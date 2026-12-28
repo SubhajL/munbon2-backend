@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.command_intent import command_intent_content_hash
-from schemas.machine_boundary import CommandIntent
+from ..core.command_intent import command_intent_content_hash
+from ..schemas.machine_boundary import CommandIntent
 
 
 class ExecutionPromotionError(Exception):

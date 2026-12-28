@@ -8,21 +8,23 @@ import hmac
 from typing import Optional
 
 from fastapi import HTTPException, Request, status
+from starlette.requests import HTTPConnection
 
-from core.config import settings
-from core.device_capabilities import empty_device_capability_snapshot
-from core.operator_confirmation import (
+from ...core.config import get_settings
+from ...core.device_capabilities import empty_device_capability_snapshot
+from ...core.operator_confirmation import (
     OperatorConfirmationError,
     require_exact_confirmation,
 )
-from core.redis import RedisClient
-from services.clients.auth_step_up_client import (
+from ...core.redis import RedisClient
+from ...runtime import resolve_active_settings, resolve_runtime
+from ...services.clients.auth_step_up_client import (
     AuthStepUpClient,
     StepUpContractError,
     StepUpRejectedError,
     StepUpUnavailableError,
 )
-from services.clients.scada_operator_client import (
+from ...services.clients.scada_operator_client import (
     ScadaOperatorClient,
     ScadaOperatorContractError,
     ScadaOperatorUnavailableError,
@@ -32,9 +34,14 @@ _STEP_UP_REPLAY_TTL_SECONDS = 120
 _OPERATOR_UPSTREAM_TIMEOUT_SECONDS = 5.0
 
 
-async def get_auth_step_up_client():
+async def get_auth_step_up_client(
+    connection: HTTPConnection = None,  # type: ignore[assignment]
+):
+    active_settings = resolve_active_settings(connection)
+    runtime = resolve_runtime(connection)
+    borrowed = runtime.http_clients.auth if runtime is not None else None
     try:
-        client = AuthStepUpClient(settings.auth_service_url)
+        client = AuthStepUpClient(active_settings.auth_service_url, client=borrowed)
     except ValueError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -46,12 +53,19 @@ async def get_auth_step_up_client():
         await client.close()
 
 
-async def get_scada_operator_client():
-    if not settings.scheduler_scada_base_url:
+async def get_scada_operator_client(
+    connection: HTTPConnection = None,  # type: ignore[assignment]
+):
+    active_settings = resolve_active_settings(connection)
+    if not active_settings.scheduler_scada_base_url:
         yield None
         return
+    runtime = resolve_runtime(connection)
+    borrowed = runtime.http_clients.scada if runtime is not None else None
     try:
-        client = ScadaOperatorClient(settings.scheduler_scada_base_url)
+        client = ScadaOperatorClient(
+            active_settings.scheduler_scada_base_url, client=borrowed
+        )
     except ValueError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -114,10 +128,19 @@ async def require_operator_step_up(
 
 
 async def consume_operator_step_up(
-    replay_store: RedisClient, actor_subject: str, presented_code: str
+    replay_store: RedisClient,
+    actor_subject: str,
+    presented_code: str,
+    *,
+    jwt_secret_key: Optional[str] = None,
 ) -> None:
+    secret_key = (
+        jwt_secret_key
+        if jwt_secret_key is not None
+        else get_settings().jwt_secret_key
+    )
     digest = hmac.new(
-        settings.jwt_secret_key.encode("utf-8"),
+        secret_key.encode("utf-8"),
         f"{actor_subject}\0{presented_code}".encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
@@ -195,4 +218,10 @@ async def require_positive_operator_action(
     access_token = await require_operator_step_up(request, step_up_code, step_up_client)
     if require_live_scada:
         await require_live_scada_capability(request, access_token, scada_client)
-    await consume_operator_step_up(replay_store, actor_subject, step_up_code or "")
+    active_settings = resolve_active_settings(request)
+    await consume_operator_step_up(
+        replay_store,
+        actor_subject,
+        step_up_code or "",
+        jwt_secret_key=active_settings.jwt_secret_key,
+    )

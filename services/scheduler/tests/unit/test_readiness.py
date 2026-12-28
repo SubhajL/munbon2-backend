@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.readiness import (
+from src.core.readiness import (
     EXPECTED_CONTROL_TABLES,
     ReadinessResult,
     check_scheduler_readiness,
@@ -166,7 +166,7 @@ class TestEvaluateControlTables:
 
     def test_required_baseline_contains_every_migration_through_0013(self):
         # A partially packaged deployment (SQL pairs missing) must fail closed.
-        from core.readiness import REQUIRED_BASELINE_MIGRATION_IDS
+        from src.core.readiness import REQUIRED_BASELINE_MIGRATION_IDS
 
         assert REQUIRED_BASELINE_MIGRATION_IDS == frozenset(
             {
@@ -381,10 +381,10 @@ class TestReadinessWorkerGate:
     async def test_operator_approved_mode_arms_the_shared_dispatch_heartbeat(
         self, monkeypatch
     ):
-        import core.config
+        import src.core.config
 
         monkeypatch.setattr(
-            core.config,
+            src.core.config,
             "settings",
             SimpleNamespace(
                 control_execution_mode="operator_approved_open_loop",
@@ -486,7 +486,7 @@ class TestHealthLivenessOnly:
     @pytest.mark.asyncio
     async def test_health_endpoint_makes_only_liveness_claims(self):
         # /health is process liveness ONLY: it must never assert dependency health.
-        from main import health_check
+        from src.main import health_check
 
         body = await health_check()
         assert body["status"] == "healthy"

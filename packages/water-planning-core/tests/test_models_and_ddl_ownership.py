@@ -298,6 +298,8 @@ def test_ci_workflow_wires_water_planning_core_in_all_bff_and_ros_jobs():
     assert "ops/control-plan-read-runtime/tests/test_runtime_artifacts.py" in harness_runs
     assert "ops/control-plan-read-runtime/tests/test_apply_bff_migration.py" in harness_runs
 
-    for untouched_job in ("scheduler-tests", "scheduler-postgres-integration"):
-        runs = "\n".join(step.get("run", "") for step in jobs[untouched_job]["steps"])
-        assert "water-planning-core" not in runs, untouched_job
+    for scheduler_job in ("scheduler-tests", "scheduler-postgres-integration"):
+        runs = "\n".join(step.get("run", "") for step in jobs[scheduler_job]["steps"])
+        assert "pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core" in runs, scheduler_job
+        assert "python -m pip check" in runs, scheduler_job
+        assert "water-planning-core/tests" not in runs, scheduler_job

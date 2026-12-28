@@ -8,10 +8,10 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from api.v1.endpoints import adaptation
-from api.v1.routes import api_router
-from core.config import settings
-from core.deps import (
+from src.api.v1.endpoints import adaptation
+from src.api.v1.routes import api_router
+from src.core.config import settings
+from src.core.deps import (
     RoleChecker,
     get_current_user,
     get_db,

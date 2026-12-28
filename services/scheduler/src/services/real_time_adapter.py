@@ -8,16 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, and_, or_
 from sqlalchemy.orm import selectinload
 
-from core.logger import get_logger
-from core.redis import RedisClient
-from models.schedule import (
+from ..core.config import Settings
+from ..core.logger import get_logger
+from ..core.redis import RedisClient
+from ..models.schedule import (
     WeeklySchedule, ScheduledOperation, FieldTeam,
     OptimizationConstraint
 )
-from algorithms.mixed_integer_optimizer import MixedIntegerOptimizer
-from algorithms.travel_optimizer import TravelOptimizer
-from services.clients import ROSClient, GISClient, FlowMonitoringClient
-from services.demand_aggregator import DemandAggregator
+from ..algorithms.mixed_integer_optimizer import MixedIntegerOptimizer
+from ..algorithms.travel_optimizer import TravelOptimizer
+from ..services.clients import ROSClient, GISClient, FlowMonitoringClient
+from ..services.demand_aggregator import DemandAggregator
 
 logger = get_logger(__name__)
 
@@ -42,15 +43,18 @@ class RealTimeAdapter:
         redis: RedisClient,
         ros_client: ROSClient,
         gis_client: GISClient,
-        flow_client: FlowMonitoringClient
+        flow_client: FlowMonitoringClient,
+        *,
+        settings: Optional[Settings] = None,
     ):
         self.db = db
         self.redis = redis
+        self._settings = settings
         self.ros_client = ros_client
         self.gis_client = gis_client
         self.flow_client = flow_client
         self.demand_aggregator = DemandAggregator(
-            ros_client, gis_client, flow_client, redis
+            ros_client, gis_client, flow_client, redis, settings=settings
         )
         self.milp_optimizer = MixedIntegerOptimizer({"timeout_seconds": 30})
         self.travel_optimizer = TravelOptimizer()
@@ -942,9 +946,9 @@ class RealTimeAdapter:
                 op.actual_start_time = datetime.utcnow()
                 
             except Exception as e:
-                logger.error(f"Failed to execute emergency operation: {e}")
+                logger.error("Failed to execute emergency operation: {}", type(e).__name__)
                 op.status = "failed"
-                op.failure_reason = str(e)
+                op.failure_reason = type(e).__name__
         
         await self.db.commit()
     

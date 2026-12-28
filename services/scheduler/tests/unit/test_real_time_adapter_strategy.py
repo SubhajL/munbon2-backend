@@ -5,7 +5,7 @@ targeted methods and module symbols that do not exist."""
 
 import pytest
 
-from services.real_time_adapter import (  # the adapter's OWN enum —
+from src.services.real_time_adapter import (  # the adapter's OWN enum —
     AdaptationStrategy,  # a schemas.adaptation twin exists; identity matters
     RealTimeAdapter,
 )

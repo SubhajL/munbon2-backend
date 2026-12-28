@@ -13,15 +13,15 @@ from uuid import UUID
 
 import pytest
 
-from core.activation_freeze import (
+from src.core.activation_freeze import (
     ActivationFreezeMismatchError,
     build_activation_document,
     build_activation_freeze,
     activation_document_text,
     verify_activation_freeze,
 )
-from core.command_intent import compile_command_intents
-from schemas.machine_boundary import DeviceCapabilitySnapshot
+from src.core.command_intent import compile_command_intents
+from src.schemas.machine_boundary import DeviceCapabilitySnapshot
 
 _HEX = "a1" * 32
 _PLAN = UUID("11111111-1111-1111-1111-111111111111")
@@ -43,7 +43,7 @@ def _snapshot() -> DeviceCapabilitySnapshot:
             }
         },
     }
-    from core.canonical_json import canonicalize, sha256_hex
+    from src.core.canonical_json import canonicalize, sha256_hex
 
     data["capability_hash"] = sha256_hex(
         "munbon:device-capability-snapshot:v1\n" + canonicalize(data)

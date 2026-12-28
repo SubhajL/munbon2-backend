@@ -33,18 +33,18 @@ from typing import Callable
 
 from sqlalchemy import select
 
-from algorithms.hydraulic_schedule_optimizer import optimize_limited_adjustment_plan
-from core.control_plan_lifecycle import derive_control_plan_state
-from core.device_capabilities import _content_hash as device_capability_content_hash
-from models.control_plan import ControlCommandValidationReceipt
-from repositories.control_plan_repository import PostgresControlPlanRepository
-from schemas.control_plan import DraftControlPlanRequest
-from schemas.machine_boundary import DeviceCapabilitySnapshot
-from services.control_plan_lifecycle_service import ControlPlanLifecycleService
-from services.control_plan_service import ControlPlanDraftService
-from services.open_loop_execution_service import OpenLoopExecutionService
-from services.shadow_dispatch_service import ShadowDispatchService
-from jobs.shadow_dispatch_once import dispatch_active_plans
+from src.algorithms.hydraulic_schedule_optimizer import optimize_limited_adjustment_plan
+from src.core.control_plan_lifecycle import derive_control_plan_state
+from src.core.device_capabilities import _content_hash as device_capability_content_hash
+from src.models.control_plan import ControlCommandValidationReceipt
+from src.repositories.control_plan_repository import PostgresControlPlanRepository
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.schemas.machine_boundary import DeviceCapabilitySnapshot
+from src.services.control_plan_lifecycle_service import ControlPlanLifecycleService
+from src.services.control_plan_service import ControlPlanDraftService
+from src.services.open_loop_execution_service import OpenLoopExecutionService
+from src.services.shadow_dispatch_service import ShadowDispatchService
+from src.jobs.shadow_dispatch_once import dispatch_active_plans
 
 
 @dataclass(frozen=True)

@@ -4,17 +4,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
-from core.auth import principal_from_user
-from core.deps import (
+from ....core.auth import principal_from_user
+from ....core.deps import (
     expand_effective_roles,
     get_current_user,
     get_redis,
     require_field_team,
 )
-from core.redis import RedisClient
-from schemas.auth import (
+from ....core.redis import RedisClient
+from ....schemas.auth import (
     CANONICAL_EFFECTIVE_ROLES,
     EffectivePrincipalProjection,
 )
@@ -48,20 +49,25 @@ principal_security = HTTPBearer(auto_error=False)
 async def get_principal_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(principal_security),
     redis: RedisClient = Depends(get_redis),
+    connection: HTTPConnection = None,  # type: ignore[assignment]
 ) -> Dict:
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
         )
-    return await get_current_user(credentials=credentials, redis=redis)
+    return await get_current_user(
+        credentials=credentials,
+        redis=redis,
+        connection=connection,
+    )
 
 
 def require_principal_field_team(
-    request: Request,
+    connection: HTTPConnection = None,  # type: ignore[assignment]
     current_user: Dict = Depends(get_principal_current_user),
 ) -> Dict:
-    return require_field_team(request, current_user)
+    return require_field_team(connection, current_user)
 
 
 @router.get("/principal", response_model=EffectivePrincipalProjection)

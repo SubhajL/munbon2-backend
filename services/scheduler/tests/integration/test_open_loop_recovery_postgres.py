@@ -122,8 +122,8 @@ async def _mutex_rows(conn):
 
 
 async def _recover(sessions):
-    from repositories.control_plan_repository import PostgresControlPlanRepository
-    from services.open_loop_execution_service import OpenLoopExecutionService
+    from src.repositories.control_plan_repository import PostgresControlPlanRepository
+    from src.services.open_loop_execution_service import OpenLoopExecutionService
 
     async with sessions() as session:
         return await OpenLoopExecutionService(

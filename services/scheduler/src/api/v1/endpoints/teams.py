@@ -7,17 +7,17 @@ from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core.deps import (
+from ....core.deps import (
     get_db,
     get_current_user,
     get_redis,
     require_admin,
     require_field_team,
 )
-from core.redis import RedisClient
-from core.logger import get_logger
-from models.schedule import FieldTeam, FieldInstruction, ScheduledOperation
-from schemas.team import (
+from ....core.redis import RedisClient
+from ....core.logger import get_logger
+from ....models.schedule import FieldTeam, FieldInstruction, ScheduledOperation
+from ....schemas.team import (
     TeamCreate, TeamResponse, TeamUpdate,
     TeamAssignment, TeamPerformance, TeamLocation
 )

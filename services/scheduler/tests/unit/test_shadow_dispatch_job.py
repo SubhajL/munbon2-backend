@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx
 import jwt
 
-from jobs.shadow_dispatch_once import build_scada_validation_client
+from src.jobs.shadow_dispatch_once import build_scada_validation_client
 
 NOW = datetime(2026, 7, 20, 3, 0, 0, tzinfo=timezone.utc)
 SECRET = "a-strong-dedicated-service-secret-0123456789xyz"
@@ -66,7 +66,7 @@ def test_configured_builds_a_client_whose_token_provider_mints_a_valid_service_t
 
 def test_factory_threads_execution_mode_from_the_injected_settings():
     # L4: the open-loop service must read the INJECTED settings' mode, not the module global.
-    from jobs.shadow_dispatch_once import build_shadow_dispatch_service
+    from src.jobs.shadow_dispatch_once import build_shadow_dispatch_service
 
     settings = _settings(
         base_url="http://scada.local", secret=SECRET, execution_mode="disabled"
@@ -78,7 +78,7 @@ def test_factory_threads_execution_mode_from_the_injected_settings():
 
 
 def test_operator_factory_uses_the_injected_settings_for_bound_service_tokens():
-    from jobs.shadow_dispatch_once import build_operator_dispatch_service
+    from src.jobs.shadow_dispatch_once import build_operator_dispatch_service
 
     settings = _settings(
         base_url="http://scada.local",
@@ -97,7 +97,7 @@ def test_operator_factory_uses_the_injected_settings_for_bound_service_tokens():
 
 
 def test_build_readback_client_dark_without_config():
-    from jobs.shadow_dispatch_once import build_readback_client
+    from src.jobs.shadow_dispatch_once import build_readback_client
 
     assert (
         build_readback_client(_settings(), clock=lambda: NOW) is None
@@ -105,7 +105,7 @@ def test_build_readback_client_dark_without_config():
 
 
 def test_build_readback_client_configured():
-    from jobs.shadow_dispatch_once import build_readback_client
+    from src.jobs.shadow_dispatch_once import build_readback_client
 
     client = build_readback_client(
         _settings(base_url="http://scada.local", secret=SECRET),
@@ -125,7 +125,7 @@ def test_build_readback_client_configured():
 
 
 def test_build_readback_reconciliation_service_threads_mode():
-    from jobs.shadow_dispatch_once import build_readback_reconciliation_service
+    from src.jobs.shadow_dispatch_once import build_readback_reconciliation_service
 
     settings = _settings(execution_mode="shadow")
     settings.control_readback_reconciliation_mode = "enforce"
@@ -135,7 +135,7 @@ def test_build_readback_reconciliation_service_threads_mode():
 
 @pytest.mark.asyncio
 async def test_reconcile_active_plans_is_dark_without_a_client():
-    from jobs.shadow_dispatch_once import reconcile_active_plans
+    from src.jobs.shadow_dispatch_once import reconcile_active_plans
 
     reports = await reconcile_active_plans(object(), None, None, object(), baselines={})
     assert reports == []
@@ -171,7 +171,7 @@ class _RollbackSession:
 
 @pytest.mark.asyncio
 async def test_operator_dispatch_releases_transaction_locks_after_every_plan_attempt():
-    from jobs.shadow_dispatch_once import dispatch_operator_active_plans
+    from src.jobs.shadow_dispatch_once import dispatch_operator_active_plans
 
     class Service:
         async def run_execute_dispatch_once(self, session, plan_id, plan_version):
@@ -192,7 +192,7 @@ async def test_operator_dispatch_releases_transaction_locks_after_every_plan_att
 
 @pytest.mark.asyncio
 async def test_reconcile_active_plans_short_circuits_without_touching_scada_when_no_baselines():
-    from jobs.shadow_dispatch_once import reconcile_active_plans
+    from src.jobs.shadow_dispatch_once import reconcile_active_plans
 
     client = _FakeReadbackClient()
     reports = await reconcile_active_plans(
@@ -206,8 +206,8 @@ async def test_reconcile_active_plans_short_circuits_without_touching_scada_when
 
 @pytest.mark.asyncio
 async def test_reconcile_active_plans_isolates_a_readback_outage():
-    from jobs.shadow_dispatch_once import reconcile_active_plans
-    from services.clients.scada_client_errors import ScadaUnavailableError
+    from src.jobs.shadow_dispatch_once import reconcile_active_plans
+    from src.services.clients.scada_client_errors import ScadaUnavailableError
 
     client = _FakeReadbackClient(raises=ScadaUnavailableError("down"))
     # baselines non-empty so it reaches the (failing) fetch — must NOT raise.

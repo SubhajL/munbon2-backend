@@ -76,7 +76,6 @@ def test_pyproject_declares_offline_zero_dep_pep517_backend():
     assert project["requires-python"] == ">=3.11"
     deps_joined = "\n".join(project["dependencies"]).lower()
     for dep in (
-        "geoalchemy2",
         "sqlalchemy",
         "fastapi",
         "httpx",
@@ -86,7 +85,11 @@ def test_pyproject_declares_offline_zero_dep_pep517_backend():
         "structlog",
     ):
         assert dep in deps_joined
+    assert "geoalchemy2" not in deps_joined
+    assert "httpx>=0.25.1,<1" in project["dependencies"]
     assert "strawberry" not in deps_joined
+    optional_deps = project.get("optional-dependencies", {})
+    assert optional_deps.get("spatial") == ["GeoAlchemy2>=0.14.2,<1"]
 
 
 def test_build_wheel_is_deterministic_and_excludes_strawberry(tmp_path: Path):
@@ -115,7 +118,6 @@ def test_build_wheel_is_deterministic_and_excludes_strawberry(tmp_path: Path):
     assert "Version: 0.1.0" in metadata
     assert "Requires-Python: >=3.11" in metadata
     for dep in (
-        "GeoAlchemy2",
         "SQLAlchemy",
         "fastapi",
         "httpx",
@@ -125,6 +127,9 @@ def test_build_wheel_is_deterministic_and_excludes_strawberry(tmp_path: Path):
         "structlog",
     ):
         assert f"Requires-Dist: {dep}" in metadata
+    assert "Provides-Extra: spatial" in metadata
+    assert 'Requires-Dist: GeoAlchemy2>=0.14.2,<1 ; extra == "spatial"' in metadata
+    assert "Requires-Dist: GeoAlchemy2>=0.14.2,<1\n" not in metadata
     assert "strawberry" not in metadata.lower()
     assert "Root-Is-Purelib: true" in info["wheel"]
     assert "Tag: py3-none-any" in info["wheel"]
@@ -250,3 +255,67 @@ def test_backend_rejects_symlinks_and_unsafe_version(tmp_path: Path, monkeypatch
     )
     with pytest.raises(ValueError, match="version"):
         backend._load_project_metadata()
+
+
+def test_metadata_bytes_optional_dependencies_markers_and_validation():
+    import pytest
+
+    backend = _load_backend()
+    rendered = backend._metadata_bytes(
+        {
+            "name": "munbon-water-planning-core",
+            "version": "0.1.0",
+            "dependencies": ["httpx>=0.25.1,<1"],
+            "optional-dependencies": {
+                "spatial": ["GeoAlchemy2>=0.14.2,<1"],
+                "alt": ['foo>=1 ; python_version >= "3.11"'],
+            },
+        }
+    ).decode("utf-8")
+    assert "Provides-Extra: alt" in rendered
+    assert "Provides-Extra: spatial" in rendered
+    assert (
+        'Requires-Dist: foo>=1 ; (python_version >= "3.11") and extra == "alt"'
+        in rendered
+    )
+    assert 'Requires-Dist: GeoAlchemy2>=0.14.2,<1 ; extra == "spatial"' in rendered
+
+    with pytest.raises(ValueError, match="extra"):
+        backend._metadata_bytes(
+            {
+                "name": "munbon-water-planning-core",
+                "version": "0.1.0",
+                "optional-dependencies": {"bad extra\n": ["foo>=1"]},
+            }
+        )
+    for bad_field in ("description", "requires-python"):
+        with pytest.raises(ValueError, match="control"):
+            backend._metadata_bytes(
+                {
+                    "name": "munbon-water-planning-core",
+                    "version": "0.1.0",
+                    bad_field: "ok\nInjected: 1",
+                }
+            )
+    for bad_req in (
+        "foo>=1 ; ",
+        ' ; python_version >= "3.11"',
+        'foo>=1 ; python_version >= "3.11" ; extra == "bad"',
+    ):
+        with pytest.raises(ValueError, match="Malformed optional-dependencies"):
+            backend._metadata_bytes(
+                {
+                    "name": "munbon-water-planning-core",
+                    "version": "0.1.0",
+                    "optional-dependencies": {"spatial": [bad_req]},
+                }
+            )
+    for bad_dep in ("foo>=1\n", "\tfoo>=1"):
+        with pytest.raises(ValueError, match="control"):
+            backend._metadata_bytes(
+                {
+                    "name": "munbon-water-planning-core",
+                    "version": "0.1.0",
+                    "dependencies": [bad_dep],
+                }
+            )

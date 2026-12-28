@@ -14,7 +14,7 @@ from typing import Optional
 
 import pytest
 
-from core.control_plan_lifecycle import (
+from src.core.control_plan_lifecycle import (
     ApprovalFreezeMismatchError,
     build_shadow_approval_document,
     build_shadow_approval_freeze,

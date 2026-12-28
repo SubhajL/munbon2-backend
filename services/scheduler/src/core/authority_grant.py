@@ -30,8 +30,8 @@ from typing import Any, Mapping, Optional, Sequence
 
 from pydantic import ValidationError
 
-from core.canonical_json import canonicalize, sha256_hex
-from schemas.machine_boundary import CommandIntent
+from ..core.canonical_json import canonicalize, sha256_hex
+from ..schemas.machine_boundary import CommandIntent
 
 AUTHORITY_GRANT_SCHEMA_VERSION = 1
 

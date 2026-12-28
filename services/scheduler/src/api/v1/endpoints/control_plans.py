@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from uuid import UUID
 
 from fastapi import (
@@ -15,7 +15,7 @@ from fastapi import (
     Response,
     status,
 )
-from api.v1.operator_controls import (
+from ....api.v1.operator_controls import (
     get_auth_step_up_client,
     get_scada_operator_client,
     require_operator_confirmation,
@@ -25,24 +25,26 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import HTTPConnection
 
-from algorithms.hydraulic_schedule_optimizer import HydraulicScheduleError
-from core.config import settings
-from core.control_plan_cursor import CursorError
-from core.control_plan import (
+from ....algorithms.hydraulic_schedule_optimizer import HydraulicScheduleError
+from ....core.config import get_settings
+from ....runtime import resolve_active_settings, resolve_runtime
+from ....core.control_plan_cursor import CursorError
+from ....core.control_plan import (
     DraftInputError,
     InternalPlanInvariantError,
     UpstreamContractError,
 )
-from core.predicted_delivery_ledger import (
+from ....core.predicted_delivery_ledger import (
     LedgerProjectionError,
 )
-from core.auth import (
+from ....core.auth import (
     build_authorization_evidence,
     policy_from_settings,
     principal_from_user,
 )
-from core.deps import (
+from ....core.deps import (
     get_current_user,
     get_db,
     get_redis,
@@ -50,26 +52,26 @@ from core.deps import (
     require_strict_approval_policy,
     require_supervisor,
 )
-from core.redis import RedisClient
-from core.logger import get_logger
-from repositories.control_plan_repository import (
+from ....core.redis import RedisClient
+from ....core.logger import get_logger
+from ....repositories.control_plan_repository import (
     DraftPlanRecord,
     DraftStoreCorruptError,
     PlanContentConflictError,
     PostgresControlPlanRepository,
     UnknownCampaignError,
 )
-from repositories.control_plan_projection_repository import (
+from ....repositories.control_plan_projection_repository import (
     PostgresControlPlanProjectionRepository,
     ProjectionCorruptError,
 )
-from services.open_loop_execution_service import (
+from ....services.open_loop_execution_service import (
     ExecutionModeNotEnabledError,
     HoldNotAllowedError,
     OpenLoopExecutionService,
     OpenLoopPlanNotFoundError,
 )
-from schemas.control_plan import (
+from ....schemas.control_plan import (
     ActivateRequest,
     ControlPlanExecutionStateResponse,
     ControlPlanIntentTimelineResponse,
@@ -90,30 +92,30 @@ from schemas.control_plan import (
     ShadowApprovalRequest,
     SupersedeRequest,
 )
-from core.command_intent import NonActivatablePlanError
-from core.open_loop_execution import IntentExecutionCorruptError
-from core.device_capabilities import (
+from ....core.command_intent import NonActivatablePlanError
+from ....core.open_loop_execution import IntentExecutionCorruptError
+from ....core.device_capabilities import (
     CapabilityMembershipError,
     DeviceCapabilityConfigError,
 )
-from services.clients.control_client_errors import (
+from ....services.clients.control_client_errors import (
     FlowLineageConflictError,
     PredictionRequestRejectedError,
     RequirementStateError,
     UpstreamContractViolation,
     UpstreamUnavailableError,
 )
-from services.clients.control_flow_client import ControlFlowClient
-from services.clients.ros_gis_requirements_client import (
+from ....services.clients.control_flow_client import ControlFlowClient
+from ....services.clients.ros_gis_requirements_client import (
     RosGisRequirementsClient,
 )
-from services.control_plan_service import (
+from ....services.control_plan_service import (
     ControlPlanDraftService,
     ModelIncompleteError,
     PlanNotFoundError,
     parse_member_summaries,
 )
-from services.control_plan_lifecycle_service import (
+from ....services.control_plan_lifecycle_service import (
     ActivationNotAllowedError,
     ControlPlanLifecycleService,
     HandoverUnsafeError,
@@ -121,13 +123,13 @@ from services.control_plan_lifecycle_service import (
     SupersedeScopeError,
     current_lifecycle_state,
 )
-from core.control_plan_lifecycle import (
+from ....core.control_plan_lifecycle import (
     ApprovalCoverageError,
     ApprovalFreezeMismatchError,
     IllegalTransitionError,
     LifecycleHistoryCorruptError,
 )
-from repositories.control_plan_repository import (
+from ....repositories.control_plan_repository import (
     ScopeConflictError,
     TransitionConflictError,
 )
@@ -137,14 +139,19 @@ logger = get_logger(__name__)
 
 
 async def get_control_plan_service(request: Request):
-    ros_client = RosGisRequirementsClient(settings.ros_gis_url)
+    active_settings = resolve_active_settings(request, module_globals=globals())
+    runtime = resolve_runtime(request)
+    ros_http = runtime.http_clients.ros_gis if runtime is not None else None
+    flow_http = runtime.http_clients.flow if runtime is not None else None
+    ros_client = RosGisRequirementsClient(active_settings.ros_gis_url, client=ros_http)
     flow_auth = (
-        settings.flow_monitoring_internal_auth.get_secret_value()
-        if settings.flow_monitoring_internal_auth is not None
+        active_settings.flow_monitoring_internal_auth.get_secret_value()
+        if active_settings.flow_monitoring_internal_auth is not None
         else None
     )
     flow_client = ControlFlowClient(
-        settings.flow_monitoring_url,
+        active_settings.flow_monitoring_url,
+        client=flow_http,
         internal_auth=flow_auth,
     )
     try:
@@ -154,9 +161,9 @@ async def get_control_plan_service(request: Request):
             repository=PostgresControlPlanRepository(),
             optimizer=request.app.state.optimize_limited_adjustment_plan,
             run_blocking=run_in_threadpool,
-            model_step_seconds=settings.control_model_step_seconds,
-            max_intermediate_trims=settings.control_max_intermediate_trims,
-            solver_timeout_seconds=settings.optimization_timeout_seconds,
+            model_step_seconds=active_settings.control_model_step_seconds,
+            max_intermediate_trims=active_settings.control_max_intermediate_trims,
+            solver_timeout_seconds=active_settings.optimization_timeout_seconds,
         )
     finally:
         await ros_client.aclose()
@@ -178,10 +185,15 @@ def get_control_plan_projection_repository() -> PostgresControlPlanProjectionRep
     return PostgresControlPlanProjectionRepository()
 
 
-def get_open_loop_service() -> OpenLoopExecutionService:
-    # PR 5.2b: reads execution mode / pre-move window from settings; the worker only
-    # claims in shadow mode and NEVER dispatches.
-    return OpenLoopExecutionService(repository=PostgresControlPlanRepository())
+def get_open_loop_service(
+    connection: HTTPConnection = None,  # type: ignore[assignment]
+) -> OpenLoopExecutionService:
+    active_settings = resolve_active_settings(connection, module_globals=globals())
+    return OpenLoopExecutionService(
+        repository=PostgresControlPlanRepository(),
+        execution_mode=active_settings.control_execution_mode,
+        premove_seconds=active_settings.control_premove_validation_seconds,
+    )
 
 
 class StoredDocumentError(Exception):
@@ -193,7 +205,7 @@ def _parse_stored_json(text):
         return json.loads(text)
     except ValueError as error:
         raise StoredDocumentError(
-            f"a stored control-plan document is corrupt: {error}"
+            "a stored control-plan document is corrupt"
         ) from error
 
 
@@ -363,7 +375,7 @@ async def post_draft_control_plan(
     ) as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error))
     except SQLAlchemyError as error:
-        logger.error("draft persistence failed", error=str(error))
+        logger.error("draft persistence failed: {}", type(error).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="draft store is unavailable",
@@ -373,7 +385,7 @@ async def post_draft_control_plan(
         InternalPlanInvariantError,
         HydraulicScheduleError,
     ) as error:
-        logger.error("draft composition invariant broke", error=str(error))
+        logger.error("draft composition invariant broke: {}", type(error).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="draft composition failed on an internal invariant",
@@ -448,7 +460,7 @@ async def list_control_plans(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
         )
     except SQLAlchemyError as error:
-        logger.error("control-plan list failed", error=str(error))
+        logger.error("control-plan list failed: {}", type(error).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="control-plan store is unavailable",
@@ -478,7 +490,7 @@ async def get_control_plan_version(
             detail=str(error),
         )
     except SQLAlchemyError as error:
-        logger.error("draft load failed", error=str(error))
+        logger.error("draft load failed: {}", type(error).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="draft store is unavailable",
@@ -508,7 +520,7 @@ def _map_projection_errors(error: Exception, action: str) -> HTTPException:
         )
     if isinstance(error, SQLAlchemyError):
         # loguru positional (an `error=` kwarg with no {error} placeholder is silently dropped).
-        logger.error("{} load failed: {}", action, str(error))
+        logger.error("{} load failed: {}", action, type(error).__name__)
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="control-plan store is unavailable",
@@ -711,7 +723,7 @@ def _map_lifecycle_errors(error: Exception) -> HTTPException:
         return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
     if isinstance(error, SQLAlchemyError):
         # loguru positional (the `error=` kwarg was silently dropped — no cause was logged).
-        logger.error("lifecycle store failed: {}", str(error))
+        logger.error("lifecycle store failed: {}", type(error).__name__)
         return HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="control-plan store is unavailable",
@@ -788,7 +800,7 @@ async def approve_shadow_plan(
         require_live_scada=False,
     )
     actor = _actor_subject(current_user)
-    policy = policy_from_settings(settings)
+    policy = policy_from_settings(resolve_active_settings(request, module_globals=globals()))
     authorization_evidence = build_authorization_evidence(
         principal=principal_from_user(current_user),
         request_id=getattr(request.state, "request_id", None),
@@ -853,7 +865,7 @@ async def activate_shadow_plan(
         require_live_scada=True,
     )
     actor = _actor_subject(current_user)
-    policy = policy_from_settings(settings)
+    policy = policy_from_settings(resolve_active_settings(request, module_globals=globals()))
     authorization_evidence = build_authorization_evidence(
         principal=principal_from_user(current_user),
         request_id=getattr(request.state, "request_id", None),
@@ -972,7 +984,7 @@ async def hold_control_plan(
     except LifecycleHistoryCorruptError as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
     except SQLAlchemyError as error:
-        logger.error("hold store failed: {}", str(error))
+        logger.error("hold store failed: {}", type(error).__name__)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="control-plan store is unavailable",
@@ -1027,7 +1039,7 @@ async def resume_control_plan(
     except LifecycleHistoryCorruptError as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
     except SQLAlchemyError as error:
-        logger.error("resume store failed: {}", str(error))
+        logger.error("resume store failed: {}", type(error).__name__)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="control-plan store is unavailable",
@@ -1068,7 +1080,7 @@ async def advance_control_plan_execution(
         # an opaque 500 (or a 404 that would drop a still-live campaign).
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
     except SQLAlchemyError as error:
-        logger.error("advance store failed: {}", str(error))
+        logger.error("advance store failed: {}", type(error).__name__)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="control-plan store is unavailable",
@@ -1080,3 +1092,9 @@ async def advance_control_plan_execution(
         "claimed": [str(intent_id) for intent_id in result.claimed_intent_ids],
         "invalidated": result.invalidated,
     }
+
+
+def __getattr__(name: str) -> Any:
+    if name == "settings":
+        return get_settings()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

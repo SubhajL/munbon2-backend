@@ -1,4 +1,4 @@
-from core.config import Settings
+from src.core.config import Settings
 
 
 def _seed_required_env(monkeypatch):

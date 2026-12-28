@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from schemas.machine_boundary import ValidationRejectionReason
+from ..schemas.machine_boundary import ValidationRejectionReason
 
 
 def _require_aware_utc(value: datetime) -> datetime:

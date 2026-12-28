@@ -15,8 +15,8 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping, Sequence
 
-from core.canonical_json import canonicalize, sha256_hex
-from core.command_intent import command_intent_content_hash, compile_command_intents
+from ..core.canonical_json import canonicalize, sha256_hex
+from ..core.command_intent import command_intent_content_hash, compile_command_intents
 
 ACTIVATION_FREEZE_SCHEMA_VERSION = 1
 ACTIVATION_DOCUMENT_SCHEMA_VERSION = 2

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from repositories.control_plan_projection_repository import (
+from src.repositories.control_plan_projection_repository import (
     ProjectionCorruptError,
     build_execution_state,
     build_intent_timeline,

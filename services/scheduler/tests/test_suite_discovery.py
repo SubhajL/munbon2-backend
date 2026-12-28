@@ -20,7 +20,7 @@ def test_full_scheduler_suite_collects_cleanly():
             "no:cacheprovider",
         ],
         cwd=SERVICE_ROOT,
-        env={**os.environ, "PYTHONPATH": "src"},
+        env={**os.environ, "PYTHONPATH": "."},
         capture_output=True,
         text=True,
         timeout=120,

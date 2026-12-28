@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pytest
 
-from core.control_plan_cursor import (
+from src.core.control_plan_cursor import (
     CURSOR_SCHEMA_VERSION,
     CursorError,
     decode_plan_cursor,

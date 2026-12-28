@@ -1,9 +1,9 @@
 """Locks for the migration-owned control domain (PR 4.2, roadmap-named)."""
 
-from core.database import Base
-from models.control_base import ControlBase
-import models  # noqa: F401  (registers every legacy model on Base)
-import models.control_plan  # noqa: F401  (registers control tables on ControlBase)
+from src.core.database import Base
+from src.models.control_base import ControlBase
+import src.models  # noqa: F401  (registers every legacy model on Base)
+import src.models.control_plan  # noqa: F401  (registers control tables on ControlBase)
 
 CONTROL_TABLES = {
     "scheduler.control_plan_runs",

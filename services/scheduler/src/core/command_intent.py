@@ -18,9 +18,9 @@ from typing import List
 
 from pydantic import ValidationError
 
-from core.canonical_json import canonicalize
-from core.device_capabilities import capability_member
-from schemas.machine_boundary import CommandIntent, CommandLineage
+from ..core.canonical_json import canonicalize
+from ..core.device_capabilities import capability_member
+from ..schemas.machine_boundary import CommandIntent, CommandLineage
 
 # Deterministic namespace (uuid5 is content-derived, not random) so intent ids are
 # stable across processes and replays.

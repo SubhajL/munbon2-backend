@@ -25,8 +25,8 @@ from typing import NamedTuple, Optional
 
 from pydantic import ValidationError
 
-from core.canonical_json import canonicalize, sha256_hex
-from schemas.machine_boundary import DeviceCapabilitySnapshot
+from ..core.canonical_json import canonicalize, sha256_hex
+from ..schemas.machine_boundary import DeviceCapabilitySnapshot
 
 CAPABILITY_HASH_DOMAIN_PREFIX = "munbon:device-capability-snapshot:v1\n"
 EMPTY_RELEASE_ID = "__empty__"

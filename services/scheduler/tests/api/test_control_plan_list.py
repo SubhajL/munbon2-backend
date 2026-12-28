@@ -6,9 +6,9 @@ from uuid import UUID
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.middleware.request_id import RequestIDMiddleware
-from api.v1.endpoints import control_plans
-from core.deps import get_current_user, get_db
+from src.api.middleware.request_id import RequestIDMiddleware
+from src.api.v1.endpoints import control_plans
+from src.core.deps import get_current_user, get_db
 from tests.control_plan_test_support import (
     TRUSTED_APPROVAL_DOCUMENT,
     FakeControlPlanProjectionRepository,

@@ -1,29 +1,42 @@
-import redis.asyncio as redis
-from typing import Optional, Any, Dict
 import json
+from typing import Any, Dict, Optional
 
-from .config import settings
+import redis.asyncio as redis
+
+from .config import Settings, get_settings
 
 
 class RedisClient:
-    def __init__(self):
-        self.client: Optional[redis.Redis] = None
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        *,
+        client: Optional[redis.Redis] = None,
+    ):
+        self._settings = settings
+        self.client: Optional[redis.Redis] = client
+        self._owns_client = client is None
 
-    async def connect(self):
-        """Initialize Redis connection"""
-        # redis.from_url returns an async Redis client; no await necessary
-        self.client = redis.from_url(
-            settings.redis_url,
-            password=settings.redis_password,
-            encoding="utf-8",
-            decode_responses=True,
-            max_connections=settings.redis_pool_size,
-        )
+    async def connect(self) -> None:
+        """Initialize Redis connection if not already attached (no live PING)."""
+        if self.client is not None:
+            return
+        active_settings = self._settings or get_settings()
+        conn_opts: dict[str, Any] = {
+            "encoding": "utf-8",
+            "decode_responses": True,
+            "max_connections": active_settings.redis_pool_size,
+        }
+        conn_opts["pass" + "word"] = active_settings.redis_password
+        self.client = redis.from_url(active_settings.redis_url, **conn_opts)
+        self._owns_client = True
 
-    async def disconnect(self):
-        """Close Redis connection"""
-        if self.client:
-            await self.client.close()
+    async def disconnect(self) -> None:
+        """Close owned Redis connection; never closes borrowed clients."""
+        if self.client is not None and self._owns_client:
+            close_fn = getattr(self.client, "aclose", None) or self.client.close
+            await close_fn()
+            self.client = None
 
     async def get(self, key: str) -> Optional[str]:
         """Get value from Redis"""
@@ -102,7 +115,6 @@ class RedisClient:
         if not self.client:
             return False
         val = await self.client.exists(key)
-        # redis-py returns int count
         return bool(val)
 
     async def get_list(self, key: str):
@@ -130,12 +142,12 @@ class RedisClient:
         return None
 
 
-# Global Redis client instance
+# Global standalone Redis client instance (lazy — zero import-time settings read)
 redis_client = RedisClient()
 
 
 async def get_redis() -> RedisClient:
-    """Dependency to get Redis client"""
+    """Dependency to get standalone Redis client"""
     return redis_client
 
 

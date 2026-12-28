@@ -2,11 +2,11 @@ from typing import Dict, List, Optional, Any
 from datetime import datetime, date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.deps import (
+from ....core.deps import (
     get_db,
     get_current_user,
     get_redis,
@@ -14,16 +14,17 @@ from core.deps import (
     require_operator,
     require_supervisor,
 )
-from core.redis import RedisClient
-from core.logger import get_logger
-from models.schedule import WeeklySchedule, ScheduledOperation
-from schemas.adaptation import (
+from ....core.redis import RedisClient
+from ....core.logger import get_logger
+from ....models.schedule import WeeklySchedule, ScheduledOperation
+from ....runtime import resolve_active_settings, resolve_runtime
+from ....schemas.adaptation import (
     AdaptationRequest, AdaptationResponse, AdaptationStrategy,
     GateFailureEvent, WeatherChangeEvent, DemandChangeEvent,
     ReoptimizationRequest, EmergencyOverride
 )
-from services.real_time_adapter import RealTimeAdapter
-from services.clients import ROSClient, GISClient, FlowMonitoringClient
+from ....services.real_time_adapter import RealTimeAdapter
+from ....services.clients import ROSClient, GISClient, FlowMonitoringClient
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -38,7 +39,8 @@ async def handle_gate_failure(
     event: GateFailureEvent,
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ) -> AdaptationResponse:
     """
     Handle automated gate failure and adapt schedule.
@@ -74,21 +76,27 @@ async def handle_gate_failure(
             detail="No active schedule found"
         )
     
-    # Initialize adapter
-    ros_client = ROSClient()
-    gis_client = GISClient()
-    flow_client = FlowMonitoringClient()
-    
-    adapter = RealTimeAdapter(db, redis, ros_client, gis_client, flow_client)
-    
-    # Handle gate failure
-    adaptation = await adapter.handle_gate_failure(
-        schedule_id=schedule.id,
-        gate_id=event.gate_id,
-        failure_type=event.failure_type,
-        estimated_repair_hours=event.estimated_repair_hours,
-        timestamp=event.timestamp or datetime.utcnow()
-    )
+    active_settings = resolve_active_settings(http_request)
+    runtime = resolve_runtime(http_request)
+    hc = runtime.http_clients if runtime is not None else None
+    ros_client = ROSClient(settings=active_settings, client=hc.ros if hc else None)
+    gis_client = GISClient(settings=active_settings, client=hc.gis if hc else None)
+    flow_client = FlowMonitoringClient(settings=active_settings, client=hc.flow if hc else None)
+    try:
+        adapter = RealTimeAdapter(
+            db, redis, ros_client, gis_client, flow_client, settings=active_settings
+        )
+        adaptation = await adapter.handle_gate_failure(
+            schedule_id=schedule.id,
+            gate_id=event.gate_id,
+            failure_type=event.failure_type,
+            estimated_repair_hours=event.estimated_repair_hours,
+            timestamp=event.timestamp or datetime.utcnow()
+        )
+    finally:
+        await ros_client.close()
+        await gis_client.close()
+        await flow_client.close()
     
     return AdaptationResponse(
         adaptation_id=adaptation["id"],
@@ -116,7 +124,8 @@ async def handle_weather_change(
     event: WeatherChangeEvent,
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ) -> AdaptationResponse:
     """
     Handle weather changes and adapt irrigation schedule.
@@ -141,18 +150,24 @@ async def handle_weather_change(
             detail="No active schedule found"
         )
     
-    # Initialize adapter
-    ros_client = ROSClient()
-    gis_client = GISClient()
-    flow_client = FlowMonitoringClient()
-    
-    adapter = RealTimeAdapter(db, redis, ros_client, gis_client, flow_client)
-    
-    # Handle weather change
-    adaptation = await adapter.handle_weather_change(
-        schedule_id=schedule.id,
-        weather_data=event.dict()
-    )
+    active_settings = resolve_active_settings(http_request)
+    runtime = resolve_runtime(http_request)
+    hc = runtime.http_clients if runtime is not None else None
+    ros_client = ROSClient(settings=active_settings, client=hc.ros if hc else None)
+    gis_client = GISClient(settings=active_settings, client=hc.gis if hc else None)
+    flow_client = FlowMonitoringClient(settings=active_settings, client=hc.flow if hc else None)
+    try:
+        adapter = RealTimeAdapter(
+            db, redis, ros_client, gis_client, flow_client, settings=active_settings
+        )
+        adaptation = await adapter.handle_weather_change(
+            schedule_id=schedule.id,
+            weather_data=event.dict()
+        )
+    finally:
+        await ros_client.close()
+        await gis_client.close()
+        await flow_client.close()
     
     # Determine strategy based on changes
     strategy = AdaptationStrategy.NONE
@@ -187,7 +202,8 @@ async def handle_demand_change(
     event: DemandChangeEvent,
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ) -> AdaptationResponse:
     """
     Handle sudden demand changes (e.g., emergency water requests).
@@ -210,22 +226,28 @@ async def handle_demand_change(
             detail="No active schedule found"
         )
     
-    # Initialize adapter
-    ros_client = ROSClient()
-    gis_client = GISClient()
-    flow_client = FlowMonitoringClient()
-    
-    adapter = RealTimeAdapter(db, redis, ros_client, gis_client, flow_client)
-    
-    # Handle demand change
-    adaptation = await adapter.handle_demand_change(
-        schedule_id=schedule.id,
-        zone_id=event.zone_id,
-        plot_ids=event.plot_ids,
-        demand_change_m3=event.additional_demand_m3,
-        urgency=event.urgency,
-        reason=event.reason
-    )
+    active_settings = resolve_active_settings(http_request)
+    runtime = resolve_runtime(http_request)
+    hc = runtime.http_clients if runtime is not None else None
+    ros_client = ROSClient(settings=active_settings, client=hc.ros if hc else None)
+    gis_client = GISClient(settings=active_settings, client=hc.gis if hc else None)
+    flow_client = FlowMonitoringClient(settings=active_settings, client=hc.flow if hc else None)
+    try:
+        adapter = RealTimeAdapter(
+            db, redis, ros_client, gis_client, flow_client, settings=active_settings
+        )
+        adaptation = await adapter.handle_demand_change(
+            schedule_id=schedule.id,
+            zone_id=event.zone_id,
+            plot_ids=event.plot_ids,
+            demand_change_m3=event.additional_demand_m3,
+            urgency=event.urgency,
+            reason=event.reason
+        )
+    finally:
+        await ros_client.close()
+        await gis_client.close()
+        await flow_client.close()
     
     # Determine strategy
     strategy = AdaptationStrategy.INCREASE_FLOW
@@ -258,7 +280,8 @@ async def reoptimize_schedule(
     request: ReoptimizationRequest,
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ) -> Dict[str, Any]:
     """
     Trigger full reoptimization of remaining schedule.
@@ -300,20 +323,26 @@ async def reoptimize_schedule(
     )
     operations = remaining_ops.scalars().all()
     
-    # Initialize services
-    ros_client = ROSClient()
-    gis_client = GISClient()
-    flow_client = FlowMonitoringClient()
-    
-    adapter = RealTimeAdapter(db, redis, ros_client, gis_client, flow_client)
-    
-    # Trigger reoptimization
-    result = await adapter.reoptimize_schedule(
-        schedule_id=schedule.id,
-        from_date=request.from_date,
-        constraints=request.constraints,
-        reason=request.reason
-    )
+    active_settings = resolve_active_settings(http_request)
+    runtime = resolve_runtime(http_request)
+    hc = runtime.http_clients if runtime is not None else None
+    ros_client = ROSClient(settings=active_settings, client=hc.ros if hc else None)
+    gis_client = GISClient(settings=active_settings, client=hc.gis if hc else None)
+    flow_client = FlowMonitoringClient(settings=active_settings, client=hc.flow if hc else None)
+    try:
+        adapter = RealTimeAdapter(
+            db, redis, ros_client, gis_client, flow_client, settings=active_settings
+        )
+        result = await adapter.reoptimize_schedule(
+            schedule_id=schedule.id,
+            from_date=request.from_date,
+            constraints=request.constraints,
+            reason=request.reason
+        )
+    finally:
+        await ros_client.close()
+        await gis_client.close()
+        await flow_client.close()
     
     return {
         "status": "success",

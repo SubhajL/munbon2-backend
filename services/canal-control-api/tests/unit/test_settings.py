@@ -414,21 +414,24 @@ def test_domain_projections_match_consumer_contracts_and_redact_secrets(
     assert ros_cfg["source_pool_max"] == 4
     assert parse_redis_endpoint(ros_cfg["redis_url"].get_secret_value()).db == 5
 
-    # Scheduler contract checks (incl. explicit claim forwarding & auth-preserving DSN).
+    # Scheduler contract checks (incl. explicit claim forwarding, connect_args & auth-preserving DSN).
     assert isinstance(sched_cfg["cors_origins"], list)
     assert sched_cfg["database_url"].get_secret_value().startswith("postgresql+asyncpg://")
+    assert sched_cfg["database_connect_args"] == {}
     assert sched_cfg["database_pool_size"] == 7
     assert sched_cfg["database_max_overflow"] == 0
     assert isinstance(sched_cfg[_SCHED_SVC_KEY], SecretStr)
     assert "scheduler_service_jwt_issuer" not in sched_cfg
     assert "scheduler_service_jwt_audience" not in sched_cfg
     assert "scheduler_service_jwt_subject" not in sched_cfg
+    assert len(sched_cfg) == 30
     assert parse_redis_endpoint(sched_cfg["redis_url"].get_secret_value()).db == 4
 
     env_claims = _base_env()
     canary_db_auth = "dbauth_canary_5566"
-    env_claims["POSTGRES_URL"] = _synthetic_pg_url(
-        "db.example.invalid", "munbon_dev", auth=canary_db_auth
+    env_claims["POSTGRES_URL"] = (
+        _synthetic_pg_url("db.example.invalid", "munbon_dev", auth=canary_db_auth)
+        + "?sslmode=require&application_name=munbon-canal-test"
     )
     env_claims["SCHEDULER_SERVICE_JWT_ISSUER"] = "custom-issuer"
     env_claims["SCHEDULER_SERVICE_JWT_AUDIENCE"] = "custom-aud"
@@ -436,9 +439,15 @@ def test_domain_projections_match_consumer_contracts_and_redact_secrets(
     sched_claims = CanalMonolithSettings.from_env(env_claims).to_scheduler_config()
     assert canary_db_auth in sched_claims["database_url"].get_secret_value()
     assert canary_db_auth not in repr(sched_claims)
+    assert sched_claims["database_connect_args"]["ssl"] == "require"
+    assert (
+        sched_claims["database_connect_args"]["server_settings"]["application_name"]
+        == "munbon-canal-test"
+    )
     assert sched_claims["scheduler_service_jwt_issuer"] == "custom-issuer"
     assert sched_claims["scheduler_service_jwt_audience"] == "custom-aud"
     assert sched_claims["scheduler_service_jwt_subject"] == "custom-sub"
+    assert len(sched_claims) == 33
 
     # BFF contract checks
     assert isinstance(bff_cfg["cors_origins"], str)

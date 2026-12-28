@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 
-from core.redis import RedisClient
+from src.core.redis import RedisClient
 
 
 class _StubRedis:

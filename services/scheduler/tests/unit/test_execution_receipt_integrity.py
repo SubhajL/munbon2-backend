@@ -6,8 +6,8 @@ from uuid import UUID
 
 import pytest
 
-from core.canonical_json import canonicalize
-from repositories.control_plan_repository import (
+from src.core.canonical_json import canonicalize
+from src.repositories.control_plan_repository import (
     ExecutionReceiptCorruptError,
     text_sha256,
     verify_stored_execution_receipt,

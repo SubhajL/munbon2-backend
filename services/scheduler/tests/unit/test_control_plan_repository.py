@@ -6,12 +6,12 @@ from uuid import UUID
 
 import pytest
 
-from core.control_plan import (
+from src.core.control_plan import (
     canonical_json_text,
     control_plan_draft_hash,
     control_plan_input_hash,
 )
-from repositories.control_plan_repository import (
+from src.repositories.control_plan_repository import (
     DraftPlanRecord,
     DraftStoreCorruptError,
     TransitionRecord,

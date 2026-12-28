@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import jwt
 import pytest
 
-from core.service_token import mint_scheduler_service_token
+from src.core.service_token import mint_scheduler_service_token
 
 SECRET = "sched-service-secret-of-quite-sufficient-length-xyz"
 OPERATOR_SECRET = "a-different-operator-secret-also-sufficiently-long-1"

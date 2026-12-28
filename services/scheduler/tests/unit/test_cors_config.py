@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from core.config import Settings
+from src.core.config import Settings
 from tests.unit.test_config import _seed_required_env
 
 
@@ -162,7 +162,7 @@ def test_main_cors_middleware_uses_settings_cors_origins_not_wildcard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _seed_base_env(monkeypatch)
-    main_module = importlib.import_module("main")
+    main_module = importlib.import_module("src.main")
 
     cors_middlewares = [
         m for m in main_module.app.user_middleware if m.cls is CORSMiddleware

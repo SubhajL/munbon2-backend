@@ -3,12 +3,12 @@
 import httpx
 import pytest
 
-from services.clients.scada_client_errors import (
+from src.services.clients.scada_client_errors import (
     ScadaContractViolation,
     ScadaServiceAuthError,
     ScadaUnavailableError,
 )
-from services.clients.scada_readback_client import ScadaReadbackClient, _READBACK_PATH
+from src.services.clients.scada_readback_client import ScadaReadbackClient, _READBACK_PATH
 
 
 def _client(handler, *, token="service-token"):

@@ -22,7 +22,7 @@ from tests.control_plan_test_support import (
     authority_outbox_rows,
 )
 
-from core.authority_grant import (
+from src.core.authority_grant import (
     EVENT_GRANTED,
     EVENT_RENEWED,
     EVENT_REVOKED,
@@ -43,7 +43,7 @@ from core.authority_grant import (
     verify_fail_safe_close_authority,
     verify_execution_authority,
 )
-from core.canonical_json import canonicalize
+from src.core.canonical_json import canonicalize
 
 NOW = datetime(2026, 7, 20, 12, 0, 0, tzinfo=timezone.utc)
 HOUR = timedelta(hours=1)

@@ -7,7 +7,7 @@ from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core.deps import (
+from ....core.deps import (
     get_db,
     get_current_user,
     get_redis,
@@ -15,10 +15,10 @@ from core.deps import (
     require_field_team,
     require_operator,
 )
-from core.redis import RedisClient
-from core.logger import get_logger
-from models.schedule import ScheduledOperation, WeeklySchedule
-from schemas.operation import (
+from ....core.redis import RedisClient
+from ....core.logger import get_logger
+from ....models.schedule import ScheduledOperation, WeeklySchedule
+from ....schemas.operation import (
     OperationResponse, OperationUpdate, OperationStatus,
     OperationSummary, GateOperationHistory
 )

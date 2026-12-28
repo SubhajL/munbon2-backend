@@ -5,7 +5,7 @@ from typing import Optional
 
 import pytest
 
-from core.control_plan_lifecycle import (
+from src.core.control_plan_lifecycle import (
     ApprovalCoverageError,
     ApprovalFreezeMismatchError,
     IllegalTransitionError,
@@ -122,7 +122,7 @@ class TestActivationEdges:
         )
 
     def test_shadow_active_is_not_terminal(self):
-        from core.control_plan_lifecycle import STATE_ACTIVATED, TERMINAL_STATES
+        from src.core.control_plan_lifecycle import STATE_ACTIVATED, TERMINAL_STATES
 
         assert STATE_ACTIVATED not in TERMINAL_STATES
 

@@ -1,12 +1,12 @@
 import httpx
 import pytest
 
-from services.clients.scada_client_errors import (
+from src.services.clients.scada_client_errors import (
     ScadaContractViolation,
     ScadaServiceAuthError,
     ScadaUnavailableError,
 )
-from services.clients.scada_execution_client import ScadaExecutionClient, _EXECUTE_PATH
+from src.services.clients.scada_execution_client import ScadaExecutionClient, _EXECUTE_PATH
 
 INTENT_ID = "11111111-1111-4111-8111-111111111111"
 IDEM = "cmd.plan.1.1"

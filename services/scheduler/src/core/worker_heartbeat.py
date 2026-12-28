@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from core.logger import get_logger
+from ..core.logger import get_logger
 
 logger = get_logger(__name__)
 
@@ -38,7 +38,7 @@ async def record_dispatch_heartbeat(
         await redis.set(key, now.isoformat(), expire=ttl_seconds)
         return True
     except Exception as error:  # noqa: BLE001 - the heartbeat must never fail the tick
-        logger.error("dispatch heartbeat write failed (non-fatal): {}", str(error))
+        logger.error("dispatch heartbeat write failed (non-fatal): {}", type(error).__name__)
         return False
 
 

@@ -67,9 +67,9 @@ async def test_enforce_reconcile_records_observation_and_holds_the_plan():
 
     engine, sessions = _sessions()
     try:
-        from repositories.control_plan_repository import PostgresControlPlanRepository
-        from services.open_loop_execution_service import OpenLoopExecutionService
-        from services.readback_reconciliation_service import ReadbackReconciliationService
+        from src.repositories.control_plan_repository import PostgresControlPlanRepository
+        from src.services.open_loop_execution_service import OpenLoopExecutionService
+        from src.services.readback_reconciliation_service import ReadbackReconciliationService
 
         repo = PostgresControlPlanRepository()
         open_loop = OpenLoopExecutionService(repo, clock=lambda: NOW, execution_mode="shadow")

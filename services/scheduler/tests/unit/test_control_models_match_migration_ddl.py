@@ -3,8 +3,8 @@
 import re
 from pathlib import Path
 
-import models.control_plan  # noqa: F401  (registers control tables)
-from models.control_base import ControlBase
+import src.models.control_plan  # noqa: F401  (registers control tables)
+from src.models.control_base import ControlBase
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 UP_FILES = sorted(MIGRATIONS_DIR.glob("*.up.sql"))
@@ -127,7 +127,7 @@ def test_migration_0010_reason_vocab_matches_the_frozen_contract():
     """
     from typing import get_args
 
-    from schemas.machine_boundary import ValidationRejectionReason
+    from src.schemas.machine_boundary import ValidationRejectionReason
 
     contract = set(get_args(ValidationRejectionReason))
     sql = (MIGRATIONS_DIR / "0010_shadow_dispatch_receipts.up.sql").read_text()
@@ -140,12 +140,12 @@ def test_migration_0010_reason_vocab_matches_the_frozen_contract():
 def test_migration_0011_verdict_and_mode_vocab_match_the_constants():
     """L6/L3: the 0011 verdict + mode CHECK vocab must equal the Python constants so a drift is
     caught by a test, not a runtime INSERT failure."""
-    from core.readback_reconciliation import (
+    from src.core.readback_reconciliation import (
         VERDICT_MISMATCH,
         VERDICT_OK,
         VERDICT_UNAVAILABLE,
     )
-    from services.readback_reconciliation_service import MODE_ENFORCE, MODE_OBSERVE
+    from src.services.readback_reconciliation_service import MODE_ENFORCE, MODE_OBSERVE
 
     sql = (MIGRATIONS_DIR / "0011_gate_readback_observations.up.sql").read_text()
     verdict = re.search(r"verdict IN \(([^)]*)\)", sql)

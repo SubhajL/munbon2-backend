@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from core.control_plan import (
+from src.core.control_plan import (
     DRAFT_HASH_PREFIX,
     INPUT_HASH_PREFIX,
     canonical_json_text,

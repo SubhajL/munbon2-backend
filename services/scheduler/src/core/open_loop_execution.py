@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Sequence
 
-from core.control_plan_lifecycle import (
+from ..core.control_plan_lifecycle import (
     STATE_ACTIVATED,
     TERMINAL_STATES,
     TRANSITION_SHADOW_ACTIVATED,

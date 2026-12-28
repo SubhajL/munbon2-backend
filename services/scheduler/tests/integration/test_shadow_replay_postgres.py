@@ -21,10 +21,10 @@ import pytest
 from sqlalchemy import text
 
 import migrations.migrate as migrate
-from core.command_intent import command_intent_content_hash
-from schemas.control_plan import DraftControlPlanRequest
-from schemas.machine_boundary import CommandIntent
-from services.clients.scada_validation_client import ScadaValidationClient
+from src.core.command_intent import command_intent_content_hash
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.schemas.machine_boundary import CommandIntent
+from src.services.clients.scada_validation_client import ScadaValidationClient
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeRosGisClient,

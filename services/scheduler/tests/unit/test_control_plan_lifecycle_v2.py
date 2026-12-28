@@ -12,10 +12,10 @@ from functools import partial
 
 import pytest
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from core.control_plan_lifecycle import (
+from src.core.control_plan_lifecycle import (
     ApprovalCoverageError,
     ApprovalFreezeMismatchError,
     build_shadow_approval_document,
@@ -25,8 +25,8 @@ from core.control_plan_lifecycle import (
     validate_shadow_approval_coverage,
     verify_shadow_approval_freeze,
 )
-from core.predicted_delivery_ledger import predicted_delivery_ledger_sha256
-from schemas.control_plan import DraftControlPlanRequest
+from src.core.predicted_delivery_ledger import predicted_delivery_ledger_sha256
+from src.schemas.control_plan import DraftControlPlanRequest
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeRepository,
@@ -35,7 +35,7 @@ from tests.control_plan_test_support import (
     requirement_item,
     snapshot_mirror,
 )
-from services.control_plan_service import ControlPlanDraftService
+from src.services.control_plan_service import ControlPlanDraftService
 
 
 async def _run_blocking(func, *args, **kwargs):

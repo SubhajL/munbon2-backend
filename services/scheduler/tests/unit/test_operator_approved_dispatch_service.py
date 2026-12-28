@@ -6,14 +6,14 @@ from uuid import UUID
 
 import pytest
 
-from core.authority_grant import ExecutionAuthorityError
-from core.canonical_json import canonicalize
-from core.command_intent import command_intent_content_hash
-from repositories.control_plan_repository import OutboxRow
-from schemas.machine_boundary import CommandIntent
-from schemas.machine_execution import ExecutionReceipt
-from services.clients.scada_execution_client import ExecutionDispatchResult
-from services.operator_approved_dispatch_service import OperatorApprovedDispatchService
+from src.core.authority_grant import ExecutionAuthorityError
+from src.core.canonical_json import canonicalize
+from src.core.command_intent import command_intent_content_hash
+from src.repositories.control_plan_repository import OutboxRow
+from src.schemas.machine_boundary import CommandIntent
+from src.schemas.machine_execution import ExecutionReceipt
+from src.services.clients.scada_execution_client import ExecutionDispatchResult
+from src.services.operator_approved_dispatch_service import OperatorApprovedDispatchService
 
 NOW = datetime(2026, 7, 20, 3, 0, tzinfo=timezone.utc)
 PLAN_ID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")

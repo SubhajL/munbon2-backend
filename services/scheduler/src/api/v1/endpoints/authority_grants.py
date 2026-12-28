@@ -15,20 +15,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import (
+from ....core.auth import (
     build_authorization_evidence,
     policy_from_settings,
     principal_from_user,
 )
-from core.authority_grant import (
+from ....core.authority_grant import (
     AuthorityEvidenceCorruptError,
     AuthorityEvidenceError,
     AuthorityHistoryCorruptError,
     ExecutionAuthorityError,
 )
-from core.config import settings
-from core.control_plan_lifecycle import LifecycleHistoryCorruptError
-from core.deps import (
+from ....core.control_plan_lifecycle import LifecycleHistoryCorruptError
+from ....core.deps import (
     get_current_user,
     get_db,
     get_redis,
@@ -36,10 +35,10 @@ from core.deps import (
     require_strict_approval_policy,
     require_supervisor,
 )
-from core.redis import RedisClient
-from core.device_capabilities import empty_device_capability_snapshot
-from core.logger import get_logger
-from repositories.control_plan_repository import (
+from ....core.device_capabilities import empty_device_capability_snapshot
+from ....core.logger import get_logger
+from ....core.redis import RedisClient
+from ....repositories.control_plan_repository import (
     AuthorityEvidenceStoreCorruptError,
     AuthorityGrantConflictError,
     AuthorityGrantCorruptError,
@@ -47,7 +46,8 @@ from repositories.control_plan_repository import (
     PlanNotShadowActiveForAuthorityError,
     PostgresControlPlanRepository,
 )
-from schemas.authority_grant import (
+from ....runtime import resolve_active_settings
+from ....schemas.authority_grant import (
     AuthorityApplicabilityResponse,
     AuthorityGrantRenewalRequest,
     AuthorityGrantRequest,
@@ -56,13 +56,13 @@ from schemas.authority_grant import (
     AuthorityGrantRevocationRequest,
     build_grant_response,
 )
-from services.authority_grant_service import (
+from ....services.authority_grant_service import (
     AuthorityGrantService,
     RenewalNotAllowedError,
     UnknownAuthorityGrantError,
     UnknownPlanForGrantError,
 )
-from api.v1.operator_controls import (
+from ..operator_controls import (
     get_auth_step_up_client,
     get_scada_operator_client,
     require_operator_confirmation,
@@ -80,7 +80,15 @@ def get_authority_grant_service(request: Request) -> AuthorityGrantService:
     snapshot = getattr(request.app.state, "device_capability_snapshot", None)
     if snapshot is None:
         snapshot = empty_device_capability_snapshot()
-    return AuthorityGrantService(PostgresControlPlanRepository(), snapshot=snapshot)
+    active_settings = resolve_active_settings(request)
+    return AuthorityGrantService(
+        PostgresControlPlanRepository(),
+        snapshot=snapshot,
+        lease_hours=active_settings.control_authority_lease_hours,
+        authorization_policy_version=(
+            active_settings.control_plan_authorization_policy_version
+        ),
+    )
 
 
 def _actor_subject(current_user: Dict) -> str:
@@ -151,10 +159,11 @@ async def _run(action):
 
 
 def _build_evidence(request: Request, current_user: Dict, evidence_refs):
+    active_settings = resolve_active_settings(request)
     return build_authorization_evidence(
         principal=principal_from_user(current_user),
         request_id=getattr(request.state, "request_id", None),
-        policy=policy_from_settings(settings),
+        policy=policy_from_settings(active_settings),
         evidence_refs=evidence_refs,
     )
 

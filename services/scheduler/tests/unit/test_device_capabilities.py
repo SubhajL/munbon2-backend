@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from core.device_capabilities import (
+from src.core.device_capabilities import (
     CapabilityMembershipError,
     DeviceCapabilityConfigError,
     capability_member,
@@ -38,7 +38,7 @@ def _valid_snapshot() -> dict:
             }
         },
     }
-    from core.canonical_json import canonicalize, sha256_hex
+    from src.core.canonical_json import canonicalize, sha256_hex
 
     snapshot["capability_hash"] = sha256_hex(
         "munbon:device-capability-snapshot:v1\n" + canonicalize(snapshot)
@@ -146,6 +146,6 @@ def test_capability_member_rejects_a_non_member_position_including_a_near_miss()
 
 
 def _load_from_dict(data):
-    from schemas.machine_boundary import DeviceCapabilitySnapshot
+    from src.schemas.machine_boundary import DeviceCapabilitySnapshot
 
     return DeviceCapabilitySnapshot(**data)

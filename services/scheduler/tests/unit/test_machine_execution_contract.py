@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 from jsonschema import Draft202012Validator
 
-from schemas.machine_execution import ExecutionReceipt
+from src.schemas.machine_execution import ExecutionReceipt
 
 
 def _root():

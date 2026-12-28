@@ -1,6 +1,6 @@
 import pytest
 
-from core.operator_confirmation import (
+from src.core.operator_confirmation import (
     OperatorConfirmationError,
     expected_confirmation,
     require_exact_confirmation,

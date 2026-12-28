@@ -12,11 +12,11 @@ treat outputs as provisional.
 ```bash
 python3.11 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-PYTHONPATH=src ./venv/bin/python -m pytest -q     # THE gate (pytest.ini: testpaths=tests)
-python src/main.py                                 # dev server
+pip install --no-index --no-build-isolation --no-deps ../../packages/water-planning-core
+PYTHONPATH=. ./venv/bin/python -m pytest -q       # THE gate (pytest.ini: testpaths=tests)
+python -m src.main                                 # dev server
 ```
-`.env` is load-bearing: `core/config.py` Settings has required fields with no defaults —
-bare pytest fails at import without it.
+`.env` is load-bearing for standalone runtime startup (`src/core/config.py` Settings has required fields with no defaults), while `tests/conftest.py` seeds dummy URLs/JWT env for offline pytest discovery. Importing `munbon_canal.scheduler` (or `src.*`) has zero import-time settings, DB, Redis, or logging side effects. The offline PEP 517/660 package `munbon-canal-scheduler` exposes `munbon_canal.scheduler` (`create_app`, `SchedulerRuntime`, `SchedulerHttpClients`) and `munbon_canal.scheduler.migrations` for `canal-control-api` monolith composition.
 The runtime manifest owns `loguru==0.7.3`, which `core/logger.py` imports during
 application startup. SQLAlchemy declares its `asyncio` extra so async engine
 construction also installs `greenlet` on platforms where the base wheel does not;

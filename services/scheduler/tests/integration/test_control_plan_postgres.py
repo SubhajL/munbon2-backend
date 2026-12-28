@@ -12,14 +12,14 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import migrations.migrate as migrate
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from repositories.control_plan_repository import (
+from src.repositories.control_plan_repository import (
     PostgresControlPlanRepository,
 )
-from schemas.control_plan import DraftControlPlanRequest
-from services.control_plan_service import ControlPlanDraftService
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.services.control_plan_service import ControlPlanDraftService
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeRosGisClient,
@@ -292,11 +292,11 @@ async def test_control_plan_migration_and_repository_on_real_postgres():
             import json as _json
             from dataclasses import replace as dc_replace
 
-            from core.control_plan import (
+            from src.core.control_plan import (
                 canonical_json_text,
                 control_plan_draft_hash,
             )
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 build_draft_hash_document,
                 provenance_reference_document_for_record,
                 provenance_reference_sha256,
@@ -455,10 +455,10 @@ async def test_0004_list_indexes_apply_rollback_reapply_and_apply_all():
 
 @pytest.mark.asyncio
 async def test_list_projection_keyset_over_real_rows_no_dup_or_gap():
-    from repositories.control_plan_projection_repository import (
+    from src.repositories.control_plan_projection_repository import (
         PostgresControlPlanProjectionRepository,
     )
-    from schemas.control_plan import ControlPlanListFilters
+    from src.schemas.control_plan import ControlPlanListFilters
 
     conn = await _connect()
     try:
@@ -525,10 +525,10 @@ async def test_list_projection_keyset_over_real_rows_no_dup_or_gap():
 
 @pytest.mark.asyncio
 async def test_list_keyset_breaks_ties_on_plan_version_real_postgres():
-    from repositories.control_plan_projection_repository import (
+    from src.repositories.control_plan_projection_repository import (
         PostgresControlPlanProjectionRepository,
     )
-    from schemas.control_plan import ControlPlanListFilters
+    from src.schemas.control_plan import ControlPlanListFilters
 
     conn = await _connect()
     try:
@@ -621,11 +621,11 @@ async def test_list_keyset_breaks_ties_on_plan_version_real_postgres():
 
 @pytest.mark.asyncio
 async def test_list_filter_and_returned_state_are_one_snapshot_real_postgres():
-    from repositories.control_plan_projection_repository import (
+    from src.repositories.control_plan_projection_repository import (
         PostgresControlPlanProjectionRepository,
     )
-    from schemas.control_plan import ControlPlanListFilters
-    from services.control_plan_lifecycle_service import (
+    from src.schemas.control_plan import ControlPlanListFilters
+    from src.services.control_plan_lifecycle_service import (
         ControlPlanLifecycleService,
     )
 
@@ -696,7 +696,7 @@ async def test_list_filter_and_returned_state_are_one_snapshot_real_postgres():
 
 @pytest.mark.asyncio
 async def test_review_lifecycle_and_edge_graph_on_real_postgres():
-    from services.control_plan_lifecycle_service import (
+    from src.services.control_plan_lifecycle_service import (
         ControlPlanLifecycleService,
         current_lifecycle_state,
     )
@@ -787,7 +787,7 @@ async def test_review_lifecycle_and_edge_graph_on_real_postgres():
             # TransitionConflictError (the real IntegrityError → typed mapping).
             from datetime import datetime, timezone
 
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 TransitionConflictError,
                 TransitionRecord,
             )
@@ -990,7 +990,7 @@ async def test_0005_v2_check_rejects_null_engine_or_artifact_or_ledger():
 
         # A legacy v1 feasible row (no provenance, full response kept, sha matching
         # the response) still inserts fine under the v1 branch.
-        from repositories.control_plan_repository import text_sha256
+        from src.repositories.control_plan_repository import text_sha256
 
         v1_response = (
             '{"members":[{"member":"lower","status":"completed"},'
@@ -1018,10 +1018,10 @@ async def test_v2_content_sha_lists_and_filters_on_real_postgres():
     """FIX 4: a feasible+completed v2 plan (response sha NULL) lists with a content
     sha equal to its artifact_sha256 and is filterable by ?prediction_content_sha256
     — the COALESCE(prediction_response_sha256, artifact_sha256) projection."""
-    from repositories.control_plan_projection_repository import (
+    from src.repositories.control_plan_projection_repository import (
         PostgresControlPlanProjectionRepository,
     )
-    from schemas.control_plan import ControlPlanListFilters
+    from src.schemas.control_plan import ControlPlanListFilters
 
     conn = await _connect()
     try:
@@ -1094,9 +1094,9 @@ async def test_v1_feasible_row_loads_verifies_and_approves_on_real_postgres():
     import json as _json
     from dataclasses import replace as dc_replace
 
-    from core.control_plan import control_plan_draft_hash
-    from core.control_plan_lifecycle import validate_shadow_approval_coverage
-    from repositories.control_plan_repository import (
+    from src.core.control_plan import control_plan_draft_hash
+    from src.core.control_plan_lifecycle import validate_shadow_approval_coverage
+    from src.repositories.control_plan_repository import (
         build_draft_hash_document,
         text_sha256,
     )
@@ -1205,8 +1205,8 @@ async def test_bounded_multi_statement_reads_are_single_snapshot_real_postgres()
     from sqlalchemy import text as sa_text
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from models.control_plan import ControlStateTransition
-    from repositories.control_plan_projection_repository import (
+    from src.models.control_plan import ControlStateTransition
+    from src.repositories.control_plan_projection_repository import (
         PostgresControlPlanProjectionRepository,
         history_header_query,
         history_transitions_query,
@@ -1294,8 +1294,8 @@ async def test_projections_over_real_postgres_match_detail():
     """PR 4.4b-3: the three BOUNDED per-plan reads, run against a real stored v2
     draft, return EXACTLY the projections built from the full ``_assemble`` detail —
     proving the bounded queries load the same values without loading the aggregate."""
-    from api.v1.endpoints.control_plans import _response_from_record
-    from repositories.control_plan_projection_repository import (
+    from src.api.v1.endpoints.control_plans import _response_from_record
+    from src.repositories.control_plan_projection_repository import (
         PostgresControlPlanProjectionRepository,
         build_ledger_projection,
         build_lifecycle_history,
@@ -1598,7 +1598,7 @@ async def test_run_without_campaign_mapping_fails_closed_on_read():
     fails closed (DraftStoreCorruptError -> HTTP 503) rather than fabricating or
     backfilling a campaign on the read path (which would mutate an immutable row).
     """
-    from repositories.control_plan_repository import DraftStoreCorruptError
+    from src.repositories.control_plan_repository import DraftStoreCorruptError
     from tests.control_plan_test_support import FakeRepository
 
     conn = await _connect()
@@ -1657,7 +1657,7 @@ async def test_concurrent_campaign_allocation_serializes_on_advisory_lock():
     from sqlalchemy import text as sa_text
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from models.control_plan import (
+    from src.models.control_plan import (
         ControlPlanCampaignVersion,
         ControlPlanRun,
     )

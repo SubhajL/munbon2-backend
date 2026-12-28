@@ -6,21 +6,21 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 from uuid import UUID, uuid4
 
-from core.authority_grant import (
+from ..core.authority_grant import (
     ExecutionAuthorityError,
     derive_authority_grant_status,
     verify_command_intent_row,
     verify_execution_authority,
     verify_fail_safe_close_authority,
 )
-from core.canonical_json import canonicalize, sha256_hex
-from core.config import settings as default_settings
-from core.control_plan_lifecycle import derive_control_plan_state
-from core.operator_approved_execution import promote_command_intent
-from core.open_loop_execution import is_plan_held
-from core.service_token import mint_scheduler_service_token
-from repositories.control_plan_repository import ExecutionEventRow, ExecutionReceiptRow
-from services.clients.scada_client_errors import ScadaClientError
+from ..core.canonical_json import canonicalize, sha256_hex
+from ..core.config import get_settings
+from ..core.control_plan_lifecycle import derive_control_plan_state
+from ..core.operator_approved_execution import promote_command_intent
+from ..core.open_loop_execution import is_plan_held
+from ..core.service_token import mint_scheduler_service_token
+from ..repositories.control_plan_repository import ExecutionEventRow, ExecutionReceiptRow
+from ..services.clients.scada_client_errors import ScadaClientError
 
 EXECUTION_MODE_OPERATOR_APPROVED = "operator_approved_open_loop"
 
@@ -43,7 +43,7 @@ class OperatorApprovedDispatchService:
         authority_verifier=verify_execution_authority,
         fail_safe_verifier=verify_fail_safe_close_authority,
         token_minter=mint_scheduler_service_token,
-        token_settings=default_settings,
+        token_settings=None,
         worker_id: str = "scheduler-operator-approved-dispatcher",
     ):
         self._repository = repository
@@ -54,7 +54,7 @@ class OperatorApprovedDispatchService:
         self._verify = authority_verifier
         self._verify_fail_safe = fail_safe_verifier
         self._token_minter = token_minter
-        self._token_settings = token_settings
+        self._token_settings = token_settings if token_settings is not None else get_settings()
         self._worker_id = worker_id
 
     async def aclose(self) -> None:

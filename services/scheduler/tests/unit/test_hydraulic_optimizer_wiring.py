@@ -3,10 +3,10 @@ from functools import partial
 import pytest
 from pydantic import ValidationError
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from core.config import Settings
+from src.core.config import Settings
 
 
 def test_control_optimizer_settings_default_to_five_minutes_and_one_trim() -> None:
@@ -24,7 +24,7 @@ def test_control_optimizer_settings_reject_more_than_two_trims() -> None:
 
 
 def test_scheduler_registers_the_bound_limited_adjustment_optimizer() -> None:
-    from main import app
+    from src.main import app
 
     optimizer = app.state.optimize_limited_adjustment_plan
 

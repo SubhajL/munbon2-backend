@@ -5,26 +5,26 @@ from functools import partial
 
 import pytest
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from core.control_plan_lifecycle import (
+from src.core.control_plan_lifecycle import (
     ApprovalCoverageError,
     IllegalTransitionError,
 )
-from repositories.control_plan_repository import (
+from src.repositories.control_plan_repository import (
     ScopeConflictError,
     TransitionConflictError,
 )
-from schemas.control_plan import DraftControlPlanRequest
-from services.control_plan_lifecycle_service import (
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.services.control_plan_lifecycle_service import (
     ActivationNotAllowedError,
     ControlPlanLifecycleService,
     PlanNotFoundError,
     SupersedeScopeError,
     current_lifecycle_state,
 )
-from services.control_plan_service import ControlPlanDraftService
+from src.services.control_plan_service import ControlPlanDraftService
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeRepository,
@@ -310,8 +310,8 @@ class TestSupersede:
         # Drive an UNSAFE handover through the REAL supersede service path: it must be
         # refused (HandoverUnsafeError) and leave the incumbent ACTIVE, still holding
         # its authority mutex — never a silent handoff.
-        from core.predicted_delivery_ledger import HandoverVerdict
-        from services.control_plan_lifecycle_service import HandoverUnsafeError
+        from src.core.predicted_delivery_ledger import HandoverVerdict
+        from src.services.control_plan_lifecycle_service import HandoverUnsafeError
 
         repo = FakeRepository()
         a, b, svc = await self._two_approved(repo)
@@ -320,7 +320,7 @@ class TestSupersede:
             None, a.plan_id, 1, "op", authorization_evidence=_strict_evidence()
         )
         monkeypatch.setattr(
-            "services.control_plan_lifecycle_service.gate_handover_verdicts",
+            "src.services.control_plan_lifecycle_service.gate_handover_verdicts",
             lambda *args, **kwargs: iter(
                 [("G1", ["r"], HandoverVerdict(False, ("no_terminal_close_event",)))]
             ),
@@ -449,7 +449,7 @@ class TestConcurrency:
         # sequence 2; the second append conflicts (PK backstop).
         repo = FakeRepository()
         draft = await _make_draft(repo)
-        from repositories.control_plan_repository import TransitionRecord
+        from src.repositories.control_plan_repository import TransitionRecord
 
         transition = TransitionRecord(
             transition_sequence=2,
@@ -470,8 +470,8 @@ class TestConcurrency:
 def _snapshot_for(record):
     """Build a device-capability snapshot pinned to a plan's gate events, so every
     event position is an exact quantizer member (the activation happy-path fixture)."""
-    from core.canonical_json import canonicalize, sha256_hex
-    from schemas.machine_boundary import DeviceCapabilitySnapshot
+    from src.core.canonical_json import canonicalize, sha256_hex
+    from src.schemas.machine_boundary import DeviceCapabilitySnapshot
 
     gate_positions = {}
     for event in record.events:
@@ -567,7 +567,7 @@ class TestActivation:
 
     @pytest.mark.asyncio
     async def test_activate_fails_closed_on_an_empty_snapshot(self):
-        from core.device_capabilities import CapabilityMembershipError
+        from src.core.device_capabilities import CapabilityMembershipError
 
         repo = FakeRepository()
         record = await _approved(repo)
@@ -615,7 +615,7 @@ class TestActivation:
 def test_build_scope_rows_rejects_a_requirement_missing_its_gate():
     from types import SimpleNamespace
 
-    from services.control_plan_lifecycle_service import _build_scope_rows
+    from src.services.control_plan_lifecycle_service import _build_scope_rows
 
     record = SimpleNamespace(
         requirements=[
@@ -638,8 +638,8 @@ def test_require_safe_handover_isolates_the_missing_terminal_close():
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
 
-    from core.predicted_delivery_ledger import LedgerEntry
-    from services.control_plan_lifecycle_service import (
+    from src.core.predicted_delivery_ledger import LedgerEntry
+    from src.services.control_plan_lifecycle_service import (
         HandoverUnsafeError,
         _require_safe_handover,
     )

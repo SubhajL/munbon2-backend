@@ -92,10 +92,12 @@ class RosGisRequirementsClient:
         client: Optional[httpx.AsyncClient] = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = client or httpx.AsyncClient(timeout=_TIMEOUT)
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False)
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
 
     async def get_exact_requirements(
         self,

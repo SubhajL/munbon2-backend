@@ -2,10 +2,12 @@ from typing import Dict, List, Optional, Any
 from datetime import datetime, date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request, status
+from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from core.deps import (
+from ....core.deps import (
     get_db,
     get_current_user,
     get_redis,
@@ -13,15 +15,16 @@ from core.deps import (
     require_operator,
     require_supervisor,
 )
-from core.redis import RedisClient
-from core.logger import get_logger
-from models.schedule import WeeklySchedule, ScheduledOperation
-from schemas.schedule import (
+from ....core.redis import RedisClient
+from ....core.logger import get_logger
+from ....models.schedule import WeeklySchedule, ScheduledOperation
+from ....runtime import resolve_active_settings, resolve_runtime
+from ....schemas.schedule import (
     ScheduleCreate, ScheduleResponse, ScheduleUpdate,
     ScheduleGenerateRequest, ScheduleSummary
 )
-from services.schedule_optimizer import ScheduleOptimizer
-from services.clients import ROSClient, GISClient, FlowMonitoringClient
+from ....services.schedule_optimizer import ScheduleOptimizer
+from ....services.clients import ROSClient, GISClient, FlowMonitoringClient, WeatherClient
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -36,7 +39,8 @@ async def generate_schedule(
     request: ScheduleGenerateRequest,
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ) -> ScheduleResponse:
     """
     Generate an optimized weekly schedule.
@@ -66,31 +70,45 @@ async def generate_schedule(
                 detail=f"Schedule for week {request.week_number}, {request.year} already exists"
             )
         
-        # Initialize service clients
-        ros_client = ROSClient()
-        gis_client = GISClient()
-        flow_client = FlowMonitoringClient()
-        
-        # Initialize optimizer
-        optimizer = ScheduleOptimizer(
-            db, redis, ros_client, gis_client, flow_client
-        )
-        
-        # Generate schedule
-        schedule = await optimizer.generate_weekly_schedule(
-            week_number=request.week_number,
-            year=request.year,
-            constraints=request.constraints
-        )
-        
-        # Convert to response
-        return ScheduleResponse.from_orm(schedule)
-        
+        active_settings = resolve_active_settings(http_request)
+        runtime = resolve_runtime(http_request)
+        hc = runtime.http_clients if runtime is not None else None
+        ros_client = ROSClient(settings=active_settings, client=hc.ros if hc else None)
+        gis_client = GISClient(settings=active_settings, client=hc.gis if hc else None)
+        flow_client = FlowMonitoringClient(settings=active_settings, client=hc.flow if hc else None)
+        weather_client = WeatherClient(settings=active_settings, client=hc.weather if hc else None)
+
+        try:
+            optimizer = ScheduleOptimizer(
+                db,
+                redis,
+                ros_client,
+                gis_client,
+                flow_client,
+                weather_client=weather_client,
+                settings=active_settings,
+            )
+
+            schedule = await optimizer.generate_weekly_schedule(
+                week_number=request.week_number,
+                year=request.year,
+                constraints=request.constraints
+            )
+
+            return ScheduleResponse.from_orm(schedule)
+        finally:
+            await ros_client.close()
+            await gis_client.close()
+            await flow_client.close()
+            await weather_client.close()
+
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Failed to generate schedule: {str(e)}")
+        logger.error("Failed to generate schedule: {}", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate schedule: {str(e)}"
+            detail="Failed to generate schedule",
         )
 
 
@@ -212,7 +230,8 @@ async def approve_schedule(
     schedule_id: UUID,
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    http_request: Request = None,  # type: ignore[assignment]
 ) -> ScheduleResponse:
     """
     Approve a draft schedule for execution.
@@ -222,36 +241,48 @@ async def approve_schedule(
     2. Notify all assigned field teams
     3. Enable the schedule for real-time monitoring
     """
-    
-    # Initialize service clients
-    ros_client = ROSClient()
-    gis_client = GISClient()
-    flow_client = FlowMonitoringClient()
-    
-    # Initialize optimizer (for approval logic)
+    active_settings = resolve_active_settings(http_request)
+    runtime = resolve_runtime(http_request)
+    hc = runtime.http_clients if runtime is not None else None
+    ros_client = ROSClient(settings=active_settings, client=hc.ros if hc else None)
+    gis_client = GISClient(settings=active_settings, client=hc.gis if hc else None)
+    flow_client = FlowMonitoringClient(settings=active_settings, client=hc.flow if hc else None)
+    weather_client = WeatherClient(settings=active_settings, client=hc.weather if hc else None)
+
     optimizer = ScheduleOptimizer(
-        db, redis, ros_client, gis_client, flow_client
+        db,
+        redis,
+        ros_client,
+        gis_client,
+        flow_client,
+        weather_client=weather_client,
+        settings=active_settings,
     )
-    
+
     try:
         schedule = await optimizer.approve_schedule(
             schedule_id,
             approver=current_user.get("username", "unknown")
         )
-        
+
         return ScheduleResponse.from_orm(schedule)
-        
+
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
     except Exception as e:
-        logger.error(f"Failed to approve schedule: {str(e)}")
+        logger.error("Failed to approve schedule: {}", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to approve schedule"
         )
+    finally:
+        await ros_client.close()
+        await gis_client.close()
+        await flow_client.close()
+        await weather_client.close()
 
 
 @router.post(

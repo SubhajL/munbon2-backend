@@ -2,9 +2,9 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from api.v1.operator_controls import get_auth_step_up_client
-from core.config import settings
-from services.clients.auth_step_up_client import (
+from src.api.v1.operator_controls import get_auth_step_up_client
+from src.core.config import settings
+from src.services.clients.auth_step_up_client import (
     AuthStepUpClient,
     StepUpContractError,
     StepUpRejectedError,

@@ -46,7 +46,7 @@ def test_rollback_locks_parent_before_child():
 
 
 def _candidate(plan_id, plan_version):
-    from core.authority_grant import AuthorityGrantCandidate
+    from src.core.authority_grant import AuthorityGrantCandidate
     from tests.control_plan_test_support import (
         authority_commandability_evidence,
         authority_model_snapshot,
@@ -104,15 +104,15 @@ async def _outbox_hashes(conn, plan_id, version):
 def _rows_for(candidate, intent_hashes, *, actor="supervisor-1"):
     """Build a (grant_row, birth_event_row) pair the way the service does, so
     verify_stored_grant passes on load."""
-    from core.authority_grant import (
+    from src.core.authority_grant import (
         AUTHORITY_GRANT_SCHEMA_VERSION,
         build_grant_document,
         grant_content_sha256,
         intent_set_sha256,
     )
-    from core.canonical_json import canonicalize, sha256_hex
-    from repositories.control_plan_repository import AuthorityGrantRow
-    from services.authority_grant_service import AuthorityGrantService
+    from src.core.canonical_json import canonicalize, sha256_hex
+    from src.repositories.control_plan_repository import AuthorityGrantRow
+    from src.services.authority_grant_service import AuthorityGrantService
 
     intent_set = intent_set_sha256(intent_hashes)
     document = build_grant_document(
@@ -180,7 +180,7 @@ def _revocation_builder(grant_id, reason):
     the one-revocation partial unique index and must surface as
     AuthorityRevocationConflictError via the IntegrityError translation —
     proving the DB backstop, not the service-level courtesy check."""
-    from services.authority_grant_service import AuthorityGrantService
+    from src.services.authority_grant_service import AuthorityGrantService
 
     def build(sequence, existing):
         return AuthorityGrantService._build_event(
@@ -235,7 +235,7 @@ async def test_migration_0012_apply_rollback_reapply_and_refusal():
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 PostgresControlPlanRepository,
             )
 
@@ -269,7 +269,7 @@ async def test_rollback_refuses_without_waiting_on_event_table_lock():
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 PostgresControlPlanRepository,
             )
 
@@ -307,7 +307,7 @@ async def test_authority_tables_are_immutable_and_atomic():
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 AuthorityGrantConflictError,
                 PostgresControlPlanRepository,
             )
@@ -403,12 +403,12 @@ async def test_authority_receipt_coverage_rejects_identity_mismatches(
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 PostgresControlPlanRepository,
                 ValidationReceiptRow,
             )
-            from core.canonical_json import canonicalize, sha256_hex
-            from schemas.machine_boundary import ValidationReceipt
+            from src.core.canonical_json import canonicalize, sha256_hex
+            from src.schemas.machine_boundary import ValidationReceipt
 
             repository = PostgresControlPlanRepository()
             receipt_id = uuid4()
@@ -481,7 +481,7 @@ async def test_concurrent_revocations_persist_one_terminal_event():
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 AuthorityRevocationConflictError,
                 PostgresControlPlanRepository,
             )
@@ -541,7 +541,7 @@ async def test_grant_refused_once_the_plan_loses_shadow_active():
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 PlanNotShadowActiveForAuthorityError,
                 PostgresControlPlanRepository,
             )
@@ -578,12 +578,12 @@ async def test_grant_expiring_while_waiting_for_recovery_lock_is_not_persisted()
         plan_id, version, _ = await _seed_active_plan(
             conn, not_before=NOW, deadline=NOW + timedelta(hours=5)
         )
-        from core.authority_grant import AuthorityEvidenceError
-        from repositories.control_plan_repository import (
+        from src.core.authority_grant import AuthorityEvidenceError
+        from src.repositories.control_plan_repository import (
             RECOVERY_LOCK_ID,
             PostgresControlPlanRepository,
         )
-        from services.authority_grant_service import AuthorityGrantService
+        from src.services.authority_grant_service import AuthorityGrantService
 
         candidate = _candidate(plan_id, version)
         candidate = type(candidate)(

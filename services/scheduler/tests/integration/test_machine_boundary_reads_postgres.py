@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 import migrations.migrate as migrate
-from repositories.control_plan_projection_repository import (
+from src.repositories.control_plan_projection_repository import (
     PostgresControlPlanProjectionRepository,
 )
 from tests.integration.test_control_plan_postgres import _sqlalchemy_url
