@@ -18,12 +18,12 @@ from datetime import datetime, timezone
 from typing import Mapping, Optional
 from uuid import uuid4
 
-from core.config import settings
-from core.logger import get_logger
-from core.open_loop_execution import is_plan_held
-from core.readback_reconciliation import VERDICT_MISMATCH, reconcile_gate_readback
-from repositories.control_plan_repository import ReadbackObservationRow
-from services.open_loop_execution_service import HoldNotAllowedError
+from ..core.config import get_settings
+from ..core.logger import get_logger
+from ..core.open_loop_execution import is_plan_held
+from ..core.readback_reconciliation import VERDICT_MISMATCH, reconcile_gate_readback
+from ..repositories.control_plan_repository import ReadbackObservationRow
+from ..services.open_loop_execution_service import HoldNotAllowedError
 
 logger = get_logger(__name__)
 
@@ -46,7 +46,7 @@ class ReadbackReconciliationService:
         self._repository = repository
         self._open_loop = open_loop_service
         self._mode = (
-            mode if mode is not None else settings.control_readback_reconciliation_mode
+            mode if mode is not None else get_settings().control_readback_reconciliation_mode
         )
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 

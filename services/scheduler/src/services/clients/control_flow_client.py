@@ -259,7 +259,8 @@ class ControlFlowClient:
         internal_auth: Optional[str] = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = client or httpx.AsyncClient(timeout=_TIMEOUT)
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False)
         stripped = internal_auth.strip() if isinstance(internal_auth, str) else ""
         self._internal_auth: Optional[str] = stripped or None
 
@@ -269,7 +270,8 @@ class ControlFlowClient:
         return {_FLOW_INTERNAL_HEADER: self._internal_auth}
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
 
     async def create_model_snapshot(self) -> tuple[str, dict[str, Any]]:
         """Return (exact response text, validated mirror dump)."""

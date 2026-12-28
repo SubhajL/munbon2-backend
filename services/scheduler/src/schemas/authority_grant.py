@@ -22,8 +22,8 @@ from pydantic import (
 )
 from typing_extensions import Annotated
 
-from core.authority_grant import AuthorityGrantCandidate
-from schemas.machine_boundary import Sha256
+from ..core.authority_grant import AuthorityGrantCandidate
+from ..schemas.machine_boundary import Sha256
 
 
 def _non_blank(value: str) -> str:

@@ -8,24 +8,24 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from api.middleware.request_id import RequestIDMiddleware
-from api.v1.endpoints import control_plans
-from api.v1.operator_controls import (
+from src.api.middleware.request_id import RequestIDMiddleware
+from src.api.v1.endpoints import control_plans
+from src.api.v1.operator_controls import (
     get_auth_step_up_client,
     get_scada_operator_client,
 )
-from core import deps
-from core.deps import get_current_user, get_db, get_redis
-from services.clients.control_client_errors import (
+from src.core import deps
+from src.core.deps import get_current_user, get_db, get_redis
+from src.services.clients.control_client_errors import (
     UpstreamContractViolation,
     UpstreamUnavailableError,
 )
-from services.clients.auth_step_up_client import StepUpUnavailableError
-from services.control_plan_service import ControlPlanDraftService
-from services.control_plan_lifecycle_service import (
+from src.services.clients.auth_step_up_client import StepUpUnavailableError
+from src.services.control_plan_service import ControlPlanDraftService
+from src.services.control_plan_lifecycle_service import (
     ControlPlanLifecycleService,
 )
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from schemas.control_plan import (
+from src.schemas.control_plan import (
     PROJECTION_SCHEMA_VERSION,
     ControlPlanListPage,
     ControlPlanSummaryOut,

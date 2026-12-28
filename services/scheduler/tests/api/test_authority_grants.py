@@ -16,17 +16,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.middleware.request_id import RequestIDMiddleware
-from api.v1.endpoints import authority_grants
-from core.config import settings
-from core.deps import get_current_user, get_db, get_redis
-from repositories.control_plan_repository import AuthorityEvidenceCounts
-from services.authority_grant_service import AuthorityGrantService
-from api.v1.operator_controls import (
+from src.api.middleware.request_id import RequestIDMiddleware
+from src.api.v1.endpoints import authority_grants
+from src.core.config import settings
+from src.core.deps import get_current_user, get_db, get_redis
+from src.repositories.control_plan_repository import AuthorityEvidenceCounts
+from src.services.authority_grant_service import AuthorityGrantService
+from src.api.v1.operator_controls import (
     get_auth_step_up_client,
     get_scada_operator_client,
 )
-from services.clients.auth_step_up_client import StepUpUnavailableError
+from src.services.clients.auth_step_up_client import StepUpUnavailableError
 from tests.control_plan_test_support import (
     FakeRepository,
     _transition_chain,

@@ -17,18 +17,18 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from api.middleware.request_id import RequestIDMiddleware
-from api.v1.endpoints import control_plans
-from core.deps import get_current_user, get_db
-from repositories.control_plan_projection_repository import (
+from src.api.middleware.request_id import RequestIDMiddleware
+from src.api.v1.endpoints import control_plans
+from src.core.deps import get_current_user, get_db
+from src.repositories.control_plan_projection_repository import (
     PostgresControlPlanProjectionRepository,
     ProjectionCorruptError,
 )
-from schemas.control_plan import DraftControlPlanRequest
-from services.control_plan_service import ControlPlanDraftService
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.services.control_plan_service import ControlPlanDraftService
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeReadProjectionRepository,

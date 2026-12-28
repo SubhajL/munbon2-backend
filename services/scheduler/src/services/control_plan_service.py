@@ -17,12 +17,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from algorithms.hydraulic_schedule_optimizer import (
+from ..algorithms.hydraulic_schedule_optimizer import (
     GateEventKind,
     LimitedAdjustmentPlan,
     PlanStatus,
 )
-from core.control_plan import (
+from ..core.control_plan import (
     UpstreamContractError,
     build_control_prediction_request,
     build_limited_adjustment_problem,
@@ -33,13 +33,13 @@ from core.control_plan import (
     serialize_limited_adjustment_plan,
     summarize_prediction_status,
 )
-from core.predicted_delivery_ledger import (
+from ..core.predicted_delivery_ledger import (
     GateEvent,
     ScheduledRequirement,
     predicted_delivery_ledger_sha256,
     project_predicted_delivery_ledger,
 )
-from repositories.control_plan_repository import (
+from ..repositories.control_plan_repository import (
     PROVENANCE_VERSION_V2,
     DraftPlanRecord,
     GateEventRecord,
@@ -51,8 +51,8 @@ from repositories.control_plan_repository import (
     provenance_reference_sha256,
     text_sha256,
 )
-from services.clients.control_client_errors import UpstreamContractViolation
-from schemas.control_plan import DraftControlPlanRequest
+from ..services.clients.control_client_errors import UpstreamContractViolation
+from ..schemas.control_plan import DraftControlPlanRequest
 
 IDENTITY_VERSION = 1
 OPTIMIZER_CONTRACT_VERSION = 1

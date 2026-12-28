@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.predicted_delivery_ledger import (
+from src.core.predicted_delivery_ledger import (
     GateEvent,
     LedgerProjectionError,
     ScheduledRequirement,
@@ -351,7 +351,7 @@ class TestProjection:
         tampered_doc = entries[0].projection_document_text.replace(
             '"status":', '"STATUS":'
         )
-        from core.predicted_delivery_ledger import ledger_row_sha256
+        from src.core.predicted_delivery_ledger import ledger_row_sha256
 
         assert ledger_row_sha256(tampered_doc) != entries[0].projection_sha256
 
@@ -373,7 +373,7 @@ class TestProjection:
     def test_verify_ledger_entry_columns_detects_tampered_status(self):
         from dataclasses import replace as dc_replace
 
-        from core.predicted_delivery_ledger import (
+        from src.core.predicted_delivery_ledger import (
             verify_ledger_entry_columns,
         )
 
@@ -447,7 +447,7 @@ class TestSafeHandover:
     def test_safe_handover_rejects_shared_gate_with_a_short_sibling(self):
         # Two requirements share gate G1: R-A fulfilled+drained, R-B short.
         # The GATE cannot be handed over while R-B is outstanding.
-        from core.predicted_delivery_ledger import LedgerEntry
+        from src.core.predicted_delivery_ledger import LedgerEntry
 
         def _terminal(requirement_id, delivered):
             return LedgerEntry(

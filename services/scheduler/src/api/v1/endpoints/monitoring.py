@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.deps import (
+from ....core.deps import (
     expand_effective_roles,
     get_db,
     get_current_user,
@@ -15,10 +15,10 @@ from core.deps import (
     require_operator,
     verify_websocket_token,
 )
-from core.redis import RedisClient
-from core.logger import get_logger
-from models.schedule import WeeklySchedule, ScheduledOperation
-from schemas.monitoring import (
+from ....core.redis import RedisClient
+from ....core.logger import get_logger
+from ....models.schedule import WeeklySchedule, ScheduledOperation
+from ....schemas.monitoring import (
     ScheduleStatus, OperationProgress, TeamStatus,
     AlertMessage, PerformanceMetrics
 )
@@ -276,7 +276,7 @@ async def websocket_endpoint(
     """
     
     # Verify token and minimum field_team role before accepting handshake
-    user = await verify_websocket_token(token, redis)
+    user = await verify_websocket_token(token, redis, connection=websocket)
     roles = user.get("roles") if user else None
     safe_roles = (
         [role for role in roles if isinstance(role, str)]
@@ -323,7 +323,7 @@ async def websocket_endpoint(
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected for user {user.get('username')}")
     except Exception as e:
-        logger.error(f"WebSocket error: {str(e)}")
+        logger.error("WebSocket error: {}", type(e).__name__)
     finally:
         if pubsub is not None:
             await pubsub.unsubscribe()

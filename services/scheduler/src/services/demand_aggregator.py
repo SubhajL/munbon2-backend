@@ -3,10 +3,10 @@ from datetime import datetime, date, timedelta
 from collections import defaultdict
 import asyncio
 
-from services.clients import ROSClient, GISClient, FlowMonitoringClient
-from core.logger import get_logger
-from core.redis import get_redis, RedisClient
-from core.config import settings
+from ..services.clients import ROSClient, GISClient, FlowMonitoringClient
+from ..core.logger import get_logger
+from ..core.redis import RedisClient
+from ..core.config import Settings, get_settings
 
 logger = get_logger(__name__)
 
@@ -19,12 +19,15 @@ class DemandAggregator:
         ros_client: ROSClient,
         gis_client: GISClient,
         flow_client: FlowMonitoringClient,
-        redis_client: RedisClient
+        redis_client: RedisClient,
+        *,
+        settings: Optional[Settings] = None,
     ):
         self.ros_client = ros_client
         self.gis_client = gis_client
         self.flow_client = flow_client
         self.redis_client = redis_client
+        self._settings = settings
         self.cache_prefix = "demand_aggregation"
     
     async def aggregate_weekly_demands(
@@ -37,7 +40,8 @@ class DemandAggregator:
         cache_key = f"{self.cache_prefix}:{year}:week_{week_number}"
         
         # Check cache
-        if use_cache and settings.enable_cache:
+        active_settings = self._settings or get_settings()
+        if use_cache and active_settings.enable_cache:
             cached_data = await self.redis_client.get_json(cache_key)
             if cached_data:
                 logger.info(f"Using cached demand data for week {week_number}, {year}")
@@ -76,8 +80,8 @@ class DemandAggregator:
         }
         
         # Cache the result
-        if settings.enable_cache:
-            await self.redis_client.set_json(cache_key, result, settings.cache_ttl_seconds)
+        if active_settings.enable_cache:
+            await self.redis_client.set_json(cache_key, result, active_settings.cache_ttl_seconds)
         
         return result
     
@@ -201,7 +205,7 @@ class DemandAggregator:
         
         for section_id, result in zip(section_ids, results):
             if isinstance(result, Exception):
-                logger.error(f"Failed to get demand for section {section_id}: {str(result)}")
+                logger.error("Failed to get demand for section {}: {}", section_id, type(result).__name__)
                 section_demands[section_id] = 0.0
             else:
                 section_demands[section_id] = result

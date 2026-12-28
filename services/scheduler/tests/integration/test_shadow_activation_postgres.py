@@ -147,7 +147,7 @@ async def test_insert_activation_through_the_real_repository_maps_a_scope_confli
 
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    from repositories.control_plan_repository import (
+    from src.repositories.control_plan_repository import (
         PostgresControlPlanRepository,
         ScopeConflictError,
         ScopeRow,

@@ -12,13 +12,13 @@ from uuid import UUID
 
 import pytest
 
-from core.command_intent import (
+from src.core.command_intent import (
     NonActivatablePlanError,
     command_intent_content_hash,
     compile_command_intents,
 )
-from core.device_capabilities import empty_device_capability_snapshot
-from schemas.machine_boundary import DeviceCapabilitySnapshot
+from src.core.device_capabilities import empty_device_capability_snapshot
+from src.schemas.machine_boundary import DeviceCapabilitySnapshot
 
 _HEX = "a1" * 32  # a valid 64-hex sha256 placeholder
 _PLAN = UUID("11111111-1111-1111-1111-111111111111")
@@ -49,7 +49,7 @@ def _snapshot() -> DeviceCapabilitySnapshot:
             },
         },
     }
-    from core.canonical_json import canonicalize, sha256_hex
+    from src.core.canonical_json import canonicalize, sha256_hex
 
     data["capability_hash"] = sha256_hex(
         "munbon:device-capability-snapshot:v1\n" + canonicalize(data)
@@ -159,7 +159,7 @@ def test_content_hash_is_a_stable_independent_oracle():
     intent = _compile(_record(events))[0]
     import hashlib
 
-    from core.canonical_json import canonicalize
+    from src.core.canonical_json import canonicalize
 
     expected = hashlib.sha256(
         canonicalize(intent.model_dump()).encode("utf-8")
@@ -185,7 +185,7 @@ def test_a_lineage_field_violating_the_contract_fails_closed_not_500():
 
 
 def test_a_non_member_position_fails_closed():
-    from core.device_capabilities import CapabilityMembershipError
+    from src.core.device_capabilities import CapabilityMembershipError
 
     events = [_event(1, "M(0,0;1,0)", "open", _T0, 0.5, 1)]  # 0.5 is not a target
     with pytest.raises(CapabilityMembershipError):
@@ -193,7 +193,7 @@ def test_a_non_member_position_fails_closed():
 
 
 def test_empty_snapshot_makes_every_gate_a_non_member():
-    from core.device_capabilities import CapabilityMembershipError
+    from src.core.device_capabilities import CapabilityMembershipError
 
     events = [_event(1, "M(0,0;1,0)", "open", _T0, 0.45, 1)]
     with pytest.raises(CapabilityMembershipError):

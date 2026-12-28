@@ -6,11 +6,11 @@ from typing import Optional
 
 import httpx
 
-from core.device_capabilities import (
+from ...core.device_capabilities import (
     DeviceCapabilityConfigError,
     validate_device_capability_snapshot,
 )
-from schemas.machine_boundary import DeviceCapabilitySnapshot
+from ...schemas.machine_boundary import DeviceCapabilitySnapshot
 
 from .scada_http import SCADA_TIMEOUT, require_hostonly_base_url
 
@@ -31,10 +31,12 @@ class ScadaOperatorClient:
         self, base_url: str, client: Optional[httpx.AsyncClient] = None
     ) -> None:
         self._base_url = require_hostonly_base_url(base_url)
-        self._client = client or httpx.AsyncClient(timeout=SCADA_TIMEOUT)
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=SCADA_TIMEOUT, follow_redirects=False)
 
     async def close(self) -> None:
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
 
     async def is_healthy(self) -> bool:
         response = await self._get(_HEALTH_PATH)

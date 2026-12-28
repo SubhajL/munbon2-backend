@@ -32,10 +32,12 @@ class AuthStepUpClient:
         self, base_url: str, client: Optional[httpx.AsyncClient] = None
     ) -> None:
         self._base_url = require_hostonly_http_base_url(base_url, "Auth")
-        self._client = client or httpx.AsyncClient(timeout=_TIMEOUT)
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False)
 
     async def close(self) -> None:
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
 
     async def verify_step_up(self, access_token: str, code: str) -> None:
         if not isinstance(access_token, str) or not access_token.strip():

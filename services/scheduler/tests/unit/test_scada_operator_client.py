@@ -2,10 +2,10 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from api.v1.operator_controls import get_scada_operator_client
-from core.config import settings
-from core.device_capabilities import empty_device_capability_snapshot
-from services.clients.scada_operator_client import (
+from src.api.v1.operator_controls import get_scada_operator_client
+from src.core.config import settings
+from src.core.device_capabilities import empty_device_capability_snapshot
+from src.services.clients.scada_operator_client import (
     ScadaOperatorClient,
     ScadaOperatorContractError,
     ScadaOperatorUnavailableError,

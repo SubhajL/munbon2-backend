@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from core.open_loop_execution import (
+from src.core.open_loop_execution import (
     ExpectedScope,
     RecoveryPlan,
     RecoveryScopeConflictError,
@@ -156,7 +156,7 @@ def test_single_plan_holding_many_scopes_is_not_a_conflict():
 
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
-from core.open_loop_execution import (  # noqa: E402
+from src.core.open_loop_execution import (  # noqa: E402
     IntentExecutionCorruptError,
     TIMING_DUE,
     TIMING_MISSED,
@@ -243,7 +243,7 @@ def test_is_plan_held_latest_hold_resume_event_wins():
     assert is_plan_held([]) is False
 
 
-from core.open_loop_execution import plan_open_loop_actions  # noqa: E402
+from src.core.open_loop_execution import plan_open_loop_actions  # noqa: E402
 
 
 class _Intent:

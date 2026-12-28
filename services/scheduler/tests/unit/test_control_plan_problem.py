@@ -4,11 +4,11 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     LimitedAdjustmentProblem,
     optimize_limited_adjustment_plan,
 )
-from core.control_plan import (
+from src.core.control_plan import (
     DraftInputError,
     UpstreamContractError,
     build_limited_adjustment_problem,
@@ -528,7 +528,7 @@ class TestComposition:
             _compose(requirement_items=[item])
 
     def test_derived_document_is_json_canonicalizable(self):
-        from core.control_plan import canonical_json_text
+        from src.core.control_plan import canonical_json_text
 
         _, derived = _compose()
         assert canonical_json_text(derived)

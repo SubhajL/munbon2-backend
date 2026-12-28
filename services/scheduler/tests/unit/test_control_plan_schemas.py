@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from schemas.control_plan import DraftControlPlanRequest
+from src.schemas.control_plan import DraftControlPlanRequest
 
 
 def _payload(**overrides):

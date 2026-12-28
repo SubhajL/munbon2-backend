@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.worker_heartbeat import (
+from src.core.worker_heartbeat import (
     DISPATCH_HEARTBEAT_KEY,
     HEARTBEAT_TTL_SECONDS,
     heartbeat_age_seconds,

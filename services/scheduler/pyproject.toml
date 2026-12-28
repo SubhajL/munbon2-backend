@@ -1,0 +1,44 @@
+[build-system]
+requires = []
+build-backend = "pep517_backend"
+backend-path = ["_build"]
+
+[project]
+name = "munbon-canal-scheduler"
+version = "0.1.0"
+description = "Weekly irrigation scheduling, adaptation, and control-plan lifecycle domain package for Munbon canal control."
+requires-python = ">=3.11"
+dependencies = [
+    "munbon-water-planning-core>=0.1.0",
+    "fastapi>=0.104.1,<1",
+    "uvicorn[standard]>=0.24.0,<1",
+    "pydantic>=2.5.0,<3",
+    "pydantic-settings>=2.1.0,<3",
+    "SQLAlchemy[asyncio]>=2.0.23,<3",
+    "asyncpg>=0.29.0,<1",
+    "redis>=5.0.1,<6",
+    "httpx>=0.25.1,<1",
+    "aiohttp>=3.9.1,<4",
+    "pulp>=2.7.0,<3",
+    "numpy>=1.24.3,<2",
+    "scipy>=1.11.4,<2",
+    "ortools>=9.7.2996,<10",
+    "networkx>=3.2.1,<4",
+    "reportlab>=4.0.7,<5",
+    "pillow>=10.1.0,<11",
+    "pyjwt>=2.8.0,<3",
+    "python-multipart>=0.0.6,<1",
+    "python-dateutil>=2.8.2,<3",
+    "pytz>=2023.3",
+    "structlog>=23.2.0,<25",
+    "loguru>=0.7.3,<1",
+    "prometheus-client>=0.19.0,<1",
+    "python-dotenv>=0.21.0,<2",
+]
+
+[tool.munbon_packaging]
+package_name = "munbon_canal.scheduler"
+source_dir = "src"
+
+[tool.munbon_packaging.subpackages]
+migrations = "migrations"

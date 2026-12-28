@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.readback_reconciliation import (
+from src.core.readback_reconciliation import (
     VERDICT_MISMATCH,
     VERDICT_OK,
     VERDICT_UNAVAILABLE,

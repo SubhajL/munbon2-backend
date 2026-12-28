@@ -14,12 +14,12 @@ from uuid import UUID
 import pytest
 from sqlalchemy.dialects import postgresql
 
-import repositories.control_plan_projection_repository as projection_module
-from repositories.control_plan_projection_repository import (
+import src.repositories.control_plan_projection_repository as projection_module
+from src.repositories.control_plan_projection_repository import (
     PostgresControlPlanProjectionRepository,
     build_summary_query,
 )
-from schemas.control_plan import (
+from src.schemas.control_plan import (
     PROJECTION_SCHEMA_VERSION,
     ControlPlanListFilters,
 )
@@ -250,7 +250,7 @@ async def test_list_page_derives_lifecycle_state_and_approval_trust():
 
 @pytest.mark.asyncio
 async def test_cursor_from_one_filter_set_is_rejected_on_another():
-    from core.control_plan_cursor import CursorError
+    from src.core.control_plan_cursor import CursorError
 
     repo = FakeControlPlanProjectionRepository(_records())
     page = await repo.list_plan_summaries(

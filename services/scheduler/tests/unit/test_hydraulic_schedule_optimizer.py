@@ -4,8 +4,8 @@ from typing import Any, cast
 
 import pytest
 
-import algorithms.hydraulic_schedule_optimizer as optimizer_module
-from algorithms.hydraulic_schedule_optimizer import (
+import src.algorithms.hydraulic_schedule_optimizer as optimizer_module
+from src.algorithms.hydraulic_schedule_optimizer import (
     DeliveryObligation,
     GateEventKind,
     GatePlanEvent,

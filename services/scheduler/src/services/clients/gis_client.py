@@ -1,17 +1,30 @@
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
-from services.clients.base_client import BaseServiceClient
-from core.config import settings
-from core.logger import get_logger
+import httpx
+
+from ...core.config import Settings, get_settings
+from ...core.logger import get_logger
+from .base_client import BaseServiceClient
 
 logger = get_logger(__name__)
 
 
 class GISClient(BaseServiceClient):
     """Client for GIS Data Service"""
-    
-    def __init__(self):
-        super().__init__(settings.gis_service_url, "GIS")
+
+    def __init__(
+        self,
+        *,
+        settings: Optional[Settings] = None,
+        client: Optional[httpx.AsyncClient] = None,
+    ):
+        active_settings = settings or get_settings()
+        super().__init__(
+            active_settings.gis_service_url,
+            "GIS",
+            client=client,
+            settings=active_settings,
+        )
     
     async def get_zones(self) -> List[Dict[str, Any]]:
         """Get all zones"""

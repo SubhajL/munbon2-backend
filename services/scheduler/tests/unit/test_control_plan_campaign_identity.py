@@ -15,16 +15,16 @@ from uuid import uuid4
 
 import pytest
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from api.v1.endpoints.control_plans import _response_from_record
-from repositories.control_plan_projection_repository import (
+from src.api.v1.endpoints.control_plans import _response_from_record
+from src.repositories.control_plan_projection_repository import (
     build_prediction_coverage,
 )
-from repositories.control_plan_repository import UnknownCampaignError
-from schemas.control_plan import DraftControlPlanRequest
-from services.control_plan_service import ControlPlanDraftService
+from src.repositories.control_plan_repository import UnknownCampaignError
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.services.control_plan_service import ControlPlanDraftService
 from tests.control_plan_test_support import (
     FakeControlFlowClient,
     FakeRepository,

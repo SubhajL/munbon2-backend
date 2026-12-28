@@ -12,17 +12,17 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from core.canonical_json import canonicalize
-from core.command_intent import command_intent_content_hash
-from core.control_plan import canonical_json_text
-from services.clients.control_flow_client import (
+from src.core.canonical_json import canonicalize
+from src.core.command_intent import command_intent_content_hash
+from src.core.control_plan import canonical_json_text
+from src.services.clients.control_flow_client import (
     FlowArtifactReference,
     FlowPredictionResult,
 )
-from core.control_plan_cursor import decode_plan_cursor, encode_plan_cursor
-from core.control_plan_lifecycle import derive_control_plan_state
-from core.auth import is_trusted_shadow_approval
-from repositories.control_plan_projection_repository import (
+from src.core.control_plan_cursor import decode_plan_cursor, encode_plan_cursor
+from src.core.control_plan_lifecycle import derive_control_plan_state
+from src.core.auth import is_trusted_shadow_approval
+from src.repositories.control_plan_projection_repository import (
     build_execution_state,
     build_intent_timeline,
     build_ledger_projection,
@@ -30,7 +30,7 @@ from repositories.control_plan_projection_repository import (
     build_prediction_coverage,
     build_readback_observations,
 )
-from repositories.control_plan_repository import (
+from src.repositories.control_plan_repository import (
     AuthorityEvidenceCounts,
     AuthorityGrantConflictError,
     AuthorityRevocationConflictError,
@@ -45,13 +45,13 @@ from repositories.control_plan_repository import (
     verify_stored_grant,
     verify_stored_grant_event,
 )
-from schemas.control_plan import (
+from src.schemas.control_plan import (
     PROJECTION_SCHEMA_VERSION,
     ControlPlanListFilters,
     ControlPlanListPage,
     ControlPlanSummaryOut,
 )
-from schemas.machine_boundary import CommandIntent
+from src.schemas.machine_boundary import CommandIntent
 
 RUN_ID = UUID("8e0b0e6a-6c1e-5f5e-9d5c-2f6a8b1c2d3e")
 REQ_ID = "7c8a4c62-4b0e-5efd-9c3a-111111111111"
@@ -778,7 +778,7 @@ class FakeRepository:
         return None
 
     def _require_shadow_active(self, plan_id, plan_version):
-        from core.control_plan_lifecycle import derive_control_plan_state
+        from src.core.control_plan_lifecycle import derive_control_plan_state
 
         record = self.by_key.get((plan_id, plan_version))
         state = (

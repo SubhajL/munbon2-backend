@@ -9,7 +9,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from services.clients.control_client_errors import (
+from src.services.clients.control_client_errors import (
     FlowLineageConflictError,
     PredictionRequestRejectedError,
     RequirementStateError,
@@ -17,8 +17,8 @@ from services.clients.control_client_errors import (
     UpstreamContractViolation,
     UpstreamUnavailableError,
 )
-from services.clients.control_flow_client import ControlFlowClient
-from services.clients.ros_gis_requirements_client import (
+from src.services.clients.control_flow_client import ControlFlowClient
+from src.services.clients.ros_gis_requirements_client import (
     RosGisRequirementsClient,
 )
 
@@ -735,7 +735,7 @@ class TestFakeInterfacePins:
             FakeRepository,
             FakeRosGisClient,
         )
-        from repositories.control_plan_repository import (
+        from src.repositories.control_plan_repository import (
             PostgresControlPlanRepository,
         )
 

@@ -8,8 +8,8 @@ import asyncpg
 import pytest
 
 import migrations.migrate as migrate
-from core.canonical_json import canonicalize, sha256_hex
-from repositories.control_plan_repository import ExecutionEventRow, ExecutionReceiptRow
+from src.core.canonical_json import canonicalize, sha256_hex
+from src.repositories.control_plan_repository import ExecutionEventRow, ExecutionReceiptRow
 from tests.integration.test_authority_grants_postgres import (
     NOW,
     _candidate,
@@ -40,7 +40,7 @@ async def test_operator_hold_waits_for_the_inflight_authority_execution_lock():
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 PostgresControlPlanRepository,
             )
 
@@ -98,7 +98,7 @@ async def test_execution_receipt_migration_is_immutable_atomic_and_forward_fix_o
         )
         engine, sessions = _sessions()
         try:
-            from repositories.control_plan_repository import (
+            from src.repositories.control_plan_repository import (
                 PostgresControlPlanRepository,
             )
 

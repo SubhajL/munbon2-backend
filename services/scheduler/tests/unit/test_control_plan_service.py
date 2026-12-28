@@ -7,17 +7,17 @@ from uuid import uuid4
 
 import pytest
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     optimize_limited_adjustment_plan,
 )
-from repositories.control_plan_repository import PlanContentConflictError
-from schemas.control_plan import DraftControlPlanRequest
-from services.clients.control_client_errors import (
+from src.repositories.control_plan_repository import PlanContentConflictError
+from src.schemas.control_plan import DraftControlPlanRequest
+from src.services.clients.control_client_errors import (
     FlowLineageConflictError,
     UpstreamContractViolation,
     UpstreamUnavailableError,
 )
-from services.control_plan_service import (
+from src.services.control_plan_service import (
     ControlPlanDraftService,
     ModelIncompleteError,
 )

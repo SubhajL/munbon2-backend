@@ -135,9 +135,9 @@ class TestLegacyCreateAllOnPostgres:
             create_async_engine,
         )
 
-        from core.database import Base
-        from models.schedule import WeeklySchedule
-        import models  # noqa: F401
+        from src.core.database import Base
+        from src.models.schedule import WeeklySchedule
+        import src.models  # noqa: F401
 
         normalized = test_pg_url.replace("postgres://", "postgresql://", 1)
         url = normalized.replace("postgresql://", "postgresql+asyncpg://", 1)

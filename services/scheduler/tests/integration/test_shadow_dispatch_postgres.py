@@ -51,7 +51,7 @@ def _mock_scada_client(intent_id, *, status="validation_accepted", reason_code=N
             },
         )
 
-    from services.clients.scada_validation_client import ScadaValidationClient
+    from src.services.clients.scada_validation_client import ScadaValidationClient
 
     return ScadaValidationClient(
         "http://scada.local",
@@ -61,8 +61,8 @@ def _mock_scada_client(intent_id, *, status="validation_accepted", reason_code=N
 
 
 def _dispatch_service(repo, scada_client):
-    from services.open_loop_execution_service import OpenLoopExecutionService
-    from services.shadow_dispatch_service import ShadowDispatchService
+    from src.services.open_loop_execution_service import OpenLoopExecutionService
+    from src.services.shadow_dispatch_service import ShadowDispatchService
 
     open_loop = OpenLoopExecutionService(
         repo, clock=lambda: NOW, execution_mode="shadow"
@@ -120,7 +120,7 @@ async def test_full_tick_persists_one_receipt_and_is_restart_safe():
 
     engine, sessions = _sessions()
     try:
-        from repositories.control_plan_repository import PostgresControlPlanRepository
+        from src.repositories.control_plan_repository import PostgresControlPlanRepository
 
         repo = PostgresControlPlanRepository()
         client = _mock_scada_client(intent_id)
@@ -169,7 +169,7 @@ async def test_record_validation_receipt_is_exactly_once_under_pk_conflict():
 
     engine, sessions = _sessions()
     try:
-        from repositories.control_plan_repository import (
+        from src.repositories.control_plan_repository import (
             PostgresControlPlanRepository,
             ValidationReceiptRow,
         )

@@ -15,14 +15,14 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
 
-from core.config import settings
-from core.control_plan_lifecycle import (
+from ..core.config import get_settings
+from ..core.control_plan_lifecycle import (
     STATE_ACTIVATED,
     LifecycleHistoryCorruptError,
     derive_control_plan_state,
 )
-from core.logger import get_logger
-from core.open_loop_execution import (
+from ..core.logger import get_logger
+from ..core.open_loop_execution import (
     EXECUTION_HELD,
     EXECUTION_RESUMED,
     INTENT_INVALIDATED,
@@ -32,7 +32,7 @@ from core.open_loop_execution import (
     is_plan_held,
     plan_open_loop_actions,
 )
-from repositories.control_plan_repository import ExecutionEventRow, TransitionRecord
+from ..repositories.control_plan_repository import ExecutionEventRow, TransitionRecord
 
 logger = get_logger(__name__)
 
@@ -75,7 +75,7 @@ class OpenLoopExecutionService:
         self._execution_mode = (
             execution_mode
             if execution_mode is not None
-            else settings.control_execution_mode
+            else get_settings().control_execution_mode
         )
         # NOTE: control_authority_lease_hours is intentionally NOT consumed in 5.2b —
         # lease-expiry enforcement needs the renewal path that lands in 7.1, so the
@@ -83,7 +83,7 @@ class OpenLoopExecutionService:
         self._premove_seconds = (
             premove_seconds
             if premove_seconds is not None
-            else settings.control_premove_validation_seconds
+            else get_settings().control_premove_validation_seconds
         )
 
     # --- PR 5.2a: restart-safe authority recovery ----------------------------

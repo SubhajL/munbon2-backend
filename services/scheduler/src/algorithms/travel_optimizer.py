@@ -5,7 +5,7 @@ from ortools.constraint_solver import routing_enums_pb2
 from ortools.constraint_solver import pywrapcp
 import networkx as nx
 
-from core.logger import get_logger
+from ..core.logger import get_logger
 
 logger = get_logger(__name__)
 

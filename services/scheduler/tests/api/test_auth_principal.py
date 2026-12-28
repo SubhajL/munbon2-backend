@@ -8,11 +8,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from api.v1.endpoints import auth
-from api.v1.routes import api_router
-from core.auth import token_revocation_key
-from core.config import settings
-from schemas.auth import EffectivePrincipalProjection
+from src.api.v1.endpoints import auth
+from src.api.v1.routes import api_router
+from src.core.auth import token_revocation_key
+from src.core.config import settings
+from src.schemas.auth import EffectivePrincipalProjection
 
 
 class _FakeRedis:

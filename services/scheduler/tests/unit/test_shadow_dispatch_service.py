@@ -9,13 +9,13 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from repositories.control_plan_repository import DispatchableIntent
-from services.clients.scada_validation_client import ScadaValidationClient
-from services.open_loop_execution_service import (
+from src.repositories.control_plan_repository import DispatchableIntent
+from src.services.clients.scada_validation_client import ScadaValidationClient
+from src.services.open_loop_execution_service import (
     AdvanceResult,
     ExecutionModeNotEnabledError,
 )
-from services.shadow_dispatch_service import ShadowDispatchService
+from src.services.shadow_dispatch_service import ShadowDispatchService
 
 NOW = datetime(2026, 7, 20, 3, 0, 0, tzinfo=timezone.utc)
 INTENT_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -238,7 +238,7 @@ def test_shadow_dispatcher_has_no_execute_url():
     # the SCADA client's only public network method is validate_intent (+ aclose), and the
     # only URL it can build is the validate path — a misconfiguration has no method or knob to
     # reach an actuation route. A future dev adding an `execute`/`command` method breaks this.
-    from services.clients import scada_validation_client as mod
+    from src.services.clients import scada_validation_client as mod
 
     public = {m for m in dir(mod.ScadaValidationClient) if not m.startswith("_")}
     assert public == {"validate_intent", "aclose"}

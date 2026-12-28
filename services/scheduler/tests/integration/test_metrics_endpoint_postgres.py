@@ -13,7 +13,7 @@ from uuid import uuid4
 import pytest
 
 import migrations.migrate as migrate
-from api.metrics import render_metrics
+from src.api.metrics import render_metrics
 from tests.integration.test_control_plan_postgres import _sqlalchemy_url
 from tests.integration.test_open_loop_worker_postgres import (
     _connect,

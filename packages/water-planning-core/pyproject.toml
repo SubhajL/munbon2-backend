@@ -9,12 +9,14 @@ version = "0.1.0"
 description = "Offline foundation models, DSN parsing, structured logging, and repositories for Munbon water-planning services."
 requires-python = ">=3.11"
 dependencies = [
-    "GeoAlchemy2>=0.14.2,<1",
     "SQLAlchemy>=2.0.23,<3",
     "fastapi>=0.104.1,<1",
-    "httpx>=0.25.2,<1",
+    "httpx>=0.25.1,<1",
     "networkx>=3.2.1,<4",
     "pydantic>=2.5.0,<3",
     "redis>=5.0.1,<6",
     "structlog>=23.2.0,<25",
 ]
+
+[project.optional-dependencies]
+spatial = ["GeoAlchemy2>=0.14.2,<1"]

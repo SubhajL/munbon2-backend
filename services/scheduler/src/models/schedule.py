@@ -6,7 +6,7 @@ import uuid
 from datetime import date, time
 from typing import Optional, List, Dict
 
-from core.database import Base
+from ..core.database import Base
 from .base import BaseModel
 
 

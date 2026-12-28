@@ -22,7 +22,7 @@ from tests.control_plan_test_support import (
     authority_outbox_rows,
 )
 
-from core.authority_grant import (
+from src.core.authority_grant import (
     STATUS_ACTIVE,
     STATUS_EXPIRED,
     STATUS_REVOKED,
@@ -30,12 +30,12 @@ from core.authority_grant import (
     AuthorityGrantCandidate,
     AuthorityHistoryCorruptError,
 )
-from repositories.control_plan_repository import (
+from src.repositories.control_plan_repository import (
     AuthorityEvidenceCounts,
     AuthorityGrantConflictError,
     PostgresControlPlanRepository,
 )
-from services.authority_grant_service import (
+from src.services.authority_grant_service import (
     AuthorityGrantService,
     RenewalNotAllowedError,
     UnknownAuthorityGrantError,
@@ -333,7 +333,7 @@ class TestAuthorityApplicability:
             **{**record.__dict__, "model_snapshot_id": SHA_F}
         )
 
-        from core.authority_grant import AuthorityEvidenceCorruptError
+        from src.core.authority_grant import AuthorityEvidenceCorruptError
 
         with pytest.raises(AuthorityEvidenceCorruptError):
             await _service(repository).get_authority_applicability(None, PLAN_ID, 3)
@@ -708,7 +708,7 @@ class TestModeGateIndependence:
         """The execution-mode gate and the authority grant are INDEPENDENT dark
         gates: an active grant must not unlock the refused operator_approved
         mode (only PR 7.2 may lift that refusal, behind its own dual flags)."""
-        from services.open_loop_execution_service import (
+        from src.services.open_loop_execution_service import (
             ExecutionModeNotEnabledError,
             OpenLoopExecutionService,
         )
@@ -729,7 +729,7 @@ class TestUnderLockRechecks:
 
     @pytest.mark.asyncio
     async def test_insert_refuses_a_plan_that_lost_shadow_active(self):
-        from repositories.control_plan_repository import (
+        from src.repositories.control_plan_repository import (
             PlanNotShadowActiveForAuthorityError,
         )
 
@@ -741,12 +741,12 @@ class TestUnderLockRechecks:
         repository.by_key[(PLAN_ID, 3)] = SimpleNamespace(
             **{**record.__dict__, "transitions": _transition_chain("invalidated", None)}
         )
-        from core.authority_grant import build_grant_document, intent_set_sha256
-        from repositories.control_plan_repository import AuthorityGrantRow
+        from src.core.authority_grant import build_grant_document, intent_set_sha256
+        from src.repositories.control_plan_repository import AuthorityGrantRow
 
         candidate = _candidate()
         digest = intent_set_sha256([INTENT_HASH_1, INTENT_HASH_2])
-        from core.canonical_json import canonicalize, sha256_hex
+        from src.core.canonical_json import canonicalize, sha256_hex
 
         document = build_grant_document(
             candidate, intent_content_hashes=(INTENT_HASH_1, INTENT_HASH_2)
@@ -801,7 +801,7 @@ class TestUnderLockRechecks:
 
     @pytest.mark.asyncio
     async def test_renewal_refused_when_the_plan_retired_meanwhile(self):
-        from repositories.control_plan_repository import (
+        from src.repositories.control_plan_repository import (
             PlanNotShadowActiveForAuthorityError,
         )
 
@@ -825,7 +825,7 @@ class TestUnderLockRechecks:
 
     @pytest.mark.asyncio
     async def test_tampered_event_typed_column_is_corruption(self):
-        from repositories.control_plan_repository import (
+        from src.repositories.control_plan_repository import (
             AuthorityGrantCorruptError,
         )
 
@@ -844,8 +844,8 @@ class TestUnderLockRechecks:
     async def test_self_consistent_unsupported_commandability_evidence_is_corruption(
         self,
     ):
-        from core.canonical_json import canonicalize, sha256_hex
-        from repositories.control_plan_repository import AuthorityGrantCorruptError
+        from src.core.canonical_json import canonicalize, sha256_hex
+        from src.repositories.control_plan_repository import AuthorityGrantCorruptError
 
         repository = _seeded_repository()
         view = await _grant(_service(repository), repository)
@@ -866,8 +866,8 @@ class TestUnderLockRechecks:
 
     @pytest.mark.asyncio
     async def test_self_consistent_event_actor_evidence_mismatch_is_corruption(self):
-        from core.canonical_json import canonicalize, sha256_hex
-        from repositories.control_plan_repository import AuthorityGrantCorruptError
+        from src.core.canonical_json import canonicalize, sha256_hex
+        from src.repositories.control_plan_repository import AuthorityGrantCorruptError
 
         repository = _seeded_repository()
         service = _service(repository)
@@ -940,8 +940,8 @@ class TestUnderLockRechecks:
     async def test_non_object_unsupported_or_noncanonical_grant_is_corruption(
         self, document_text
     ):
-        from core.canonical_json import sha256_hex
-        from repositories.control_plan_repository import AuthorityGrantCorruptError
+        from src.core.canonical_json import sha256_hex
+        from src.repositories.control_plan_repository import AuthorityGrantCorruptError
 
         repository = _seeded_repository()
         view = await _grant(_service(repository), repository)
@@ -973,7 +973,7 @@ class TestUnderLockRechecks:
             occurred_at=NOW,
         )
         repository.authority_grant_events[view.grant.grant_id] = [birth]
-        from repositories.control_plan_repository import AuthorityGrantCorruptError
+        from src.repositories.control_plan_repository import AuthorityGrantCorruptError
 
         with pytest.raises(AuthorityGrantCorruptError):
             await repository.load_authority_grant(None, view.grant.grant_id)
@@ -989,7 +989,7 @@ class TestUnderLockRechecks:
     async def test_grant_creator_and_request_must_match_birth_authorization(
         self, grant_overrides
     ):
-        from repositories.control_plan_repository import AuthorityGrantCorruptError
+        from src.repositories.control_plan_repository import AuthorityGrantCorruptError
 
         repository = _seeded_repository()
         view = await _grant(_service(repository), repository)
@@ -1001,9 +1001,9 @@ class TestUnderLockRechecks:
 
 
 def test_corrupt_validation_receipt_is_not_authority_evidence():
-    from core.canonical_json import canonicalize
-    from schemas.machine_boundary import ValidationReceipt
-    from repositories.control_plan_repository import (
+    from src.core.canonical_json import canonicalize
+    from src.schemas.machine_boundary import ValidationReceipt
+    from src.repositories.control_plan_repository import (
         AuthorityEvidenceStoreCorruptError,
         verify_stored_validation_receipt,
     )

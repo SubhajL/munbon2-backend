@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from core.canonical_json import canonicalize, sha256_hex
+from src.core.canonical_json import canonicalize, sha256_hex
 
 _GOLDEN_PATH = (
     Path(__file__).resolve().parents[4]

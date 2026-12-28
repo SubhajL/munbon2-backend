@@ -20,13 +20,13 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 from uuid import UUID
 
-from core.logger import get_logger
-from repositories.control_plan_repository import ValidationReceiptRow
-from services.clients.scada_client_errors import (
+from ..core.logger import get_logger
+from ..repositories.control_plan_repository import ValidationReceiptRow
+from ..services.clients.scada_client_errors import (
     ScadaClientError,
     ScadaUnavailableError,
 )
-from services.open_loop_execution_service import ExecutionModeNotEnabledError
+from ..services.open_loop_execution_service import ExecutionModeNotEnabledError
 
 logger = get_logger(__name__)
 
@@ -105,9 +105,9 @@ class ShadowDispatchService:
                 logger.error(
                     "shadow dispatch of intent {} raised, isolating it: {}",
                     intent.intent_id,
-                    str(error),
+                    type(error).__name__,
                 )
-                failures.append((intent.intent_id, ("dispatch_error", str(error))))
+                failures.append((intent.intent_id, ("dispatch_error", type(error).__name__)))
                 continue
             dispatched.append(intent.intent_id)
             if outcome.persisted:
@@ -147,17 +147,16 @@ class ShadowDispatchService:
             logger.warning(
                 "shadow dispatch of intent {} deferred (SCADA unavailable): {}",
                 intent.intent_id,
-                str(error),
+                type(error).__name__,
             )
-            return ReceiptOutcome(False, ("unavailable", str(error)))
+            return ReceiptOutcome(False, ("unavailable", type(error).__name__))
         except ScadaClientError as error:
             logger.error(
-                "shadow dispatch of intent {} failed ({}): {}",
+                "shadow dispatch of intent {} failed ({})",
                 intent.intent_id,
                 type(error).__name__,
-                str(error),
             )
-            return ReceiptOutcome(False, (type(error).__name__, str(error)))
+            return ReceiptOutcome(False, (type(error).__name__, type(error).__name__))
 
         if result.conflict:
             # 409 idempotency_conflict: NOT a success, but SCADA returned a valid echoed

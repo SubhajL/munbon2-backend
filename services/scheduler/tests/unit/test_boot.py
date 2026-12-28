@@ -28,8 +28,8 @@ def test_scheduler_boots_with_declared_loguru(
     }.items():
         monkeypatch.setenv(name, value)
 
-    logger_module = importlib.import_module("core.logger")
-    main_module = importlib.import_module("main")
+    logger_module = importlib.import_module("src.core.logger")
+    main_module = importlib.import_module("src.main")
 
     assert logger_module.get_logger("boot-test") is not None
     assert main_module.app.title == "scheduler"

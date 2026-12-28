@@ -26,7 +26,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 
-from schemas.machine_boundary import (
+from src.schemas.machine_boundary import (
     MACHINE_BOUNDARY_CONTRACT_SET_SHA256,
     MACHINE_BOUNDARY_SCHEMA_VERSION,
     MODEL_BY_SCHEMA,

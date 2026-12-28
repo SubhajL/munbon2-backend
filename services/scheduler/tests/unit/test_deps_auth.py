@@ -13,9 +13,9 @@ import jwt
 import pytest
 from fastapi import HTTPException
 
-from core import deps
-from core.auth import token_revocation_key
-from core.config import settings
+from src.core import deps
+from src.core.auth import token_revocation_key
+from src.core.config import settings
 
 
 def _token(**overrides):

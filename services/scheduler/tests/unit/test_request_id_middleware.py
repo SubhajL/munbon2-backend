@@ -8,7 +8,7 @@ newline) must be replaced with a fresh uuid4.
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from api.middleware.request_id import RequestIDMiddleware, _SAFE_REQUEST_ID
+from src.api.middleware.request_id import RequestIDMiddleware, _SAFE_REQUEST_ID
 
 
 def _app() -> FastAPI:

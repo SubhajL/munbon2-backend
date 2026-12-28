@@ -4,11 +4,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from algorithms.hydraulic_schedule_optimizer import (
+from src.algorithms.hydraulic_schedule_optimizer import (
     GateEventKind,
     GatePlanEvent,
 )
-from core.control_plan import (
+from src.core.control_plan import (
     InternalPlanInvariantError,
     UpstreamContractError,
     build_control_prediction_request,

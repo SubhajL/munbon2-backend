@@ -6,13 +6,13 @@ from typing import Optional
 import httpx
 from pydantic import ValidationError
 
-from schemas.machine_execution import ExecutionReceipt
-from services.clients.scada_client_errors import (
+from ...schemas.machine_execution import ExecutionReceipt
+from .scada_client_errors import (
     ScadaContractViolation,
     ScadaServiceAuthError,
     ScadaUnavailableError,
 )
-from services.clients.scada_http import SCADA_TIMEOUT, require_hostonly_base_url
+from .scada_http import SCADA_TIMEOUT, require_hostonly_base_url
 
 _EXECUTE_PATH = "/internal/v1/command-intents/execute"
 
@@ -26,10 +26,12 @@ class ExecutionDispatchResult:
 class ScadaExecutionClient:
     def __init__(self, base_url: str, client: Optional[httpx.AsyncClient] = None):
         self._base_url = require_hostonly_base_url(base_url)
-        self._client = client or httpx.AsyncClient(timeout=SCADA_TIMEOUT)
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=SCADA_TIMEOUT, follow_redirects=False)
 
     async def aclose(self):
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
 
     async def execute_intent(
         self,

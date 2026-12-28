@@ -4,13 +4,13 @@ re-verification, and validation-ONLY (no-execute) construction."""
 import httpx
 import pytest
 
-from services.clients.scada_client_errors import (
+from src.services.clients.scada_client_errors import (
     ScadaContractViolation,
     ScadaIntentRejectedError,
     ScadaServiceAuthError,
     ScadaUnavailableError,
 )
-from services.clients.scada_validation_client import (
+from src.services.clients.scada_validation_client import (
     ScadaValidationClient,
     _VALIDATE_PATH,
 )

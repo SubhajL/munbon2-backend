@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 import uuid
 
-from core.database import Base
+from ..core.database import Base
 
 
 class FieldTeam(Base):

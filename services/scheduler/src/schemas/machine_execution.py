@@ -2,7 +2,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from schemas.machine_boundary import IdToken, Sha256, Uuid, UtcInstant
+from ..schemas.machine_boundary import IdToken, Sha256, Uuid, UtcInstant
 
 ExecutionStatus = Literal[
     "execution_succeeded",

@@ -14,7 +14,7 @@ import json
 from datetime import timezone
 from typing import Any, Mapping, Optional, Sequence
 
-from core.predicted_delivery_ledger import predicted_delivery_ledger_sha256
+from ..core.predicted_delivery_ledger import predicted_delivery_ledger_sha256
 
 
 def _sha256_text(text: str) -> str:
@@ -217,7 +217,7 @@ def validate_shadow_approval_coverage(record: Any) -> None:
     full trajectory; a v1 record re-derives it from the persisted response."""
     if getattr(record, "provenance_version", None) == PROVENANCE_VERSION_V2:
         return validate_shadow_approval_coverage_v2(record)
-    from core.control_plan import summarize_prediction_status
+    from ..core.control_plan import summarize_prediction_status
 
     if record.optimizer_status != "feasible":
         raise ApprovalCoverageError(

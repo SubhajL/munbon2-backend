@@ -1,18 +1,30 @@
-from typing import List, Dict, Any, Optional
-from datetime import date
+from typing import Any, Dict, List, Optional
 
-from services.clients.base_client import BaseServiceClient
-from core.config import settings
-from core.logger import get_logger
+import httpx
+
+from ...core.config import Settings, get_settings
+from ...core.logger import get_logger
+from .base_client import BaseServiceClient
 
 logger = get_logger(__name__)
 
 
 class ROSClient(BaseServiceClient):
     """Client for ROS (Reservoir Operation System) Service"""
-    
-    def __init__(self):
-        super().__init__(settings.ros_service_url, "ROS")
+
+    def __init__(
+        self,
+        *,
+        settings: Optional[Settings] = None,
+        client: Optional[httpx.AsyncClient] = None,
+    ):
+        active_settings = settings or get_settings()
+        super().__init__(
+            active_settings.ros_service_url,
+            "ROS",
+            client=client,
+            settings=active_settings,
+        )
     
     async def get_current_week_demand(
         self,

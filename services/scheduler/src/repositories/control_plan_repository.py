@@ -21,33 +21,33 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import ValidationError
 
-from core.auth import is_trusted_authorization_evidence
-from core.authority_grant import (
+from ..core.auth import is_trusted_authorization_evidence
+from ..core.authority_grant import (
     AUTHORITY_GRANT_SCHEMA_VERSION,
     AuthorityEvidenceError,
     intent_set_sha256,
     validate_commandability_evidence,
 )
-from core.canonical_json import canonicalize
-from core.control_plan import (
+from ..core.canonical_json import canonicalize
+from ..core.control_plan import (
     canonical_json_text,
     control_plan_draft_hash,
     control_plan_input_hash,
 )
-from core.control_plan_lifecycle import TERMINAL_STATES, derive_control_plan_state
-from core.open_loop_execution import (
+from ..core.control_plan_lifecycle import TERMINAL_STATES, derive_control_plan_state
+from ..core.open_loop_execution import (
     ACTIVATION_TRANSITION_TYPE,
     ExpectedScope,
     RecoveryPlan,
     RecoveryReport,
 )
-from core.predicted_delivery_ledger import (
+from ..core.predicted_delivery_ledger import (
     LedgerEntry,
     LedgerProjectionError,
     predicted_delivery_ledger_sha256,
     verify_ledger_entry_columns,
 )
-from models.control_plan import (
+from ..models.control_plan import (
     ControlActiveGateAuthority,
     ControlAuthorityGrant,
     ControlAuthorityGrantEvent,
@@ -63,11 +63,11 @@ from models.control_plan import (
     GatePlanEventRow,
     SectionDeliveryLedgerEntry,
 )
-from services.clients.control_flow_client import (
+from ..services.clients.control_flow_client import (
     FLOW_PREDICTION_IDENTITY_VERSION_V2,
 )
-from schemas.machine_boundary import ValidationReceipt
-from schemas.machine_execution import ExecutionReceipt
+from ..schemas.machine_boundary import ValidationReceipt
+from ..schemas.machine_execution import ExecutionReceipt
 
 
 class ControlPlanRepositoryError(Exception):
@@ -592,7 +592,7 @@ def verify_stored_grant(row: AuthorityGrantRow) -> None:
         raise AuthorityGrantCorruptError(
             f"grant {row.grant_id}: document is not valid JSON"
         ) from error
-    from core.canonical_json import canonicalize
+    from ..core.canonical_json import canonicalize
 
     if (
         not isinstance(document, Mapping)
@@ -701,7 +701,7 @@ def verify_stored_grant_event(row: AuthorityGrantEventRow) -> None:
         raise AuthorityGrantCorruptError(
             f"grant event {row.event_id}: document is not an object"
         )
-    from core.canonical_json import canonicalize
+    from ..core.canonical_json import canonicalize
 
     try:
         authorization_evidence = json.loads(row.authorization_evidence_document_text)

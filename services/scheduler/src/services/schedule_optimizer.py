@@ -6,19 +6,19 @@ import asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
-from core.logger import get_logger
-from core.redis import RedisClient
-from core.config import settings
-from models.schedule import (
+from ..core.logger import get_logger
+from ..core.redis import RedisClient
+from ..core.config import Settings, get_settings
+from ..models.schedule import (
     WeeklySchedule, ScheduledOperation, FieldInstruction,
     OptimizationConstraint, FieldTeam
 )
-from algorithms.mixed_integer_optimizer import MixedIntegerOptimizer
-from algorithms.travel_optimizer import TravelOptimizer
-from services.demand_aggregator import DemandAggregator
-from services.field_instruction_generator import FieldInstructionGenerator
-from services.weekly_adjustment_accumulator import WeeklyAdjustmentAccumulator
-from services.clients import ROSClient, GISClient, FlowMonitoringClient, WeatherClient
+from ..algorithms.mixed_integer_optimizer import MixedIntegerOptimizer
+from ..algorithms.travel_optimizer import TravelOptimizer
+from ..services.demand_aggregator import DemandAggregator
+from ..services.field_instruction_generator import FieldInstructionGenerator
+from ..services.weekly_adjustment_accumulator import WeeklyAdjustmentAccumulator
+from ..services.clients import ROSClient, GISClient, FlowMonitoringClient, WeatherClient
 
 logger = get_logger(__name__)
 
@@ -33,18 +33,26 @@ class ScheduleOptimizer:
         ros_client: ROSClient,
         gis_client: GISClient,
         flow_client: FlowMonitoringClient,
-        weather_client: Optional[WeatherClient] = None
+        weather_client: Optional[WeatherClient] = None,
+        *,
+        settings: Optional[Settings] = None,
     ):
+        active_settings = settings or get_settings()
         self.db = db
         self.redis = redis
-        self.demand_aggregator = DemandAggregator(ros_client, gis_client, flow_client, redis)
-        self.milp_optimizer = MixedIntegerOptimizer({"timeout_seconds": settings.optimization_timeout_seconds})
+        self._settings = active_settings
+        self.demand_aggregator = DemandAggregator(
+            ros_client, gis_client, flow_client, redis, settings=active_settings
+        )
+        self.milp_optimizer = MixedIntegerOptimizer(
+            {"timeout_seconds": active_settings.optimization_timeout_seconds}
+        )
         self.travel_optimizer = TravelOptimizer()
         self.instruction_generator = FieldInstructionGenerator()
         self.ros_client = ros_client
         self.gis_client = gis_client
         self.flow_client = flow_client
-        self.weather_client = weather_client or WeatherClient()
+        self.weather_client = weather_client or WeatherClient(settings=active_settings)
         self.adjustment_accumulator = WeeklyAdjustmentAccumulator(
             db, redis, ros_client, self.weather_client
         )

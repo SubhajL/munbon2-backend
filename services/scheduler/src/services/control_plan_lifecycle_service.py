@@ -16,18 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import json
 
-from core.activation_freeze import (
+from ..core.activation_freeze import (
     activation_document_text,
     build_activation_document,
     build_activation_freeze,
 )
-from core.auth import is_trusted_shadow_approval
-from core.canonical_json import canonicalize
-from core.command_intent import (
+from ..core.auth import is_trusted_shadow_approval
+from ..core.canonical_json import canonicalize
+from ..core.command_intent import (
     command_intent_content_hash,
     compile_command_intents,
 )
-from core.control_plan_lifecycle import (
+from ..core.control_plan_lifecycle import (
     STATE_ACTIVATED,
     LifecycleHistoryCorruptError,
     build_shadow_approval_document,
@@ -40,10 +40,10 @@ from core.control_plan_lifecycle import (
     validate_shadow_approval_coverage,
     verify_shadow_approval_freeze,
 )
-from core.device_capabilities import empty_device_capability_snapshot
-from core.predicted_delivery_ledger import predicted_delivery_ledger_sha256
-from repositories.control_plan_projection_repository import gate_handover_verdicts
-from repositories.control_plan_repository import (
+from ..core.device_capabilities import empty_device_capability_snapshot
+from ..core.predicted_delivery_ledger import predicted_delivery_ledger_sha256
+from ..repositories.control_plan_projection_repository import gate_handover_verdicts
+from ..repositories.control_plan_repository import (
     DraftPlanRecord,
     OutboxRow,
     ScopeRow,
@@ -215,7 +215,7 @@ class ControlPlanLifecycleService:
             approval_document = json.loads(approval.transition_document_text)
         except (TypeError, ValueError) as error:
             raise LifecycleHistoryCorruptError(
-                f"approval document is not valid JSON: {error}"
+                "approval document is not valid JSON"
             ) from error
         # Trust gate: only a strict-policy shadow approval may be activated (compat
         # approvals are untrusted, so activation stays dark by default).
@@ -333,7 +333,7 @@ class ControlPlanLifecycleService:
             # A corrupt stored approval document is fail-closed corruption (503),
             # never an opaque 500.
             raise LifecycleHistoryCorruptError(
-                f"successor approval document is not valid JSON: {error}"
+                "successor approval document is not valid JSON"
             ) from error
         if not is_trusted_shadow_approval(approval_document):
             raise SupersedeScopeError(

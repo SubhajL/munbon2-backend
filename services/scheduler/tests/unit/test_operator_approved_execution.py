@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from core.operator_approved_execution import (
+from src.core.operator_approved_execution import (
     ExecutionPromotionError,
     promote_command_intent,
 )
-from schemas.machine_boundary import CommandIntent
+from src.schemas.machine_boundary import CommandIntent
 
 
 def _intent():

@@ -22,10 +22,10 @@ from typing import Mapping, Sequence, get_args
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
 
-from core.authority_grant import EVENT_TYPES as AUTHORITY_GRANT_EVENT_TYPES
-from core.worker_heartbeat import DISPATCH_WORKER_NAME
-from schemas.machine_boundary import ValidationRejectionReason, ValidationStatus
-from schemas.machine_execution import ExecutionStatus
+from .authority_grant import EVENT_TYPES as AUTHORITY_GRANT_EVENT_TYPES
+from .worker_heartbeat import DISPATCH_WORKER_NAME
+from ..schemas.machine_boundary import ValidationRejectionReason, ValidationStatus
+from ..schemas.machine_execution import ExecutionStatus
 
 METRICS_CONTENT_TYPE = CONTENT_TYPE_LATEST
 
@@ -207,8 +207,17 @@ class _FamilyCollector:
         return iter(self._families)
 
 
-def render_metric_families(families: Sequence[Metric]) -> bytes:
+def render_metric_families(
+    families: Sequence[Metric], *, registry: CollectorRegistry | None = None
+) -> bytes:
     """Render metric families to the Prometheus text exposition format."""
-    registry = CollectorRegistry()
-    registry.register(_FamilyCollector(families))
-    return generate_latest(registry)
+    collector = _FamilyCollector(families)
+    if registry is None:
+        fresh = CollectorRegistry(auto_describe=False)
+        fresh.register(collector)
+        return generate_latest(fresh)
+    registry.register(collector)
+    try:
+        return generate_latest(registry)
+    finally:
+        registry.unregister(collector)

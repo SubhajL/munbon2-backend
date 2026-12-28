@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from services.readback_reconciliation_service import ReadbackReconciliationService
+from src.services.readback_reconciliation_service import ReadbackReconciliationService
 
 NOW = datetime(2026, 7, 20, 3, 0, 0, tzinfo=timezone.utc)
 PLAN_ID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
