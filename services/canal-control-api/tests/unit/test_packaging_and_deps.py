@@ -366,3 +366,78 @@ def test_native_runtime_solvers_numerics_pdf_graphql_and_websockets():
     result = schema.execute_sync("{ ping }")
     assert result.errors is None
     assert result.data == {"ping": "pong"}
+
+
+def test_w2_s1f_lazy_main_import_and_pyproject_domain_deps(tmp_path: Path):
+    """T9: Empty-env import of canal_control_api.main has zero side effects and wheel declares 4 domain deps."""
+    import tomllib
+
+    pyproject = tomllib.loads((SERVICE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = pyproject["project"]["dependencies"]
+    for pkg in (
+        "munbon-canal-ros-gis>=0.1.0",
+        "munbon-canal-bff>=0.1.0",
+        "munbon-canal-flow>=0.1.0",
+        "munbon-canal-scheduler>=0.1.0",
+    ):
+        assert pkg in deps, f"missing dependency {pkg!r} in pyproject.toml"
+
+    # Build wheel and verify METADATA carries all 4 domain deps.
+    backend = _load_backend()
+    out_dir = tmp_path / "whl_s1f"
+    out_dir.mkdir()
+    whl_name = backend.build_wheel(str(out_dir))
+    with zipfile.ZipFile(out_dir / whl_name) as zf:
+        raw_meta = zf.read("munbon_canal_control_api-0.1.0.dist-info/METADATA").decode("utf-8")
+    parsed_meta = email.parser.Parser().parsestr(raw_meta)
+    req_dist = set(parsed_meta.get_all("Requires-Dist", []))
+    for pkg in (
+        "munbon-canal-ros-gis>=0.1.0",
+        "munbon-canal-bff>=0.1.0",
+        "munbon-canal-flow>=0.1.0",
+        "munbon-canal-scheduler>=0.1.0",
+    ):
+        assert pkg in req_dist
+
+    # Empty-env isolated import of canal_control_api.main must have zero logging/env/Prometheus side effects.
+    poison_cwd = tmp_path / "poison_cwd"
+    poison_cwd.mkdir()
+    (poison_cwd / ".env").write_text("POSTGRES_URL=bad\nENVIRONMENT=development\n", encoding="utf-8")
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            (
+                "import logging, prometheus_client\n"
+                "before = set(prometheus_client.REGISTRY._names_to_collectors.keys())\n"
+                "import canal_control_api, canal_control_api.main as m\n"
+                "from water_planning_core.core import logging as wpc_logging\n"
+                "assert 'app' not in m.__all__\n"
+                "assert wpc_logging._configured_state is None\n"
+                "assert logging.getLogger().handlers == []\n"
+                "after = set(prometheus_client.REGISTRY._names_to_collectors.keys())\n"
+                "assert after == before, after - before\n"
+                "ns = {}\n"
+                "exec('from canal_control_api.main import *', ns)\n"
+                "assert 'app' not in ns\n"
+                "assert 'create_runtime_app' in ns\n"
+            ),
+        ],
+        cwd=poison_cwd,
+        env={"PATH": os.environ.get("PATH", "")},
+        capture_output=True,
+        text=True,
+    )
+    assert probe.returncode == 0, f"lazy main import failed:\n{probe.stdout}\n{probe.stderr}"
+
+
+def test_ci_empty_env_probe_clears_environment():
+    """L1: CI empty-env lazy import check must use `env -i` with resolved python."""
+    workflow = (
+        REPO_ROOT / ".github/workflows/control-plane-hardening-tests.yml"
+    ).read_text(encoding="utf-8")
+    assert 'PY="$(command -v python)"' in workflow
+    assert 'env -i PATH="$(dirname "$PY"):/usr/bin:/bin" "$PY" -I -c' in workflow
+    assert "assert 'POSTGRES_URL' not in os.environ" in workflow
+

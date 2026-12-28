@@ -10,6 +10,10 @@ description = "Composition-first Python 3.11 Canal Modular Monolith for Munbon i
 requires-python = ">=3.11"
 dependencies = [
     "munbon-water-planning-core>=0.1.0",
+    "munbon-canal-ros-gis>=0.1.0",
+    "munbon-canal-bff>=0.1.0",
+    "munbon-canal-flow>=0.1.0",
+    "munbon-canal-scheduler>=0.1.0",
     "fastapi>=0.109.0,<1",
     "uvicorn[standard]>=0.27.0,<1",
     "pydantic>=2.5.3,<3",

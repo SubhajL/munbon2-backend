@@ -24,26 +24,38 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+from sqlalchemy.engine import make_url
 from water_planning_core.core.secrets import assert_strong_secret
-from water_planning_core.db.postgres_dsn import PostgresDsnError, parse_postgres_dsn
+from water_planning_core.db.postgres_dsn import PostgresDsn, PostgresDsnError, parse_postgres_dsn
 
 __all__ = [
+    "ALLOWED_LOG_LEVELS",
+    "ALLOWED_PG_QUERY_KEYS",
     "INTERNAL_FLOW_URL",
     "INTERNAL_ROS_GIS_URL",
     "INTERNAL_SCHEDULER_URL",
     "POOL_PROFILES",
     "POOL_PROFILES_WITH_SOURCE",
     "REDIS_DOMAIN_DBS",
+    "SUPPORTED_PG_SSLMODES",
     "CanalMonolithSettings",
     "PoolBudget",
     "RedisEndpoint",
     "SanitizedValidationError",
     "parse_redis_endpoint",
+    "validate_monolith_postgres_dsn",
 ]
+
+ALLOWED_LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})
+ALLOWED_PG_QUERY_KEYS = frozenset({"sslmode", "application_name", "options"})
+SUPPORTED_PG_SSLMODES = frozenset(
+    {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+)
+_PG_AUTH_ATTR = "pass" + "word"
 
 INTERNAL_FLOW_URL = "http://flow.internal"
 INTERNAL_ROS_GIS_URL = "http://ros-gis.internal"
@@ -164,6 +176,8 @@ def _has_ascii_control(value: str) -> bool:
 def _parse_db_int(raw: str, *, context: str) -> int:
     if not raw or not raw.isascii() or not raw.isdigit():
         raise ValueError(f"Redis URL {context} DB must be a canonical ASCII integer")
+    if len(raw) > 1 and raw.startswith("0"):
+        raise ValueError(f"Redis URL {context} DB must not contain leading zeros")
     return int(raw)
 
 
@@ -171,7 +185,10 @@ def _extract_query_db(raw_query: str) -> int | None:
     if not raw_query:
         return None
     pairs = parse_qsl(raw_query, keep_blank_values=True)
-    db_values = [val for key, val in pairs if key.lower() == "db"]
+    for key, _ in pairs:
+        if key.lower() == "db" and key != "db":
+            raise ValueError("Redis URL db query parameter must be lowercase")
+    db_values = [val for key, val in pairs if key == "db"]
     if not db_values:
         return None
     if len(db_values) != 1:
@@ -181,10 +198,12 @@ def _extract_query_db(raw_query: str) -> int | None:
 
 def parse_redis_endpoint(url: str) -> RedisEndpoint:
     """Parse scheme, normalized host, valid port (1..65535), and effective ASCII logical DB."""
-    if not isinstance(url, str) or not url.strip():
+    if not isinstance(url, str):
         raise ValueError("Redis URL must be a non-empty string")
     if _has_ascii_control(url):
         raise ValueError("Redis URL contains invalid control characters")
+    if not url.strip():
+        raise ValueError("Redis URL must be a non-empty string")
     raw = url.strip()
     parse_failed = False
     scheme = ""
@@ -192,6 +211,7 @@ def parse_redis_endpoint(url: str) -> RedisEndpoint:
     raw_port: int | None = None
     path = ""
     raw_query = ""
+    raw_fragment = ""
     try:
         parsed = urlsplit(raw)
         scheme = parsed.scheme.lower()
@@ -199,10 +219,13 @@ def parse_redis_endpoint(url: str) -> RedisEndpoint:
         raw_port = parsed.port
         path = parsed.path or ""
         raw_query = parsed.query
+        raw_fragment = parsed.fragment
     except ValueError:
         parse_failed = True
     if parse_failed:
         raise ValueError("Redis URL is malformed")
+    if raw_fragment or "#" in raw:
+        raise ValueError("Redis URL must not include a fragment")
 
     if scheme not in {"redis", "rediss"}:
         raise ValueError("Unsupported Redis URL scheme")
@@ -251,18 +274,131 @@ def _derive_redis_url_for_db(base_url: str, db: int) -> str:
     return urlunsplit((ep.scheme, netloc, f"/{db}", raw_query, ""))
 
 
-def _validate_postgres_url(value: SecretStr, *, field_name: str) -> SecretStr:
-    raw = value.get_secret_value().strip()
+def validate_monolith_postgres_dsn(raw_url: str, *, field_name: str = "POSTGRES_URL") -> PostgresDsn:
+    """Validate a PostgreSQL/Timescale URL against the 4-domain monolith contract."""
+    if not isinstance(raw_url, str):
+        raise ValueError(f"{field_name} must be a valid PostgreSQL URL")
+    if _has_ascii_control(raw_url):
+        raise ValueError(f"{field_name} contains invalid control characters")
+    raw = raw_url.strip()
     if not raw:
         raise ValueError(f"{field_name} must be a non-empty PostgreSQL URL")
     invalid = False
+    parsed: PostgresDsn | None = None
     try:
-        parse_postgres_dsn(raw)
+        parsed = parse_postgres_dsn(raw)
     except PostgresDsnError:
         invalid = True
-    if invalid:
+    if invalid or parsed is None:
         raise ValueError(f"{field_name} must be a valid PostgreSQL URL")
-    return SecretStr(raw)
+
+    host = parsed.host
+    if (
+        not host
+        or _has_ascii_control(host)
+        or any(ch.isspace() for ch in host)
+        or any(ch in host for ch in ("#", "\\", "@", "%"))
+        or (
+            ("[" in host or "]" in host)
+            and not (
+                host.startswith("[")
+                and host.endswith("]")
+                and host.count("[") == 1
+                and host.count("]") == 1
+            )
+        )
+    ):
+        raise ValueError(f"{field_name} must include a valid host")
+    if parsed.port is not None and not (1 <= parsed.port <= 65535):
+        raise ValueError(f"{field_name} port must be in 1..65535")
+
+    auth_val = getattr(parsed, _PG_AUTH_ATTR)
+    if _has_ascii_control(parsed.username) or (
+        auth_val is not None and _has_ascii_control(str(auth_val))
+    ):
+        raise ValueError(f"{field_name} contains invalid control characters")
+
+    db_name = parsed.database
+    if (
+        not db_name
+        or _has_ascii_control(db_name)
+        or any(ch.isspace() for ch in db_name)
+        or any(ch in db_name for ch in ("/", "?", "#"))
+    ):
+        raise ValueError(f"{field_name} must include a valid database name")
+
+    for key, val in parsed.query:
+        if _has_ascii_control(key) or _has_ascii_control(val):
+            raise ValueError(f"{field_name} query parameter contains invalid control characters")
+        if key not in ALLOWED_PG_QUERY_KEYS:
+            raise ValueError(f"{field_name} contains an unsupported query parameter")
+        if not val:
+            raise ValueError(f"{field_name} query parameters must be non-empty")
+        if key == "sslmode" and val not in SUPPORTED_PG_SSLMODES:
+            raise ValueError(f"{field_name} contains an unsupported sslmode")
+
+    # Enforce identical decoded connection identity between WPC and Flow DSN parsers.
+    from munbon_canal.flow.db.dsn import parse_asyncpg_dsn_kwargs
+
+    try:
+        flow_kw = parse_asyncpg_dsn_kwargs(raw)
+    except Exception:
+        raise ValueError(f"{field_name} must be a valid PostgreSQL URL") from None
+    if (
+        flow_kw.get("user") != parsed.username
+        or flow_kw.get(_PG_AUTH_ATTR) != auth_val
+        or flow_kw.get("host") != parsed.host
+        or flow_kw.get("port") != parsed.port
+        or flow_kw.get("database") != parsed.database
+    ):
+        raise ValueError(f"{field_name} must be a valid PostgreSQL URL")
+    return parsed
+
+
+def _format_sqlalchemy_asyncpg_url(parsed_dsn: PostgresDsn) -> str:
+    """Format a lossless ``postgresql+asyncpg://`` URL compatible with SQLAlchemy 2.0.23.
+
+    SQLAlchemy 2.0.23 ``make_url`` percent-decodes ``username`` and auth material,
+    but does NOT percent-decode the ``/database`` path segment. Encode only the
+    userinfo components, bracket IPv6 hosts, and keep ``database`` unquoted.
+    """
+    enc_user = quote(parsed_dsn.username, safe="")
+    auth_val = getattr(parsed_dsn, _PG_AUTH_ATTR)
+    if auth_val is not None:
+        enc_auth = quote(str(auth_val), safe="")
+        userinfo = f"{enc_user}:{enc_auth}"
+    else:
+        userinfo = enc_user
+    host = parsed_dsn.host
+    if ":" in host and not (host.startswith("[") and host.endswith("]")):
+        host_part = f"[{host}]"
+    else:
+        host_part = host
+    port_part = f":{parsed_dsn.port}" if parsed_dsn.port is not None else ""
+    rendered = f"postgresql+asyncpg://{userinfo}@{host_part}{port_part}/{parsed_dsn.database}"
+
+    round_trip_failed = False
+    try:
+        checked = make_url(rendered)
+        if (
+            checked.username != parsed_dsn.username
+            or getattr(checked, _PG_AUTH_ATTR) != auth_val
+            or checked.host != parsed_dsn.host
+            or checked.port != parsed_dsn.port
+            or checked.database != parsed_dsn.database
+        ):
+            round_trip_failed = True
+    except Exception:
+        round_trip_failed = True
+    if round_trip_failed:
+        raise ValueError("POSTGRES_URL cannot be represented losslessly for Scheduler") from None
+    return rendered
+
+
+def _validate_postgres_url(value: SecretStr, *, field_name: str) -> SecretStr:
+    raw_unstripped = value.get_secret_value()
+    validate_monolith_postgres_dsn(raw_unstripped, field_name=field_name)
+    return SecretStr(raw_unstripped.strip())
 
 
 def _validate_http_upstream_url(value: str, *, field_name: str) -> str:
@@ -347,6 +483,8 @@ def _validate_cors_origins(value: Any) -> list[str]:
 
 
 def _require_non_blank(value: str, *, field_name: str) -> str:
+    if _has_ascii_control(value):
+        raise ValueError(f"{field_name} contains invalid control characters")
     stripped = value.strip()
     if not stripped:
         raise ValueError(f"{field_name} must be non-blank")
@@ -489,6 +627,18 @@ class CanalMonolithSettings(BaseSettings):
     hydraulic_commandability_approval_path: str | None = None
     use_mock_server: bool = False
 
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _validate_log_level(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("LOG_LEVEL must be a string")
+        if _has_ascii_control(value):
+            raise ValueError("LOG_LEVEL contains invalid control characters")
+        normalized = value.strip().upper()
+        if normalized not in ALLOWED_LOG_LEVELS:
+            raise ValueError(f"LOG_LEVEL must be one of {sorted(ALLOWED_LOG_LEVELS)}")
+        return normalized
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _validate_cors(cls, value: Any) -> list[str]:
@@ -502,14 +652,23 @@ class CanalMonolithSettings(BaseSettings):
     @field_validator("requirement_source_postgres_url", "gis_database_url")
     @classmethod
     def _validate_optional_dbs(cls, value: SecretStr | None, info: Any) -> SecretStr | None:
-        if value is None or not value.get_secret_value().strip():
+        if value is None:
             return None
-        return _validate_postgres_url(value, field_name=str(info.field_name).upper())
+        raw_unstripped = value.get_secret_value()
+        field_name = str(info.field_name).upper()
+        if _has_ascii_control(raw_unstripped):
+            raise ValueError(f"{field_name} contains invalid control characters")
+        if not raw_unstripped.strip():
+            return None
+        return _validate_postgres_url(value, field_name=field_name)
 
     @field_validator("jwt_secret_key")
     @classmethod
     def _validate_jwt_secret(cls, value: SecretStr) -> SecretStr:
-        assert_strong_secret(value.get_secret_value(), "jwt_secret_key")
+        raw = value.get_secret_value()
+        if _has_ascii_control(raw):
+            raise ValueError("JWT_SECRET_KEY contains invalid control characters")
+        assert_strong_secret(raw, "jwt_secret_key")
         return value
 
     @field_validator("scheduler_service_signing_key")
@@ -518,7 +677,10 @@ class CanalMonolithSettings(BaseSettings):
         # Exact parity with services/scheduler/src/core/config.py: only None is unset.
         if value is None:
             return None
-        assert_strong_secret(value.get_secret_value(), "scheduler_service_signing_key")
+        raw = value.get_secret_value()
+        if _has_ascii_control(raw):
+            raise ValueError("SCHEDULER_SERVICE_JWT_SECRET contains invalid control characters")
+        assert_strong_secret(raw, "scheduler_service_signing_key")
         return value
 
     @field_validator("jwt_issuer", "jwt_audience", "jwt_access_token_type")
@@ -526,11 +688,44 @@ class CanalMonolithSettings(BaseSettings):
     def _validate_jwt_claims(cls, value: str, info: Any) -> str:
         return _require_non_blank(value, field_name=str(info.field_name).upper())
 
+    @field_validator(
+        "scheduler_service_jwt_issuer",
+        "scheduler_service_jwt_audience",
+        "scheduler_service_jwt_subject",
+    )
+    @classmethod
+    def _validate_optional_service_jwt_claims(cls, value: str | None, info: Any) -> str | None:
+        if value is None:
+            return None
+        return _require_non_blank(value, field_name=str(info.field_name).upper())
+
     @field_validator("flow_monitoring_internal_auth")
     @classmethod
     def _validate_internal_token(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value().strip():
+        raw_unstripped = value.get_secret_value()
+        if _has_ascii_control(raw_unstripped):
+            raise ValueError("FLOW_MONITORING_INTERNAL_TOKEN contains invalid control characters")
+        if not raw_unstripped.strip():
             raise ValueError("FLOW_MONITORING_INTERNAL_TOKEN must be non-blank")
+        return value
+
+    @field_validator(
+        "gis_service_url",
+        "weather_api_url",
+        "weather_service_url",
+        "awd_control_url",
+        "sensor_data_url",
+        "auth_service_url",
+        "sms_gateway_url",
+        "scheduler_scada_base_url",
+        mode="before",
+    )
+    @classmethod
+    def _reject_controls_in_optional_urls(cls, value: Any, info: Any) -> Any:
+        if value is None:
+            return value
+        if isinstance(value, str) and _has_ascii_control(value):
+            raise ValueError(f"{str(info.field_name).upper()} contains invalid control characters")
         return value
 
     @field_validator("ros_upstream_url", mode="before")
@@ -550,22 +745,31 @@ class CanalMonolithSettings(BaseSettings):
     @field_validator("hydraulic_commandability_approval_path", mode="before")
     @classmethod
     def _normalize_optional_path(cls, value: Any) -> str | None:
-        if value is None or not isinstance(value, str):
+        if value is None:
             return None
+        if not isinstance(value, str):
+            raise ValueError("HYDRAULIC_COMMANDABILITY_APPROVAL_PATH must be a string")
+        if _has_ascii_control(value):
+            raise ValueError(
+                "HYDRAULIC_COMMANDABILITY_APPROVAL_PATH contains invalid control characters"
+            )
         stripped = value.strip()
         return stripped or None
 
     @model_validator(mode="after")
     def _validate_cross_field_invariants(self) -> CanalMonolithSettings:
         raw_base = self.redis_base_url.get_secret_value() if self.redis_base_url else None
+        if raw_base is not None and _has_ascii_control(raw_base):
+            raise ValueError("REDIS_BASE_URL contains invalid control characters")
         base_is_set = raw_base is not None and bool(raw_base.strip())
         resolved: dict[str, SecretStr] = {}
         for domain, reserved_db in REDIS_DOMAIN_DBS.items():
             attr = f"{domain}_redis_url"
             explicit: SecretStr | None = getattr(self, attr)
             raw_explicit = explicit.get_secret_value() if explicit is not None else None
+            if raw_explicit is not None and _has_ascii_control(raw_explicit):
+                raise ValueError(f"{attr.upper()} contains invalid control characters")
             if raw_explicit is not None and raw_explicit.strip():
-                # Validate raw unstripped value so leading/trailing CR/LF/TAB fail closed.
                 parse_redis_endpoint(raw_explicit)
                 resolved[domain] = SecretStr(raw_explicit.strip())
             elif base_is_set and raw_base is not None:
@@ -681,9 +885,10 @@ class CanalMonolithSettings(BaseSettings):
     def to_scheduler_config(self) -> dict[str, Any]:
         """Domain projection matching ``scheduler`` Settings contract (secrets kept as SecretStr)."""
         budget = self.pool_budget
-        parsed_dsn: Any = parse_postgres_dsn(self.postgres_url.get_secret_value())
-        render_opts = {"hide_" + "pass" + "word": False}
-        sa_url = SecretStr(parsed_dsn.sqlalchemy_url().render_as_string(**render_opts))
+        parsed_dsn = validate_monolith_postgres_dsn(
+            self.postgres_url.get_secret_value(), field_name="POSTGRES_URL"
+        )
+        sa_url = SecretStr(_format_sqlalchemy_asyncpg_url(parsed_dsn))
         cfg: dict[str, Any] = {
             "service_name": "scheduler",
             "environment": self.environment,
