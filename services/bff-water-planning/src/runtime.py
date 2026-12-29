@@ -22,6 +22,7 @@ from .clients.weather_client import WeatherClient
 from .config.redis import RedisConfig
 from .config.settings import Settings, validate_bff_legacy_sync_url
 from .core.logging import get_logger
+from .core.metrics import BffMetrics
 from .db.database_manager import DatabaseManager
 from .services.awd_integration import AWDIntegrationService
 from .services.cache_manager import CacheManager
@@ -191,6 +192,11 @@ class BffRuntime:
         self.http_clients = http_clients if http_clients is not None else BffHttpClients()
         self.metrics_registry: CollectorRegistry = (
             metrics_registry if metrics_registry is not None else CollectorRegistry()
+        )
+        self.metrics = BffMetrics(registry=self.metrics_registry)
+        self.metrics.setup_metrics(
+            service_name=self.settings.service_name,
+            version="2.0.0",
         )
         self._borrowed_redis_client = redis_client
         self._borrowed_cache_redis_client = cache_redis_client

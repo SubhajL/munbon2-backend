@@ -50,6 +50,10 @@ def _build_ssl_arg(params: dict[str, list[str]]) -> Any | None:
                 "SSL certificate parameters require sslmode verify-ca or verify-full"
             )
         return sslmode
+    if not has_cert_params:
+        # Delegate verify-ca / verify-full directly to asyncpg so PGSSLROOTCERT
+        # (and ~/.postgresql/root.crt) is honored consistently across monolith domains.
+        return sslmode
     rootcert = _single_param(params, "sslrootcert") if "sslrootcert" in params else None
     certfile = _single_param(params, "sslcert") if "sslcert" in params else None
     keyfile = _single_param(params, "sslkey") if "sslkey" in params else None

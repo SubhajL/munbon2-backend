@@ -2304,3 +2304,150 @@ async def test_w2_s1g_followup_awd_spatial_overflow_and_store_errors():
     with pytest.raises(RuntimeError, match="write failed"):
         await calc_e2e_fail.calculate_daily_demands(date(2026, 4, 15), zones=[2], persist=True)
 
+
+def test_w2_s2a_bff_production_metrics_isolation_and_runtime_override():
+    """T04 & T06: Real bff_water_planning_* collectors, bounded labels, runtime_override reuse, zero global REGISTRY."""
+    from contextlib import asynccontextmanager
+
+    from prometheus_client import REGISTRY
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from src.app_factory import create_app
+    from src.config.settings import Settings
+    from src.runtime import BffHttpClients
+
+    def _admin_client():
+        def _handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "subject": "adm-1",
+                    "effective_roles": ["admin", "field_team", "operator", "supervisor"],
+                },
+            )
+
+        return _transport_client(_handler)
+
+    @asynccontextmanager
+    async def _noop_lifespan(_app):
+        yield
+
+    before_global = set(REGISTRY._names_to_collectors.keys())
+    cfg_a = Settings.from_monolith_config(
+        _bff_monolith_config(scheduler_url="http://sched-a.internal:8000")
+    )
+    cfg_b = Settings.from_monolith_config(
+        _bff_monolith_config(scheduler_url="http://sched-b.internal:8000")
+    )
+    app_a = create_app(
+        cfg_a,
+        http_clients=BffHttpClients(scheduler=_admin_client()),
+        lifespan_override=_noop_lifespan,
+    )
+    app_b = create_app(
+        cfg_b,
+        http_clients=BffHttpClients(scheduler=_admin_client()),
+        lifespan_override=_noop_lifespan,
+    )
+    # T06: Reusing an existing runtime via runtime_override MUST NOT double-register.
+    app_a_reused = create_app(
+        cfg_a,
+        http_clients=BffHttpClients(scheduler=_admin_client()),
+        lifespan_override=_noop_lifespan,
+        runtime_override=app_a.state.runtime,
+    )
+    assert app_a_reused.state.runtime.metrics_registry is app_a.state.runtime.metrics_registry
+    assert set(REGISTRY._names_to_collectors.keys()) == before_global
+
+    with TestClient(app_a) as ca, TestClient(app_b) as cb, TestClient(app_a_reused) as ca_reused:
+        assert ca.get("/health").status_code == 200
+        assert ca_reused.get("/health").status_code == 200
+        assert ca.get("/api/v2/water-demand/sections/SEC-CANARY-999/weekly").status_code == 401
+        assert ca.get("/missing-secret-path-999").status_code == 404
+        assert ca.request("BREW", "/missing-secret-path-999").status_code in (404, 405)
+
+        ma = ca.get("/metrics", headers={"Authorization": "Bearer adm"}).text
+        mb = cb.get("/metrics", headers={"Authorization": "Bearer adm"}).text
+
+    assert "/missing-secret-path-999" not in ma
+    assert "SEC-CANARY-999" not in ma
+    assert "BREW" not in ma
+    assert "bff_water_planning_ready" not in ma
+
+    fams_a = {f.name: f for f in text_string_to_metric_families(ma)}
+    assert "bff_water_planning_service_info" in fams_a
+    assert "bff_water_planning_http_requests" in fams_a
+    assert "bff_water_planning_http_request_duration_seconds" in fams_a
+
+    req_samples_a = {
+        (s.labels["method"], s.labels["route"], s.labels["status_class"]): s.value
+        for s in fams_a["bff_water_planning_http_requests"].samples
+        if s.name == "bff_water_planning_http_requests_total"
+    }
+    assert req_samples_a.get(("GET", "/health", "2xx")) == 2.0
+    assert req_samples_a.get(("GET", "/api/v2/water-demand/sections/{section_id}/weekly", "4xx")) == 1.0
+    assert req_samples_a.get(("GET", "__unmatched__", "4xx")) == 1.0
+    assert req_samples_a.get(("OTHER", "__unmatched__", "4xx")) == 1.0
+
+    dur_counts_a = {
+        (s.labels["method"], s.labels["route"]): s.value
+        for s in fams_a["bff_water_planning_http_request_duration_seconds"].samples
+        if s.name == "bff_water_planning_http_request_duration_seconds_count"
+    }
+    dur_sums_a = {
+        (s.labels["method"], s.labels["route"]): s.value
+        for s in fams_a["bff_water_planning_http_request_duration_seconds"].samples
+        if s.name == "bff_water_planning_http_request_duration_seconds_sum"
+    }
+    assert dur_counts_a.get(("GET", "/health")) == 2.0
+    assert dur_counts_a.get(("GET", "/api/v2/water-demand/sections/{section_id}/weekly")) == 1.0
+    assert dur_sums_a[("GET", "/health")] >= 0.0
+    for s in fams_a["bff_water_planning_http_request_duration_seconds"].samples:
+        if s.name.endswith(("_count", "_sum")):
+            assert set(s.labels.keys()) == {"method", "route"}
+
+    fams_b = {f.name: f for f in text_string_to_metric_families(mb)}
+    req_samples_b = {
+        (s.labels["method"], s.labels["route"], s.labels["status_class"]): s.value
+        for s in fams_b["bff_water_planning_http_requests"].samples
+        if s.name == "bff_water_planning_http_requests_total"
+    }
+    assert ("GET", "/health", "2xx") not in req_samples_b
+
+    # M1: Explicit global REGISTRY injection rejected without mutation.
+    before_global_m1 = set(REGISTRY._names_to_collectors.keys())
+    with pytest.raises(ValueError, match="Global Prometheus REGISTRY"):
+        create_app(
+            cfg_a,
+            http_clients=BffHttpClients(scheduler=_admin_client()),
+            lifespan_override=_noop_lifespan,
+            metrics_registry=REGISTRY,
+        )
+    assert set(REGISTRY._names_to_collectors.keys()) == before_global_m1
+
+    # M2: Transactional rollback on Counter and Histogram collisions + clean retry.
+    from prometheus_client import CollectorRegistry, Counter, Histogram
+
+    for factory, metric_name in (
+        (Counter, "bff_water_planning_http_requests_total"),
+        (Histogram, "bff_water_planning_http_request_duration_seconds"),
+    ):
+        bad_reg = CollectorRegistry()
+        conflict = factory(metric_name, "conflict", registry=bad_reg)
+        before_keys = set(bad_reg._names_to_collectors.keys())
+        with pytest.raises(ValueError):
+            create_app(
+                cfg_a,
+                http_clients=BffHttpClients(scheduler=_admin_client()),
+                lifespan_override=_noop_lifespan,
+                metrics_registry=bad_reg,
+            )
+        assert set(bad_reg._names_to_collectors.keys()) == before_keys
+        bad_reg.unregister(conflict)
+        retried = create_app(
+            cfg_a,
+            http_clients=BffHttpClients(scheduler=_admin_client()),
+            lifespan_override=_noop_lifespan,
+            metrics_registry=bad_reg,
+        )
+        assert retried.state.runtime.metrics_registry is bad_reg

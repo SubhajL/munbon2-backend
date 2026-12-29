@@ -1451,3 +1451,119 @@ async def test_r6_malformed_gis_urls_rejected_with_sentinel_borrowed_client():
         await bad_gis_client.aclose()
         await ok_ros_client.aclose()
         await sched_cli.aclose()
+
+
+def test_w2_s2a_ros_gis_production_metrics_isolation_and_collision():
+    """T05: Real ros_gis_integration_* collectors, custom registry preservation, collision fail-closed."""
+    from prometheus_client import CollectorRegistry, Counter, REGISTRY
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from src.app_factory import create_app
+    from src.config.settings import Settings
+    from src.runtime import RosGisHttpClients
+
+    before_global = set(REGISTRY._names_to_collectors.keys())
+    cfg = Settings.from_monolith_config(
+        _make_monolith_like_config(
+            environment="production",
+            cors_origins="https://a.example.com",
+            raw_pool_max=3,
+            sa_pool_max=2,
+        )
+    )
+    reg_custom = CollectorRegistry()
+    Counter("ros_gis_custom_marker", "custom", registry=reg_custom).inc(7)
+
+    sched_cli = httpx.AsyncClient(
+        transport=_make_scheduler_transport({"adm": "admin"})
+    )
+    try:
+        app = create_app(
+            cfg,
+            http_clients=RosGisHttpClients(scheduler=sched_cli),
+            metrics_registry=reg_custom,
+        )
+        assert set(REGISTRY._names_to_collectors.keys()) == before_global
+        app.state.runtime.db_manager.initialize = AsyncMock(return_value=None)
+        app.state.runtime.db_manager.close = AsyncMock(return_value=None)
+
+        with TestClient(app) as client:
+            assert client.get("/health").status_code == 200
+            assert client.get("/api/v1/sections/SEC-CANARY-999").status_code == 401
+            assert client.get("/missing-secret-path-999").status_code == 404
+            assert client.request("BREW", "/missing-secret-path-999").status_code in (404, 405)
+            body = client.get("/metrics", headers={"Authorization": "Bearer adm"}).text
+
+        assert "/missing-secret-path-999" not in body
+        assert "SEC-CANARY-999" not in body
+        assert "BREW" not in body
+        assert "ros_gis_integration_ready" not in body
+        assert "ros_gis_custom_marker_total 7.0" in body
+
+        fams = {f.name: f for f in text_string_to_metric_families(body)}
+        assert "ros_gis_integration_service_info" in fams
+        assert "ros_gis_integration_http_requests" in fams
+        assert "ros_gis_integration_http_request_duration_seconds" in fams
+        req_samples = {
+            (s.labels["method"], s.labels["route"], s.labels["status_class"]): s.value
+            for s in fams["ros_gis_integration_http_requests"].samples
+            if s.name == "ros_gis_integration_http_requests_total"
+        }
+        assert req_samples.get(("GET", "/health", "2xx")) == 1.0
+        assert req_samples.get(("GET", "/api/v1/sections/{section_id}", "4xx")) == 1.0
+        assert req_samples.get(("GET", "__unmatched__", "4xx")) == 1.0
+        assert req_samples.get(("OTHER", "__unmatched__", "4xx")) == 1.0
+
+        dur_counts = {
+            (s.labels["method"], s.labels["route"]): s.value
+            for s in fams["ros_gis_integration_http_request_duration_seconds"].samples
+            if s.name == "ros_gis_integration_http_request_duration_seconds_count"
+        }
+        dur_sums = {
+            (s.labels["method"], s.labels["route"]): s.value
+            for s in fams["ros_gis_integration_http_request_duration_seconds"].samples
+            if s.name == "ros_gis_integration_http_request_duration_seconds_sum"
+        }
+        assert dur_counts.get(("GET", "/health")) == 1.0
+        assert dur_counts.get(("GET", "/api/v1/sections/{section_id}")) == 1.0
+        assert dur_sums[("GET", "/health")] >= 0.0
+        for s in fams["ros_gis_integration_http_request_duration_seconds"].samples:
+            if s.name.endswith(("_count", "_sum")):
+                assert set(s.labels.keys()) == {"method", "route"}
+
+        # M1: Explicit global REGISTRY injection rejected without mutation.
+        before_global_m1 = set(REGISTRY._names_to_collectors.keys())
+        with pytest.raises(ValueError, match="Global Prometheus REGISTRY"):
+            create_app(
+                cfg,
+                http_clients=RosGisHttpClients(scheduler=sched_cli),
+                metrics_registry=REGISTRY,
+            )
+        assert set(REGISTRY._names_to_collectors.keys()) == before_global_m1
+
+        # M2: Transactional rollback on Counter and Histogram collisions + clean retry.
+        from prometheus_client import Histogram
+
+        for factory, metric_name in (
+            (Counter, "ros_gis_integration_http_requests_total"),
+            (Histogram, "ros_gis_integration_http_request_duration_seconds"),
+        ):
+            bad_reg = CollectorRegistry()
+            conflict = factory(metric_name, "conflict", registry=bad_reg)
+            before_keys = set(bad_reg._names_to_collectors.keys())
+            with pytest.raises(ValueError):
+                create_app(
+                    cfg,
+                    http_clients=RosGisHttpClients(scheduler=sched_cli),
+                    metrics_registry=bad_reg,
+                )
+            assert set(bad_reg._names_to_collectors.keys()) == before_keys
+            bad_reg.unregister(conflict)
+            retried = create_app(
+                cfg,
+                http_clients=RosGisHttpClients(scheduler=sched_cli),
+                metrics_registry=bad_reg,
+            )
+            assert retried.state.runtime.metrics_registry is bad_reg
+    finally:
+        asyncio.run(sched_cli.aclose())

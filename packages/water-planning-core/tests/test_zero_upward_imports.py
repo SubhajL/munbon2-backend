@@ -45,6 +45,7 @@ FOUNDATION_MODULES = (
 W1_S2C_MODULES = (
     "water_planning_core.api",
     "water_planning_core.api.auth",
+    "water_planning_core.api.http_metrics",
     "water_planning_core.clients",
     "water_planning_core.clients.gis_client",
     "water_planning_core.clients.ros_client",

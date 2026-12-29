@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import httpx
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
+from water_planning_core.api.http_metrics import HttpMetricsMiddleware
 
 from .api.auth import (
     NoStoreAPIRoute,
@@ -263,8 +264,12 @@ def create_app(
                     )
                     await resp(scope, receive, send)
 
-    # Registration order: GraphQL cleanup inside sanitized boundary inside CORSMiddleware.
+    # Registration order (inner -> outer): GraphQL cleanup -> HttpMetricsMiddleware -> _SanitizedBoundaryMiddleware -> CORSMiddleware.
     register_graphql_context_cleanup(application)
+    application.add_middleware(
+        HttpMetricsMiddleware,
+        observe=runtime.metrics.observe_http_request,
+    )
     application.add_middleware(_SanitizedBoundaryMiddleware)
     application.add_middleware(
         CORSMiddleware,

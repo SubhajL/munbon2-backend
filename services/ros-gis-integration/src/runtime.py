@@ -14,6 +14,7 @@ from .clients.gis_client import GISClient
 from .clients.ros_client import ROSClient
 from .config.settings import Settings, validate_ros_legacy_sync_url
 from .core.logging import get_logger
+from .core.metrics import RosGisMetrics
 from .db.database_manager import DatabaseManager
 from .services.cache_manager import CacheManager
 from .services.daily_requirement_job import DailyRequirementJob
@@ -122,6 +123,11 @@ class RosGisRuntime:
         self.http_clients = http_clients if http_clients is not None else RosGisHttpClients()
         self.metrics_registry: CollectorRegistry = (
             metrics_registry if metrics_registry is not None else CollectorRegistry()
+        )
+        self.metrics = RosGisMetrics(registry=self.metrics_registry)
+        self.metrics.setup_metrics(
+            service_name=self.settings.service_name,
+            version="1.0.0",
         )
         self.db_manager: DatabaseManager = (
             db_manager
