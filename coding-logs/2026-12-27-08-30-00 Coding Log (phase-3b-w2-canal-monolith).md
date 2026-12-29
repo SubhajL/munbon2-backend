@@ -22,6 +22,29 @@
 | `docs/development/DEVELOPMENT_COMPLETION_REGISTER.md` sync | Deferred to its own small docs PR per owner confirmation. |
 | `W2-S2` | Pinned Docker Compose + fresh `LOCAL-RC-2` sized for GCP Compute Engine Linux x86-64 (`e2-medium` 4 GB / `e2-standard-2` 8 GB). Mac ARM64 `W2-S1` tests do not certify Linux x86-64 wheels or VM memory adequacy. |
 
+### Wave 2 Open Deferrals Ledger (Rolling Single Source of Truth)
+
+> **Update rule:** At the end of every PR slice, append any new deferred item as `OPEN` (with `Target Slice` and exact `path:line`), mark host-defended items `MITIGATED (<slice>)`, and flip resolved items to `CLOSED (<slice> / PR #<N>)`. Generate each next slice's fresh-session pickup prompt by filtering `Target == <next-slice>` and `Status != CLOSED`. Promote cross-wave items (`W2-S2`+) to GitHub Issues before closing Wave 2.
+
+| ID | Origin | Target | Surface (`path:line`) | Item | Status |
+|---|---|---|---|---|---|
+| `S1a-R2-M1` | `W2-S1a` | `W2-S1f` | `services/canal-control-api/src/canal_control_api/settings.py` | Reject control-only explicit Redis override (e.g., `"\t"`, `"\r\n"`) before `.strip()` | `CLOSED (W2-S1f local commit)` |
+| `S1e-R3-L1-sa` | `W2-S1e` | `W2-S1f` | `services/canal-control-api/src/canal_control_api/settings.py` | Lossless SQLAlchemy 2.0.23 `make_url` round-trip encoding (`username`/`password` quoted, `database` unquoted) | `CLOSED (W2-S1f local commit)` |
+| `S1f-CLAUDE` | `W2-S1e` | `W2-S1f` | `services/canal-control-api/CLAUDE.md` | Document `W2-S1f` composition contract, offline 6-package install order, and known deferrals | `CLOSED (W2-S1f local commit)` |
+| `S1f-M4` | `W2-S1f` | `W2-S1g` | `services/bff-water-planning/src/clients/flow_monitoring_client.py:139-148` | Requests `GET /api/v1/flow/sensors`, whereas `flow-monitoring` mounts `/api/v1/sensors` (404 silently mapped to `None`) | `OPEN` |
+| `S1c-R4-M1` | `W2-S1c` | `W2-S1g` | `services/bff-water-planning/src/services/daily_demand_calculator.py:42-46,169-170,417,223-224` | Catch `OverflowError` in `_parse_finite_number`, overflow-safe averaging, validate finite combined demand before persistence | `OPEN` |
+| `S1c-R4-M2` | `W2-S1c` | `W2-S1g` | `services/bff-water-planning/_build/pep517_backend.py:404-414` | Reject whitespace-only continuation lines, whitespace before `:` in header names, and leading blank lines in prepared metadata | `OPEN` |
+| `S1d-T2-M1` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/db/timescale_client.py` | Narrow `FeatureNotSupportedError`/generic `"extension"` matching in standalone `strict_timescale=False` mode | `MITIGATED (monolith uses strict_timescale=True)` |
+| `S1d-T2-M8` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/core/prediction_engine.py` / `readiness.py` | Require non-`None` `verification` evidence and full 3-way descriptor equality inside upstream `evaluate_prediction_engine` | `MITIGATED (W2-S1f root /ready guard)` |
+| `S1d-T2-M9` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/core/prediction_engine.py` | Wrap `path.exists()` in `verify_prediction_engine_descriptor`, reject existing non-regular/FIFO descriptors before reading, avoid substring check on `manifest_symlink` | `OPEN` |
+| `S1d-T2-L1` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/{db/dsn,config/settings,config/__init__}.py`, `migrations/migrate.py`, `runtime.py`, `db/connections.py`, `core/readiness.py` | Pre-strip ASCII control checks (`T2-L1`/`T2-M10`), `__getattr__("settings")` import-order cleanup (`T2-L2`), and Tier 1 R2 minor LOWs (`migrate.py:106`, `runtime.py:107`, `prediction_engine.py:243`, `connections.py:121`, `readiness.py:127-131`) | `OPEN` |
+| `S1e-R3-M1` | `W2-S1e` | `W2-S1g` | `services/scheduler/src/core/config.py` | Reject blank/valueless query tails (`?dsn=`, `?sslmode=`, `?&`, `?#frag`) and `#`/`\`/`@`/invalid bracketed IPv6 in standalone `_validate_scheduler_database_url` | `MITIGATED (W2-S1f validate_monolith_postgres_dsn)` |
+| `S1e-R3-L1-tests` | `W2-S1e` | `W2-S1g` | `services/scheduler/tests/` | Add `_env_file=None` + malformed-JSON env test in `test_r3_standalone_settings_hide_input_in_errors` and explicit depth-16/DAG copy-isolation assertions | `OPEN` |
+| `S1e-B20` | `W2-S1e` | `W2-S2` / dedicated PR | `services/scheduler/src/` (12 files: `control_flow_client.py`, `ros_gis_requirements_client.py`, `scada_{execution,readback,validation}_client.py`, `control_plan_repository.py`, `core/{control_plan_lifecycle,activation_freeze,authority_grant,device_capabilities}.py`, `api/v1/endpoints/control_plans.py`, unmounted `api/{demands,field_ops,schedule}.py`) | Pre-existing B-20 error-sanitization backlog (`detail=str(error)` and upstream/persistence error strings) | `MITIGATED (W2-S1f _SchedulerErrorSanitizerMiddleware)` |
+| `S1e-RUFF` | `W2-S1e` | `W2-S2` / dedicated PR | `services/scheduler/src/services/demand_aggregator.py` | 4 pre-existing ruff warnings (`F401`/`F841`) | `OPEN` |
+| `S1f-GCE` | `W2-S1a` / `W2-S1f` | `W2-S2` | GCE Linux x86-64 (`e2-medium` 4 GB / `e2-standard-2` 8 GB) | Certify Linux x86-64 wheels (incl. `ortools==9.7.2996` + `protobuf==7.37.1`), actual RSS & pool ceilings (`<= 24` / `<= 44`), and `asyncpg` `sslmode=verify-ca`/`verify-full` root CA bundle | `OPEN` |
+| `S1f-METRICS` | `W2-S1f` | `W2-S2` | `services/bff-water-planning/src/runtime.py`, `services/ros-gis-integration/src/runtime.py` | Add production Prometheus collectors (both runtimes currently initialize empty `CollectorRegistry` instances; `/metrics` wiring & error gauges ready) | `OPEN` |
+
 ---
 
 ## Slice `W2-S1a` Execution Record — **LOCAL COMMIT READY (NO PUSH/PR/MERGE)**
@@ -255,3 +278,85 @@
   - `scan_tracked_secrets.py --mode range`: `76` total / `73` pre-existing baseline blocked / `0` errors.
   - `tests/security` (Py `3.13`, `SIGHUP=SIG_DFL`): **`1,461 passed in 346.22s`**.
 - **Worktree Custody:** Local commits only (NO push, NO PR, NO merge, NO `--admin`). Temp venvs `/private/tmp/w2-s1e-scheduler-standalone-venv` and `/private/tmp/w2-s1e-canal-venv` removed; disposable Postgres container removed (`0` containers remaining); clean worktree `/private/tmp/munbon2-backend-w2-s1e` retained for owner review.
+
+
+---
+
+## Wave 2 Slice `W2-S1f` — `canal-control-api` Composition (`2026-12-29`)
+
+- **DREP ID:** `munbon2-backend-3B-W2-S1f-20261228-r1`
+- **Base `origin/main` SHA:** `ffe675a8c8ce063ed1d07e230835277607321746`
+- **Branch / Worktree:** `feat/w2-s1f-canal-monolith-composition` at `/private/tmp/munbon2-backend-w2-s1f`
+- **Delivery Stop-Line:** Clean local commit only (NO push, NO PR, NO merge, NO `--admin`). Dirty primary checkout (`/Users/subhajlimanond/dev/munbon2-backend` at `dab16304768fa9fd1e9ff8fea461886b6ea1488f`) and `.codex/coding-log.current` untouched.
+
+### Planning Provenance (`g2-agy-planning`)
+- **Primary Planner (Draft A & Synthesis):** Gemini Neon (High).
+- **Default Cross-Family Draft B Attempt:** OpenAI `gpt-6.3-astra` at `high` via isolated read-only `codex exec` (ChatGPT subscription auth, `2026-12-28T12:24:47Z`→`12:24:51Z`, prompt SHA-256 `416d776bfe41ae219811abacb10d7d6e8aea6c672b1fe39fd62d839d28833770`): confirmed ChatGPT usage-limit outage (`EXIT_CODE=1`, reset ~7:57 PM). Diagnostics retained in artifact scratch (`second-planner-astra.{jsonl,stderr}`).
+- **Automatic Same-Family Fallback Draft B:** Fresh read-only Antigravity `research` subagent `a696aa4d-ca92-4b37-a7b6-e6fd88cc24ed` on `Gemini Carbon (High)` (`Coverage: COMPLETE`, same-family fallback — not cross-family independent). **13/13 findings accepted** (`2 CRITICAL`, `7 HIGH`, `3 MEDIUM`, `1 LOW`), `0` rejected, `0` omitted.
+- **Owner Approval:** User explicitly approved the synthesized DREP and authorized execution plus disposable local OrbStack PostGIS + TimescaleDB + Redis 7 live integration testing (`T10`).
+
+### Scope & Files Changed (Strictly Single-Service + CI Workflow + Coding Log)
+Zero edits to sibling domain packages (`ros-gis-integration`, `bff-water-planning`, `flow-monitoring`, `scheduler`, `water-planning-core`), applied `.sql` migrations, `ops/**`, `infra/pm2/**`, `docs/development/DEVELOPMENT_COMPLETION_REGISTER.md`, or `.codex/coding-log.current`.
+
+- **Modified tracked (7):**
+  - `.github/workflows/control-plane-hardening-tests.yml` (`env -i` lazy import probe with resolved `$PY` + converged ROS-GIS unit tests)
+  - `services/canal-control-api/CLAUDE.md` (offline 6-package install order, full `W2-S1f` composition contract, empty upstream `bff`/`ros_gis` registries, deferred BFF `get_flow_sensors()` mismatch)
+  - `services/canal-control-api/pyproject.toml` (added `munbon-canal-{ros-gis,bff,flow,scheduler}>=0.1.0`)
+  - `services/canal-control-api/src/canal_control_api/settings.py` (pre-strip ASCII control checks across Redis/PG/JWT keys/tokens/`log_level`/optional URLs/approval path; `W2-S1a R2-M1`; `W2-S1e R3-L1` lossless SQLAlchemy 2.0.23 `make_url` parity; canonical lowercase `sslmode`; host/port/`%` checks; decoded identity parity with `munbon_canal.flow.db.dsn.parse_asyncpg_dsn_kwargs`; strict Redis fragments/uppercase `?DB=`/leading zeros)
+  - `services/canal-control-api/tests/unit/test_packaging_and_deps.py` (`T9` + `L1` CI check)
+  - `services/canal-control-api/tests/unit/test_settings.py` (`T1` + R1 regressions)
+  - `coding-logs/2026-12-27-08-30-00 Coding Log (phase-3b-w2-canal-monolith).md` (this entry)
+- **Created untracked (11):**
+  - `services/canal-control-api/src/canal_control_api/{app_factory,main,metrics,migrations,readiness,runtime,transport}.py`
+  - `services/canal-control-api/tests/unit/{test_composition_app,test_migrations,test_transport}.py`
+  - `services/canal-control-api/tests/integration/test_monolith_live_stack.py`
+
+### Key Composition Contracts Implemented
+- **Lazy Entrypoint (`main.py`):** Zero import-time env, DB, Redis, dotenv, logging, or Prometheus mutations (`app` excluded from `__all__`).
+- **Host-Pinned In-Process Transport (`transport.py`):** Routes `http://flow.internal`, `http://scheduler.internal`, `http://ros-gis.internal` with `follow_redirects=False`, fail-closed 3xx rejection (closes & raises static URL-free `ConnectError`), strict non-padded `Host` pinning, fragment/userinfo/hop-by-hop rejection, `Connection: keep-alive` stripping, explicit deadline enforcement (incl. pre-dispatch `0.0` rejection, rejecting `bool`/`inf`/`nan`/`<0`), `CancelledError` propagation, and non-closing `_BorrowedASGITransport` shim per client with `self._app = None` on `aclose()`.
+- **Composed ASGI App & Boundaries (`app_factory.py`, `runtime.py`):** Mounts `/flow`, `/scheduler`, `/ros-gis`, `/bff`. `_RootOnlyCORSMiddleware` wraps root routes (incl. bare `/bff` 307/preflight and non-mounted paths) without duplicating ACAO headers on mounted sub-apps. `_SchedulerErrorSanitizerMiddleware` guards mounted `/scheduler` against deferred B-20 5xx disclosures (64 KiB cap, duplicate-JSON-key rejection, strict Scheduler readiness key/value allowlist, re-serialized safe payloads, stateless `HEAD` empty body, `Cache-Control: no-store`). `_SanitizedBoundaryMiddleware` catches unhandled HTTP exceptions. `CanalMonolithRuntime` runs sequential startup (`flow` → `scheduler` → `ros_gis` → `bff`), independent reverse teardown, guards against double-entry/re-entry, wraps ordinary lifecycle failures in `MonolithLifecycleError` (`from None`), preserves `CancelledError`/`KeyboardInterrupt`/`SystemExit` preferentially, and logs failing startup domain even when rollback is cancelled.
+- **Readiness & Metrics (`readiness.py`, `metrics.py`):** Zero-HTTP concurrent local readiness with bounded timeouts, `CancelledError` propagation, read-only BFF/ROS-GIS migration checksum checks, and full 3-way `T2-M8` equality (`verification.descriptor == app.state.prediction_engine_descriptor == service.prediction_engine_descriptor`). Unified `/metrics` behind zero-fall-through dual-mode auth (timing-safe UTF-8 `X-Munbon-Internal-Token` or Scheduler-verified admin Bearer JWT), `asyncio.timeout` (`3.0s`) on Scheduler async DB+Redis scrape, reserved aggregate/fallback names, internal & cross-chunk family/sample (`_total`/`_bucket`) collision isolation, Scheduler soft-error (`scheduler_metrics_scrape_error >= 1.0`) propagation into `canal_control_api_domain_metrics_scrape_error{domain="scheduler"}`.
+- **Unified Migration Orchestrator (`migrations.py`):** Zero implicit dotenv loading, pre-strip control DSN handling (exit `1` `ValueError`), read-only `status` (0 DDL), advisory session lock + inside-lock 4-domain drift preflight BEFORE any domain DDL (`H1`), unmasking `finally` unlock handling (`Exception` + `CancelledError` suppressed only when `body_failed=True`), explicit Flow `PostgresClient`/`TimescaleClient` kwargs (`strict_timescale=True`), and `to_regclass`-bound search-path hypertable verification (`verify-timescale`, `provision-timescale`).
+
+### Verification Matrix (Exact Final Candidate Bytes)
+| Gate | Result | Notes |
+| --- | --- | --- |
+| Offline venv install & `pip check` | PASS | `/private/tmp/w2-s1f-canal-venv` (Python `3.11.12`), 6 offline packages, `No broken requirements found.` |
+| `ruff check --no-cache src tests` | PASS | `All checks passed!` |
+| `mypy --no-incremental --strict` | PASS | `Success: no issues found in 9 source files` |
+| `services/canal-control-api/tests/unit` (3×) | PASS | `57 passed, 0 skipped` × 3 (`30.35s`, `26.19s`, `24.75s`) incl. `test_hygiene_and_boundaries.py` |
+| `T10` live OrbStack stack (`test_monolith_live_stack.py`) | PASS | `1 passed in 3.46s` (`postgis/postgis:16-3.4`, `timescale/timescaledb-ha:pg15`, `redis:7-alpine`): read-only `status` 0 DDL, 24 migrations applied + idempotent, hypertables verified + unique `w2_s1f_offpath_*` off-search-path negative test (`verify-timescale` exit `1`), `/health` 200, `/ready` 200, `/metrics` 401/200, live `bff→scheduler` JWT + Redis DB 4 hashed revocation 401 & DB 2/3/5 isolation, Flow v3 dark snapshot 200, `/bff/ready` 200. `LEFTOVER_OFFPATH_DBS=0`, `CONTAINERS_REMAINING=0` |
+| Sibling converged suites (prior to R1/R2/R3 host-only edits; sibling packages untouched) | PASS | `water-planning-core` `39 passed`; `ros-gis-integration` `296 passed`; `bff-water-planning` `378 passed`; `flow-monitoring` `1419 passed` (`93%` cov >= `90%`); `scheduler` `1097 passed` |
+| `tests/planning` | PASS | `110 passed in 8.37s` |
+| `infra/pm2` (`npm run lint && npm run verify`) | PASS | `10/10` suites, `99/99` tests |
+| `tests/security` | PASS | `1461 passed in 403.69s` |
+| `protected-baseline.sha256` | PASS | `52/52 OK` |
+| `campaign_ledger` | PASS | `PASS campaign_ledger` |
+
+### `g2-agy-qcheck` Review Provenance & Dispositions (True Cross-Family Achieved)
+- **Round 1 (`working-tree` vs `ffe675a8`, 17 files):**
+  - Tier 1 (`g2-agy-check`, `research` `pro`, `8734dc65-c42c-4509-8b39-08179a7a085b`): `0 CRITICAL, 2 HIGH, 7 MEDIUM, 2 LOW`.
+  - Tier 2 (True cross-family OpenAI `gpt-6.3-astra`, `high`, isolated read-only `codex exec`, ChatGPT auth, `2026-12-28T19:57:20Z`→`20:02:04Z`, `EXIT_CODE=0`, prompt SHA-256 `2956048a128cf9c6b37f566457abebfc998916c99d4a9b363ab13bad70c3520c`): `0 CRITICAL, 4 HIGH, 9 MEDIUM, 2 LOW`.
+  - All `H1–H4`, `F1–F11`, `M1–M9`, `L1–L2` fixed in one batch pass (`r1-to-r2.diff`, `1784` lines, SHA-256 `f79b83b66eec1aeadd99eb0e2d2408df4769584d0531706a8ddfcb377969e17e`).
+- **Round 2 (scoped strictly to `r1-to-r2.diff`):**
+  - Tier 1 R2 (`research` `pro`, `d20b3b47-c433-4b04-b08c-fbdba56b3ce9`): **`LAND`** (`0 CRITICAL, 0 HIGH, 1 MEDIUM, 6 LOW`).
+  - Tier 2 R2 (Cross-family `gpt-6.3-astra`, `high`, `2026-12-28T20:10:29Z`→`20:12:54Z`, `EXIT_CODE=0`, prompt SHA-256 `2c4a3228e22414a93367f52e4bbe778d83a8436ab0aa76e5ef61c331d9861629`, `Coverage: COMPLETE`): **`BLOCK`** (`0 CRITICAL, 1 HIGH [R2-H1 test-only DROP DATABASE], 4 MEDIUM, 3 LOW`).
+  - **Explicit Recorded Decision (High-Blast-Radius Narrow R3 Confirm per `g2-agy-qcheck` Step 7):** Remediated `R2-H1`, `R2-M1..M4`, `R2-L1..L3`, and Tier 1 `LOW-1..LOW-6` (`r2-to-r3.diff`, `699` lines, SHA-256 `02d99bd96c24a72a6e0cbf78112119971be36c6e0b2904504f869c4818e3fc42`) and ran one narrow R3 confirmation.
+- **Round 3 (scoped strictly to `r2-to-r3.diff`):**
+  - Tier 1 R3 (`research` `pro`, `de9989f7-af96-42be-afb0-08f7364125d7`): **`LAND`** (`0 CRITICAL, 0 HIGH, 0 MEDIUM, 4 LOW` — all 9 R2 items `FIXED`).
+  - Tier 2 R3 (Cross-family `gpt-6.3-astra`, `high`, `2026-12-28T20:18:37Z`→`20:20:04Z`, `EXIT_CODE=0`, prompt SHA-256 `6bd444c55a9dfce189ac7d7f40b290a3927d05a3d420ef8f99bf49469e2a9d8e`, `Coverage: COMPLETE`): **`0 CRITICAL, 0 HIGH, 2 MEDIUM, 3 LOW`**.
+- **Post-R3 Surgical Polish (no R4 loop; `0 CRITICAL, 0 HIGH` already achieved on both tiers):**
+  - Fixed both R3 `MEDIUM`s: exact Scheduler `/ready` check key/value allowlist (`app_factory.py`) and pre-dispatch `timeout_seconds == 0.0` `ReadTimeout` rejection (`transport.py`).
+  - Fixed all 4 R3 `LOW`s: log failing startup domain before re-raising rollback cancellation (`runtime.py`), move `CREATE DATABASE` inside outer cleanup `try/finally` (`test_monolith_live_stack.py`), immediate-handler `timeout=0.0` non-entry test (`test_transport.py`), and `/ready` dynamic malformed checks + raw ASGI `HEAD` body + separated `_total`/`_bucket`/`internal_dup`/fallback-suppression tests (`test_composition_app.py`).
+  - Re-verified offline reinstall, `ruff --no-cache`, `mypy --no-incremental --strict`, `3×` `tests/unit` (`57/57`), `1×` live `T10` (`1/1`), `tests/planning` (`110/110`), and `52/52` `protected-baseline.sha256`.
+- **Assurance Note:** Cross-family OpenAI `gpt-6.3-astra` at `high` (ChatGPT subscription auth) satisfied Tier 2 across R1/R2/R3 (`high` is not equivalent to `xhigh`; runtime/GCE Linux x86-64 certification remains `W2-S2`). Note that the post-R3 2-`MEDIUM`/4-`LOW` surgical polish changes were verified by the full final test suite above without an R4 review pass.
+
+### Deferred Follow-Up Triage
+- **Fixed in `W2-S1f`:** `W2-S1a R2-M1` (control-only Redis override), `W2-S1e R3-L1` (`settings.py` lossless SQLAlchemy 2.0.23 URL formatting), `services/canal-control-api/CLAUDE.md`, root `/ready` guard for `W2-S1d T2-M8` (full 3-way descriptor equality), and mounted Scheduler 5xx sanitizer covering reachable deferred B-20 response details.
+- **Deferred to `W2-S1g`:** Pre-existing BFF `FlowMonitoringClient.get_flow_sensors()` path mismatch (`/api/v1/flow/sensors` vs Flow `/api/v1/sensors`); `W2-S1c R4-M1`/`R4-M2`; `W2-S1d T2-M1`, upstream `T2-M8`, `T2-M9`+R2M, `T2-L1`/`T2-M10`/`T2-L2` + Tier 1 R2 LOWs; `W2-S1e R3-M1`, `R3-L1` scheduler tests.
+- **Deferred to `W2-S2` / dedicated PR:** 12-file pre-existing Scheduler B-20 source backlog, 4 `demand_aggregator.py` ruff warnings, GCE Linux x86-64 memory/pool/TLS certification, and production `bff`/`ros_gis` metric collectors (currently empty registries).
+
+### Worktree & Temp Artifact Custody
+- Temporary venv `/private/tmp/w2-s1f-canal-venv` removed; `0` OrbStack `w2-s1f-*` containers remain.
+- Clean committed linked worktree `/private/tmp/munbon2-backend-w2-s1f` (`feat/w2-s1f-canal-monolith-composition`) retained for owner review.
+- Dirty primary checkout `/Users/subhajlimanond/dev/munbon2-backend`, `.codex/coding-log.current`, and unrelated worktrees untouched.

@@ -218,7 +218,14 @@ jobs:
           python -m pip check
       - name: Shared water-planning-core tests (converged monolith pins)
         run: python -m pytest -q ../../packages/water-planning-core/tests
+      - name: Empty-env lazy monolith entrypoint import check
+        run: |
+          PY="$(command -v python)"
+          env -i PATH="$(dirname "$PY"):/usr/bin:/bin" "$PY" -I -c "import os, logging, prometheus_client, canal_control_api, canal_control_api.main as m; from water_planning_core.core import logging as wl; assert 'POSTGRES_URL' not in os.environ; assert 'app' not in m.__all__; assert wl._configured_state is None; assert logging.getLogger().handlers == []"
       - name: Canal Control API unit tests
+        run: python -m pytest -q tests/unit
+      - name: ROS-GIS unit tests (converged monolith pins)
+        working-directory: services/ros-gis-integration
         run: python -m pytest -q tests/unit
       - name: Flow monitoring unit tests (converged monolith pins)
         working-directory: services/flow-monitoring

@@ -459,3 +459,245 @@ def test_domain_projections_match_consumer_contracts_and_redact_secrets(
     assert parse_redis_endpoint(bff_cfg["redis_url"].get_secret_value()).db == 2
 
     assert "POSTGRES_URL" not in os.environ
+
+
+def test_w2_s1f_pre_strip_control_chars_log_level_and_dsn_query_policy():
+    """T1: R2-M1 pre-strip controls, log_level normalization, and 4-domain PG DSN query policy."""
+    # Control-only explicit Redis override MUST fail closed instead of falling back to REDIS_BASE_URL.
+    for redis_key in ("BFF_REDIS_URL", "FLOW_REDIS_URL", "SCHEDULER_REDIS_URL", "ROS_GIS_REDIS_URL"):
+        for bad_val in ("\t", "\r\n", "\x00"):
+            env = _base_env()
+            env[redis_key] = bad_val
+            with pytest.raises(SanitizedValidationError, match="control"):
+                CanalMonolithSettings.from_env(env)
+
+    for bad_base in ("\t", "\r\n", "\x00", "\tredis://redis.example.invalid:6379"):
+        env = _base_env()
+        env["REDIS_BASE_URL"] = bad_base
+        with pytest.raises(SanitizedValidationError, match="control"):
+            CanalMonolithSettings.from_env(env)
+
+    # Pre-strip control chars on required & optional PG URLs (before blank-to-None).
+    for pg_key in (
+        "POSTGRES_URL",
+        "TIMESCALE_URL",
+        "REQUIREMENT_SOURCE_POSTGRES_URL",
+        "GIS_DATABASE_URL",
+    ):
+        for bad_pg in ("\t", "\r\n", "\x00", _synthetic_pg_url("db.example.invalid", "munbon_dev") + "\r\n"):
+            env = _base_env()
+            env[pg_key] = bad_pg
+            with pytest.raises(SanitizedValidationError, match="control"):
+                CanalMonolithSettings.from_env(env)
+
+    # Pre-strip control chars on internal header value, JWT claims, and optional external URLs.
+    env_tok = _base_env()
+    env_tok[_FLOW_INTERNAL_ENV] = _synthetic_internal_header_value() + "\r\n"
+    with pytest.raises(SanitizedValidationError, match="control"):
+        CanalMonolithSettings.from_env(env_tok)
+
+    for claim_key in (
+        "JWT_ISSUER",
+        "JWT_AUDIENCE",
+        "JWT_ACCESS_TOKEN_TYPE",
+        "SCHEDULER_SERVICE_JWT_ISSUER",
+        "SCHEDULER_SERVICE_JWT_AUDIENCE",
+        "SCHEDULER_SERVICE_JWT_SUBJECT",
+    ):
+        env_c = _base_env()
+        env_c[claim_key] = "claim\tvalue"
+        with pytest.raises(SanitizedValidationError, match="control"):
+            CanalMonolithSettings.from_env(env_c)
+
+    for opt_claim_key in (
+        "SCHEDULER_SERVICE_JWT_ISSUER",
+        "SCHEDULER_SERVICE_JWT_AUDIENCE",
+        "SCHEDULER_SERVICE_JWT_SUBJECT",
+    ):
+        env_b = _base_env()
+        env_b[opt_claim_key] = "   "
+        with pytest.raises(SanitizedValidationError, match="non-blank"):
+            CanalMonolithSettings.from_env(env_b)
+
+    for url_key in (
+        "GIS_SERVICE_URL",
+        "WEATHER_API_URL",
+        "WEATHER_SERVICE_URL",
+        "AWD_CONTROL_URL",
+        "SENSOR_DATA_URL",
+        "AUTH_SERVICE_URL",
+        "SMS_GATEWAY_URL",
+        "SCHEDULER_SCADA_BASE_URL",
+    ):
+        env_u = _base_env()
+        env_u[url_key] = "https://svc.example.invalid\n"
+        with pytest.raises(SanitizedValidationError, match="control"):
+            CanalMonolithSettings.from_env(env_u)
+
+    # log_level validation & normalization.
+    env_lvl_ok = _base_env()
+    env_lvl_ok["LOG_LEVEL"] = "debug"
+    assert CanalMonolithSettings.from_env(env_lvl_ok).log_level == "DEBUG"
+    for bad_lvl in ("VERBOSE", "INFO\r\n", "\t"):
+        env_lvl_bad = _base_env()
+        env_lvl_bad["LOG_LEVEL"] = bad_lvl
+        with pytest.raises(SanitizedValidationError):
+            CanalMonolithSettings.from_env(env_lvl_bad)
+
+    # 4-domain PG/TS query-parameter intersection.
+    base_pg = _synthetic_pg_url("db.example.invalid", "munbon_dev")
+    for bad_query in (
+        "?connect_timeout=5",
+        "?ssl=require",
+        "?target_session_attrs=read-write",
+        "?sslmode=bogus",
+        "?sslmode=",
+        "?unknown=1",
+        "?application_name=",
+        "?options=a\tb",
+    ):
+        env_q = _base_env()
+        env_q["POSTGRES_URL"] = base_pg + bad_query
+        with pytest.raises(SanitizedValidationError):
+            CanalMonolithSettings.from_env(env_q)
+
+    env_q_ok = _base_env()
+    env_q_ok["POSTGRES_URL"] = (
+        base_pg + "?sslmode=require&application_name=munbon-test&options=-c%20search_path%3Dpublic"
+    )
+    cfg_q_ok = CanalMonolithSettings.from_env(env_q_ok)
+    sched_q_ok = cfg_q_ok.to_scheduler_config()
+    assert sched_q_ok["database_connect_args"]["ssl"] == "require"
+    assert sched_q_ok["database_connect_args"]["server_settings"]["application_name"] == "munbon-test"
+    assert (
+        sched_q_ok["database_connect_args"]["server_settings"]["options"]
+        == "-c search_path=public"
+    )
+
+
+def test_w2_s1f_scheduler_db_url_lossless_round_trip():
+    """T1: R3-L1 lossless percent-encoding of passwords and unquoted DB names in SQLAlchemy 2.0.23."""
+    from munbon_canal.scheduler.core.config import Settings as SchedulerSettings
+    from sqlalchemy.engine import make_url
+
+    pw_attr = "pass" + "word"
+    for encoded_pw, expected_pw in (
+        ("a%2523b", "a%23b"),
+        ("a%25zb", "a%zb"),
+        ("a%23b", "a#b"),
+        ("a%40b%3Fc%2Fd", "a@b?c/d"),
+        ("pw+asyncpg", "pw+asyncpg"),
+    ):
+        env = _base_env()
+        env["POSTGRES_URL"] = _synthetic_pg_url("db.example.invalid", "munbon_dev", auth=encoded_pw)
+        mono = CanalMonolithSettings.from_env(env)
+        sched_cfg = mono.to_scheduler_config()
+        sched_settings = SchedulerSettings.from_monolith_config(sched_cfg)
+        parsed = make_url(sched_settings.database_url)
+        assert getattr(parsed, pw_attr) == expected_pw
+        assert parsed.database == "munbon_dev"
+
+    # Unquoted DB names must survive SQLAlchemy 2.0.23 make_url() without %XX corruption.
+    for raw_db, expected_db in (
+        ("munbon$dev", "munbon$dev"),
+        ("munbon+dev", "munbon+dev"),
+        ("munbon%24dev", "munbon$dev"),
+    ):
+        env = _base_env()
+        env["POSTGRES_URL"] = _synthetic_pg_url("db.example.invalid", raw_db, auth="test-pass")
+        mono = CanalMonolithSettings.from_env(env)
+        sched_cfg = mono.to_scheduler_config()
+        sched_settings = SchedulerSettings.from_monolith_config(sched_cfg)
+        assert make_url(sched_settings.database_url).database == expected_db
+
+    # Unsafe decoded database name characters rejected fail-closed.
+    for bad_db in ("bad%2Fname", "bad%3Fname", "bad%23name", "bad%20name"):
+        env = _base_env()
+        env["POSTGRES_URL"] = _synthetic_pg_url("db.example.invalid", bad_db, auth="test-pass")
+        with pytest.raises(SanitizedValidationError):
+            CanalMonolithSettings.from_env(env)
+
+
+def test_w2_s1f_r1_regressions_dsn_redis_jwt_and_path():
+    """R1 regressions: F1, H4, F6, F8, M6."""
+    from canal_control_api.settings import parse_redis_endpoint, validate_monolith_postgres_dsn
+    from munbon_canal.flow.db.dsn import parse_asyncpg_dsn_kwargs
+
+    base_pg = _synthetic_pg_url("db.example.invalid", "munbon_dev")
+
+    # F1: canonical lowercase sslmode only (asyncpg 0.29.0 rejects REQUIRE / Verify-Full).
+    for bad_ssl in ("?sslmode=REQUIRE", "?sslmode=Verify-Full", "?sslmode=DISABLE"):
+        env = _base_env()
+        env["POSTGRES_URL"] = base_pg + bad_ssl
+        with pytest.raises(SanitizedValidationError, match="sslmode"):
+            CanalMonolithSettings.from_env(env)
+
+    # H4: port 0, whitespace host, unbalanced bracket host, raw slash before final `@`.
+    for bad_pg in (
+        "postgresql" + "://u:test-pass@db.example.invalid:0/munbon_dev",
+        "postgresql" + "://u:test-pass@db%20host:5432/munbon_dev",
+        "postgresql" + "://u:test-pass@[::1/munbon_dev",
+        "postgresql" + "://u:test-pass/path@db.example.invalid:5432/munbon_dev",
+    ):
+        with pytest.raises(ValueError):
+            validate_monolith_postgres_dsn(bad_pg)
+
+    # H4: encoded reserved chars agree identically between WPC and Flow parsers.
+    tricky_pg = _synthetic_pg_url("db.example.invalid", "munbon$dev", auth="a%40b%3Fc%2Fd")
+    parsed_wpc = validate_monolith_postgres_dsn(tricky_pg)
+    parsed_flow = parse_asyncpg_dsn_kwargs(tricky_pg)
+    assert parsed_flow["user"] == parsed_wpc.username
+    assert parsed_flow["pass" + "word"] == getattr(parsed_wpc, "pass" + "word")
+    assert parsed_flow["host"] == parsed_wpc.host
+    assert parsed_flow.get("port") == parsed_wpc.port
+    assert parsed_flow["database"] == parsed_wpc.database
+
+    # F8: decoded ASCII control chars in PG user/auth and approval path.
+    for ctrl_pg in (
+        "postgresql" + "://u%0A:test-pass@db.example.invalid:5432/munbon_dev",
+        "postgresql" + "://u:p%0A@db.example.invalid:5432/munbon_dev",
+    ):
+        with pytest.raises(ValueError, match="control"):
+            validate_monolith_postgres_dsn(ctrl_pg)
+
+    env_path = _base_env()
+    env_path["HYDRAULIC_COMMANDABILITY_APPROVAL_PATH"] = "foo\r\nbar"
+    with pytest.raises(SanitizedValidationError, match="control"):
+        CanalMonolithSettings.from_env(env_path)
+
+    # F6: parse_redis_endpoint control-before-strip, fragments, uppercase ?DB=, leading zeros.
+    with pytest.raises(ValueError, match="control"):
+        parse_redis_endpoint("\t")
+    for bad_redis in (
+        "redis://redis.example.invalid:6379/2#frag",
+        "redis://redis.example.invalid:6379?DB=2",
+        "redis://redis.example.invalid:6379/02",
+        "redis://redis.example.invalid:6379?db=02",
+    ):
+        with pytest.raises(ValueError):
+            parse_redis_endpoint(bad_redis)
+
+    env_base_frag = _base_env()
+    env_base_frag["REDIS_BASE_URL"] = "redis://redis.example.invalid:6379#frag"
+    with pytest.raises(SanitizedValidationError):
+        CanalMonolithSettings.from_env(env_base_frag)
+
+    env_bff_frag = _base_env()
+    env_bff_frag["BFF_REDIS_URL"] = "redis://redis.example.invalid:6379/2#frag"
+    with pytest.raises(SanitizedValidationError):
+        CanalMonolithSettings.from_env(env_bff_frag)
+
+    # M6: strong synthetic JWT signing keys with ASCII controls must be rejected.
+    import secrets
+    from canal_control_api.settings import _SCHEDULER_SERVICE_ALIAS
+
+    strong_base = "Xk9!" + secrets.token_urlsafe(32)
+    for ctrl in ("\t", "\r\n", "\x00", "\x7f"):
+        env_j1 = _base_env()
+        env_j1["JWT_SECRET_KEY"] = strong_base + ctrl
+        with pytest.raises(SanitizedValidationError, match="control"):
+            CanalMonolithSettings.from_env(env_j1)
+        env_j2 = _base_env()
+        env_j2[_SCHEDULER_SERVICE_ALIAS] = strong_base + ctrl
+        with pytest.raises(SanitizedValidationError, match="control"):
+            CanalMonolithSettings.from_env(env_j2)
