@@ -1454,3 +1454,196 @@ async def test_r2_regressions_metrics_collision_scheduler_error_lifecycle_and_sa
         async with rt3.lifespan(FastAPI()):
             pass
     assert "stop:flow" in cleanup_events
+
+
+@pytest.mark.asyncio
+async def test_t07_clean_registry_root_metrics_emits_real_bff_and_ros_gis_collectors(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """T07: Without seeding synthetic counters, root /metrics emits real BFF & ROS-GIS prod families and zero errors."""
+    import canal_control_api.metrics as mono_metrics
+    from canal_control_api.app_factory import create_app
+    from munbon_canal.scheduler.core.control_metrics import (
+        render_metric_families,
+        scrape_error_family,
+    )
+
+    env = _valid_env()
+    settings = CanalMonolithSettings.from_env(env)
+    app = create_app(settings)
+    rt = app.state.runtime
+    internal_hdr = env[_FLOW_INTERNAL_ENV]
+
+    class _FakeSchedRt:
+        redis_client = _FakeRedisLeaf(ok=True)
+
+        def active_engine(self) -> object:
+            return object()
+
+    rt.scheduler_app.state.runtime = _FakeSchedRt()
+    rt.started = True
+
+    async def _sched_ok(engine: object, redis: object) -> bytes:
+        del engine, redis
+        return render_metric_families([scrape_error_family(False)])
+
+    monkeypatch.setattr(mono_metrics, "render_scheduler_metrics", _sched_ok)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://monolith.local",
+    ) as client:
+        assert (await client.get("/bff/health")).status_code == 200
+        assert (await client.get("/ros-gis/health")).status_code == 200
+
+        r_m = await client.get("/metrics", headers={_FLOW_INTERNAL_HEADER: internal_hdr})
+        assert r_m.status_code == 200
+
+    fams = {f.name: f for f in text_string_to_metric_families(r_m.text)}
+    for expected in (
+        "canal_control_api_info",
+        "flow_monitoring_service_info",
+        "ros_gis_integration_service_info",
+        "ros_gis_integration_http_requests",
+        "ros_gis_integration_http_request_duration_seconds",
+        "bff_water_planning_service_info",
+        "bff_water_planning_http_requests",
+        "bff_water_planning_http_request_duration_seconds",
+        "scheduler_metrics_scrape_error",
+        "canal_control_api_domain_metrics_scrape_error",
+    ):
+        assert expected in fams, f"missing metric family {expected!r} in {sorted(fams)}"
+
+    assert "scheduler_metrics_scrape_error 0.0" in r_m.text
+    for dom in ("host", "flow", "ros_gis", "bff", "scheduler"):
+        assert f'canal_control_api_domain_metrics_scrape_error{{domain="{dom}"}} 0.0' in r_m.text
+
+    for fam_name, dur_name in (
+        ("bff_water_planning_http_requests", "bff_water_planning_http_request_duration_seconds"),
+        ("ros_gis_integration_http_requests", "ros_gis_integration_http_request_duration_seconds"),
+    ):
+        req_matches = [
+            s
+            for s in fams[fam_name].samples
+            if s.name == f"{fam_name}_total"
+            and s.labels == {"method": "GET", "route": "/health", "status_class": "2xx"}
+        ]
+        assert len(req_matches) == 1
+        assert req_matches[0].value == 1.0
+
+        count_matches = [
+            s
+            for s in fams[dur_name].samples
+            if s.name == f"{dur_name}_count"
+            and s.labels == {"method": "GET", "route": "/health"}
+        ]
+        sum_matches = [
+            s
+            for s in fams[dur_name].samples
+            if s.name == f"{dur_name}_sum"
+            and s.labels == {"method": "GET", "route": "/health"}
+        ]
+        assert len(count_matches) == 1
+        assert count_matches[0].value == 1.0
+        assert len(sum_matches) == 1
+        assert sum_matches[0].value >= 0.0
+
+
+@pytest.mark.asyncio
+async def test_t08_mounted_scheduler_409_suppresses_upstream_flow_canary():
+    """T08: Real ControlFlowClient 409 canary never reaches mounted /scheduler/api/v1/control-plans/drafts JSON."""
+    from canal_control_api.app_factory import create_app
+    from munbon_canal.scheduler.api.v1.endpoints import control_plans
+    from munbon_canal.scheduler.core.deps import get_current_user, get_db
+    from munbon_canal.scheduler.services.clients.control_flow_client import ControlFlowClient
+
+    canary = "SECRET-UPSTREAM-CANARY-409"
+    env = _valid_env()
+    settings = CanalMonolithSettings.from_env(env)
+    app = create_app(settings)
+    sched_app = app.state.runtime.scheduler_app
+
+    async def _fake_db():
+        yield object()
+
+    async def _fake_user():
+        return {"sub": "op-409", "roles": ["operator"], "iss": env["JWT_ISSUER"]}
+
+    class _MockDraftService:
+        def __init__(self, flow_client: ControlFlowClient) -> None:
+            self._flow_client = flow_client
+
+        async def create_draft(self, db: Any, request_body: Any, actor: str) -> Any:
+            del db, request_body, actor
+            await self._flow_client.create_prediction({"canary_probe": True})
+
+    flow_http = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(409, json={"detail": canary})
+        )
+    )
+    try:
+        real_flow_client = ControlFlowClient(
+            base_url="http://flow.internal",
+            internal_auth=env[_FLOW_INTERNAL_ENV],
+            client=flow_http,
+        )
+        sched_app.dependency_overrides[get_db] = _fake_db
+        sched_app.dependency_overrides[get_current_user] = _fake_user
+        sched_app.dependency_overrides[control_plans.get_control_plan_service] = (
+            lambda: _MockDraftService(real_flow_client)
+        )
+
+        # Valid DraftControlPlanRequest shape matching Scheduler control_plan_test_support.draft_payload.
+        payload = {
+            "requirement_run_id": "8e0b0e6a-6c1e-5f5e-9d5c-2f6a8b1c2d3e",
+            "requirement_version": 3,
+            "requirement_scopes": [{"service_date": "2026-07-20", "zone": 1}],
+            "starts_at": "2026-07-20T00:00:00+00:00",
+            "ends_at": "2026-07-21T00:00:00+00:00",
+            "section_bindings": [
+                {
+                    "section_id": "SEC-1",
+                    "delivery_node_id": "N4",
+                    "gate_id": "G1",
+                    "maximum_delivery_m3s": 2.5,
+                }
+            ],
+            "requirement_policies": [
+                {
+                    "requirement_id": "7c8a4c62-4b0e-5efd-9c3a-111111111111",
+                    "approved_excess_m3": 1000.0,
+                    "rotation_windows": [
+                        {
+                            "starts_at": "2026-07-20T06:00:00+00:00",
+                            "ends_at": "2026-07-20T18:00:00+00:00",
+                        }
+                    ],
+                }
+            ],
+            "flow_candidates": [
+                {"gate_id": "G1", "target_position_m": 0.5, "source_flow_m3s": 2.0}
+            ],
+            "pulse_duties": [
+                {
+                    "gate_id": "G1",
+                    "minimum_open_seconds": 3600,
+                    "maximum_open_seconds": 86400,
+                }
+            ],
+            "operator_withdrawals": [],
+            "branch_allocations": [
+                {"upstream_node_id": "N1", "downstream_node_id": "N2", "fraction": 0.6},
+                {"upstream_node_id": "N1", "downstream_node_id": "N3", "fraction": 0.4},
+            ],
+        }
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://monolith.local",
+        ) as client:
+            r = await client.post("/scheduler/api/v1/control-plans/drafts", json=payload)
+        assert r.status_code == 409, r.text
+        assert canary not in r.text
+        assert r.json() == {"detail": "flow-monitoring rejected the prediction pins"}
+    finally:
+        await flow_http.aclose()

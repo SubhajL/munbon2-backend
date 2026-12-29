@@ -29,15 +29,15 @@ _TIMESCALE_CONTROL_FILE_RE = re.compile(
     r"(?:(?P<q>['\"])(?:[^'\"\\/\n]*[/\\])*timescaledb\.control(?P=q)"
     r"|(?:[^'\"\\/\n\s]*[/\\])*timescaledb\.control)"
     r":\s*(?:no such file or directory|no such file|does not exist|cannot find the file specified)\.?\Z",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _TIMESCALE_EXT_ABSENT_RE = re.compile(
     r"^(?:extension\s+['\"]?timescaledb['\"]?\s+(?:is\s+)?(?:not available|not installed|does not exist)|timescaledb\s+extension\s+(?:is\s+)?(?:not available|not installed|does not exist))\.?\Z",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _TIMESCALE_EXT_UNDEF_RE = re.compile(
     r"^(?:extension\s+['\"]?timescaledb['\"]?\s+(?:is\s+)?(?:not available|does not exist)|timescaledb\s+extension\s+(?:is\s+)?(?:not available|does not exist))\.?\Z",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 
 
@@ -52,7 +52,7 @@ def _is_missing_timescale_extension_error(exc: Exception, *, operation: str) -> 
     if any(bad in msg for bad in ("permission denied", "timeout", "connection")):
         return False
     lines = [ln.strip() for ln in msg.splitlines() if ln.strip()]
-    primary = re.sub(r"^error:\s*", "", lines[0]) if lines else ""
+    primary = re.sub(r"^error:\s*", "", lines[0], flags=re.ASCII) if lines else ""
     if operation == "create_extension":
         if isinstance(exc, asyncpg.UndefinedFileError):
             return bool(

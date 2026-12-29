@@ -1,5 +1,5 @@
-from typing import Dict, List, Any, Optional, Tuple
-from datetime import datetime, date, timedelta
+from typing import Dict, List, Any, Optional
+from datetime import datetime
 from collections import defaultdict
 import asyncio
 
@@ -159,13 +159,6 @@ class DemandAggregator:
         demand_data: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Group demands by operational time windows"""
-        # Define time windows for different crop types
-        time_windows = {
-            "morning": {"start": "06:00", "end": "12:00", "crops": ["rice"]},
-            "afternoon": {"start": "12:00", "end": "18:00", "crops": ["corn"]},
-            "evening": {"start": "18:00", "end": "22:00", "crops": ["sugarcane"]},
-        }
-        
         grouped = defaultdict(lambda: {
             "totalDemandM3": 0,
             "totalNetDemandM3": 0,

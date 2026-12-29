@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 from starlette.routing import WebSocketRoute
 from strawberry.fastapi import GraphQLRouter
+from water_planning_core.api.http_metrics import HttpMetricsMiddleware
 
 from .api.auth import (
     NoStoreAPIRoute,
@@ -368,7 +369,11 @@ def create_app(
                     )
                     await resp(scope, receive, send)
 
-    # Register boundary middleware before CORSMiddleware so CORS wraps 500 JSON responses.
+    # Register HttpMetricsMiddleware before _SanitizedBoundaryMiddleware and CORSMiddleware.
+    application.add_middleware(
+        HttpMetricsMiddleware,
+        observe=runtime.metrics.observe_http_request,
+    )
     application.add_middleware(_SanitizedBoundaryMiddleware)
     application.add_middleware(
         CORSMiddleware,

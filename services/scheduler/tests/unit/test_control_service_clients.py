@@ -642,13 +642,28 @@ class TestControlFlowClient:
             await client.create_prediction(_prediction_request())
 
     @pytest.mark.asyncio
-    async def test_prediction_409_is_lineage_conflict(self):
+    async def test_prediction_409_is_lineage_conflict(self, monkeypatch):
+        from src.services.clients import control_flow_client as cfc_mod
+
+        canary = "SECRET-UPSTREAM-CANARY-409"
+        warnings: list[tuple[str, tuple[object, ...]]] = []
+
+        def _capture_warning(msg, *args):
+            warnings.append((msg, args))
+
+        monkeypatch.setattr(cfc_mod.logger, "warning", _capture_warning)
+
         def handler(request):
-            return httpx.Response(409, json={"detail": "pins drifted"})
+            return httpx.Response(409, json={"detail": canary})
 
         client = _flow_client(handler)
-        with pytest.raises(FlowLineageConflictError):
+        with pytest.raises(FlowLineageConflictError) as exc_info:
             await client.create_prediction(_prediction_request())
+        assert str(exc_info.value) == "flow-monitoring rejected the prediction pins"
+        assert canary not in str(exc_info.value)
+        assert len(warnings) == 1
+        assert warnings[0][1] == (409,)
+        assert canary not in str(warnings[0])
 
     @pytest.mark.asyncio
     async def test_prediction_503_is_unavailable(self):

@@ -1469,3 +1469,81 @@ def test_w2_s1g_dsn_settings_runtime_and_disconnect_logging(monkeypatch, tmp_pat
     dbm_ok = DatabaseManager(timescale=_OkStore(), postgres=_OkStore(), redis=_OkStore())
     asyncio.run(dbm_ok.disconnect_all())
     assert any(lvl == "info" and msg == "Disconnected from all databases" for lvl, msg in events)
+
+
+def test_w2_s2a_flow_dsn_delegates_sslmode_without_cert_params(tmp_path: Path):
+    """T01: Without sslrootcert/sslcert/sslkey, verify-ca/verify-full return str for asyncpg PGSSLROOTCERT."""
+    import ssl
+
+    from src.db.dsn import parse_asyncpg_dsn_kwargs
+
+    for mode in ("verify-ca", "verify-full"):
+        url = _pg_url("u", "test-pass", "db.example.invalid:5432", "db", f"sslmode={mode}")
+        kw = parse_asyncpg_dsn_kwargs(url)
+        assert isinstance(kw["ssl"], str), f"expected str sslmode for {mode}, got {type(kw['ssl'])}"
+        assert kw["ssl"] == mode
+
+    # Standalone explicit ?sslrootcert= MUST retain ssl.SSLContext behavior.
+    ca_src = tmp_path / "ca.pem"
+    import subprocess
+
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(tmp_path / "ca.key"),
+            "-out",
+            str(ca_src),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=munbon-test-ca",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    for mode, expected_check_hostname in (("verify-ca", False), ("verify-full", True)):
+        url_with_ca = _pg_url(
+            "u",
+            "test-pass",
+            "db.example.invalid:5432",
+            "db",
+            f"sslmode={mode}&sslrootcert={ca_src}",
+        )
+        kw = parse_asyncpg_dsn_kwargs(url_with_ca)
+        assert isinstance(kw["ssl"], ssl.SSLContext)
+        assert kw["ssl"].check_hostname is expected_check_hostname
+
+
+def test_w2_s2a_timescale_regex_rejects_unicode_case_folding():
+    """T02: re.ASCII prevents Unicode case-folding (long-s / dotless-i) from matching timescaledb.control."""
+    import asyncpg
+    from src.db.timescale_client import _is_missing_timescale_extension_error
+
+    for spoofed in (
+        "could not open extension control file 'time\u017fcaledb.control': No such file or directory",
+        "could not open extension control file 't\u0131mescaledb.control': No such file or directory",
+        "error:\xa0could not open extension control file 'timescaledb.control': No such file or directory",
+    ):
+        assert (
+            _is_missing_timescale_extension_error(
+                asyncpg.UndefinedFileError(spoofed),
+                operation="create_extension",
+            )
+            is False
+        )
+
+    assert (
+        _is_missing_timescale_extension_error(
+            asyncpg.UndefinedFileError(
+                "could not open extension control file '/usr/share/postgresql/15/extension/timescaledb.control': No such file or directory"
+            ),
+            operation="create_extension",
+        )
+        is True
+    )

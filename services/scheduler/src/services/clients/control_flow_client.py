@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal, Optional
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
+from ...core.logger import get_logger
 from .control_client_errors import (
     FlowLineageConflictError,
     PredictionRequestRejectedError,
@@ -25,6 +26,7 @@ from .control_client_errors import (
 )
 
 _TIMEOUT = httpx.Timeout(120.0, connect=5.0)
+logger = get_logger(__name__)
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _PREDICTION_MEMBERS = frozenset({"lower", "nominal", "upper"})
 _PREDICTION_STATUSES = frozenset({"completed", "infeasible"})
@@ -387,9 +389,12 @@ class ControlFlowClient:
                 f"flow-monitoring is unreachable: {error}"
             ) from error
         if response.status_code == 409:
+            logger.warning(
+                "flow-monitoring rejected prediction pins with status {}",
+                response.status_code,
+            )
             raise FlowLineageConflictError(
-                f"flow-monitoring rejected the prediction pins: "
-                f"{response.text[:500]}"
+                "flow-monitoring rejected the prediction pins"
             )
         if response.status_code == 503:
             raise UpstreamUnavailableError(
