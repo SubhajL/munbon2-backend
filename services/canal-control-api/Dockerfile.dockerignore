@@ -1,0 +1,61 @@
+# Deny-by-default build context for services/canal-control-api/Dockerfile.
+*
+
+# packages/water-planning-core
+!packages/water-planning-core/pyproject.toml
+!packages/water-planning-core/_build/**
+!packages/water-planning-core/src/**
+
+# services/ros-gis-integration
+!services/ros-gis-integration/pyproject.toml
+!services/ros-gis-integration/_build/**
+!services/ros-gis-integration/src/**
+!services/ros-gis-integration/migrations/**
+!services/ros-gis-integration/data/requirement_sources.json
+
+# services/bff-water-planning
+!services/bff-water-planning/pyproject.toml
+!services/bff-water-planning/_build/**
+!services/bff-water-planning/src/**
+!services/bff-water-planning/migrations/**
+
+# services/flow-monitoring
+!services/flow-monitoring/pyproject.toml
+!services/flow-monitoring/_build/**
+!services/flow-monitoring/src/**
+!services/flow-monitoring/migrations/**
+!services/flow-monitoring/requirements.txt
+!services/flow-monitoring/data/prediction-engine/prediction-engine-v1.json
+!services/flow-monitoring/data/model-releases/engineering-prior-v5-v1.json
+
+# services/scheduler
+!services/scheduler/pyproject.toml
+!services/scheduler/_build/**
+!services/scheduler/src/**
+!services/scheduler/migrations/**
+
+# services/canal-control-api
+!services/canal-control-api/pyproject.toml
+!services/canal-control-api/_build/**
+!services/canal-control-api/src/**
+!services/canal-control-api/requirements.txt
+
+# Re-exclude tests, caches, virtualenvs, local env files, and key/cert artifacts.
+**/tests
+**/.venv
+**/venv
+**/.env*
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.coverage
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.crt
+**/node_modules
+**/.DS_Store

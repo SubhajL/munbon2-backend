@@ -1,0 +1,83 @@
+services:
+  canal-control-api:
+    image: "${CANAL_IMAGE:-munbon-canal-control-api:local-rc2}"
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: services/canal-control-api/Dockerfile
+      platforms:
+        - linux/amd64
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CANAL_HOST_PORT:-8000}:8000"
+    environment:
+      ENVIRONMENT: "${ENVIRONMENT:-production}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      POOL_PROFILE: "${POOL_PROFILE:-gce-4gb}"
+      POSTGRES_URL: "${POSTGRES_URL:?}"
+      TIMESCALE_URL: "${TIMESCALE_URL:?}"
+      REDIS_BASE_URL: "${REDIS_BASE_URL:?}"
+      PGSSLROOTCERT: "${PGSSLROOTCERT:-/run/secrets/pg-ca.crt}"
+      CORS_ORIGINS: "${CORS_ORIGINS:?}"
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?}"
+      JWT_ISSUER: "${JWT_ISSUER:?}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:?}"
+      JWT_CLAIM_POLICY_MODE: "${JWT_CLAIM_POLICY_MODE:?}"
+      FLOW_MONITORING_INTERNAL_TOKEN: "${FLOW_MONITORING_INTERNAL_TOKEN:?}"
+      ROS_UPSTREAM_URL: ""
+      GATES_API_ENABLED: "false"
+      CONTROL_EXECUTION_MODE: "disabled"
+      CONTROL_READBACK_RECONCILIATION_MODE: "off"
+      CONTROL_WORKER_HEALTH_GATES_READINESS: "false"
+      DAILY_REQUIREMENT_ENABLED: "false"
+      DAILY_REQUIREMENT_STARTUP_CATCHUP_ENABLED: "false"
+      DAILY_REQUIREMENT_SCHEDULE_ENABLED: "false"
+      ROS_LEGACY_SYNC_ENABLED: "false"
+      BFF_LEGACY_SYNC_ENABLED: "false"
+      BFF_DAILY_DEMAND_SCHEDULER_ENABLED: "false"
+      PLANNING_DEPTH_WRITES_ENABLED: "false"
+      USE_MOCK_SERVER: "false"
+    volumes:
+      - "${CANAL_PG_CA_CERT_HOST_PATH:?}:/run/secrets/pg-ca.crt:ro"
+
+  canal-migrate:
+    profiles:
+      - migrate
+    image: "${CANAL_IMAGE:-munbon-canal-control-api:local-rc2}"
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: services/canal-control-api/Dockerfile
+      platforms:
+        - linux/amd64
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+    restart: "no"
+    environment:
+      POSTGRES_URL: "${POSTGRES_URL:?}"
+      TIMESCALE_URL: "${TIMESCALE_URL:?}"
+      PGSSLROOTCERT: "${PGSSLROOTCERT:-/run/secrets/pg-ca.crt}"
+    volumes:
+      - "${CANAL_PG_CA_CERT_HOST_PATH:?}:/run/secrets/pg-ca.crt:ro"
+    command:
+      - /bin/sh
+      - -ec
+      - python -m canal_control_api.migrations apply-all && python -m canal_control_api.migrations provision-timescale && python -m canal_control_api.migrations verify-timescale

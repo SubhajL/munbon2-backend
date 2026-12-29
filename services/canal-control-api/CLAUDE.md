@@ -50,6 +50,16 @@ python -m canal_control_api.migrations provision-timescale
 - **Pre-strip ASCII control checks** apply to all Redis URLs, PostgreSQL URLs (required and optional), `FLOW_MONITORING_INTERNAL_TOKEN`, `LOG_LEVEL`, JWT claims, and optional external URLs.
 - **4-domain PG/TS DSN query policy:** allow only single-valued non-empty `sslmode`, `application_name`, and `options`.
 - **Redis logical DB isolation is mandatory**: `bff=2`, `flow=3`, `scheduler=4` (revocation store), `ros_gis=5`. Never share Scheduler DB `4` with any other domain.
-- **GCE pool budgets** (`gce-4gb` `<= 24` connections, `gce-8gb` `<= 44`) are initial engineering ceilings; actual memory/load adequacy on GCE Linux x86-64 remains a `W2-S2` qualification gate.
+- **GCE pool budgets** (`gce-4gb` `<= 24` connections, `gce-8gb` `<= 44`) are initial engineering ceilings; actual memory/load adequacy on GCE Linux x86-64 remains a `W2-S2d` cloud qualification gate.
 - **Dark-by-default**: `GATES_API_ENABLED=false`, `CONTROL_EXECUTION_MODE=disabled`, `CONTROL_READBACK_RECONCILIATION_MODE=off`, `DAILY_REQUIREMENT_*=false`, `ROS_LEGACY_SYNC_ENABLED=false`, `BFF_LEGACY_SYNC_ENABLED=false`, `HYDRAULIC_COMMANDABILITY_APPROVAL_PATH` unset.
 - **Disambiguated external ROS**: `ROS_UPSTREAM_URL` defaults to `""` and is distinct from internal `http://ros-gis.internal` routing.
+
+## Container Packaging & `LOCAL-RC-2` (`W2-S2b`)
+- **Dockerfile:** Multi-stage `services/canal-control-api/Dockerfile` + deny-by-default `services/canal-control-api/Dockerfile.dockerignore`, pinned to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254`, offline 6-package install order + `pip check` + OR-Tools `GLOP` + `verify_prediction_engine_descriptor(default_prediction_engine_descriptor_path())`, non-root UID/GID `10001:10001`, read-only rootfs compatible (`HOME=/tmp`), `--workers 1`, stdlib `HEALTHCHECK` against `http://127.0.0.1:8000/health`.
+- **4-File Compose Matrix (`ops/canal-monolith-local-rc2/`):**
+  - `docker-compose.yml` (base hardened `canal-control-api` + one-shot `canal-migrate` profile, loopback port `127.0.0.1:${CANAL_HOST_PORT:-8000}:8000`, `PGSSLROOTCERT` + `:ro` CA mount, dark flags, scanner-safe `"${VAR:?}"` syntax).
+  - `docker-compose.gce-4gb.yml` (`e2-medium` profile: `POOL_PROFILE=gce-4gb`, `mem_limit: 1536m`, `--workers 1`, pool budget `<= 24`).
+  - `docker-compose.gce-8gb.yml` (`e2-standard-2` profile: `POOL_PROFILE=gce-8gb`, `mem_limit: 3072m`, `--workers 1`, pool budget `<= 44`).
+  - `docker-compose.local-rc2.yml` (digest-pinned PostGIS 16, TimescaleDB PG15, Redis 7 non-root `999:999` with `cap_drop: [ALL]` and `read_only: true`, ephemeral TLS via `pg-tls-entrypoint.sh`).
+- **Harness:** `python3 ops/canal-monolith-local-rc2/local_rc2.py run-all --profile gce-4gb` (stdlib-only; bootstraps certs and mode-`0600` `.env` outside the repo, builds `linux/amd64`, runs `canal-migrate` twice, verifies `/health`, `/ready`, `/metrics`, RBAC, Redis DB `4` isolation, `pg_stat_ssl`, RSS, and pool counts, and tears down cleanly).
+- **TLS Contract:** `water_planning_core.db.postgres_dsn.parse_postgres_dsn` rejects `?sslrootcert=`; `asyncpg` reads `PGSSLROOTCERT` (NOT `SSL_CERT_FILE`) for `sslmode=verify-ca`/`verify-full`.
