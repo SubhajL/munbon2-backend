@@ -391,8 +391,15 @@ async def test_s1c07_s1c08_all_http_clients_injected_and_dual_ros_separation(mon
                 return httpx.Response(200, json={"readings": []})
             if "schedules" in request.url.path:
                 return httpx.Response(200, json={"schedules": []})
-            if "sensors" in request.url.path:
-                return httpx.Response(200, json={"sensors": []})
+            if request.url.path == "/api/v1/sensors/health":
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": [{"sensor_id": "s-1"}],
+                        "message": "Sensor health metrics retrieved",
+                    },
+                )
             if "stations" in request.url.path:
                 return httpx.Response(200, json={"stations": []})
             if "water-requirements" in request.url.path:
@@ -424,7 +431,9 @@ async def test_s1c07_s1c08_all_http_clients_injected_and_dual_ros_separation(mon
     )
 
     assert await SchedulerClient(cfg.scheduler_url, http_client=sched_c).get_schedules() == []
-    assert await FlowMonitoringClient(http_client=flow_c, settings_getter=lambda: cfg).get_flow_sensors() == []
+    assert await FlowMonitoringClient(http_client=flow_c, settings_getter=lambda: cfg).get_flow_sensors() == [
+        {"sensor_id": "s-1"}
+    ]
     assert await WeatherClient(http_client=weather_c, settings_getter=lambda: cfg).get_weather_stations() == []
     assert await AWDControlClient(http_client=awd_c, settings_getter=lambda: cfg).get_batch_status(["p1"]) == {}
     assert await AWDStatusLoader(None, http_client=awd_c, settings_getter=lambda: cfg).batch_load_fn(["p1"]) == [None]
@@ -1774,4 +1783,524 @@ async def test_r4_r3h1_m8_ros_missing_nan_nonfinite_and_no_adjusted_overwrite():
     assert out["P1"]["combined_demand_m3"] == 0.0
 
 
+@pytest.mark.asyncio
+async def test_w2_s1g_sensor_health_envelope_validation():
+    from src.clients.flow_monitoring_client import FlowMonitoringClient
+    from src.config.settings import Settings
+
+    cfg = Settings.from_monolith_config(
+        _bff_monolith_config(
+            ros_upstream_url="",
+            gis_service_url="",
+        )
+    )
+    cases = [
+        (200, {"success": True, "data": [{"sensor_id": "s-1"}]}, [{"sensor_id": "s-1"}]),
+        (200, {"success": True, "data": []}, []),
+        (200, {"success": False, "data": []}, None),
+        (200, {"sensors": []}, None),
+        (200, {"success": True, "data": [None]}, None),
+        (200, {"success": True, "data": [1]}, None),
+        (200, {"success": True, "data": {"sensor_id": "s-1"}}, None),
+        (200, "not-json", None),
+        (200, "[" * 2000 + "]" * 2000, None),
+        (403, {"detail": "forbidden"}, None),
+        (404, {"detail": "not found"}, None),
+    ]
+    seen_paths: list[str] = []
+    for status, body, expected in cases:
+        def _handler(request: httpx.Request, _s=status, _b=body) -> httpx.Response:
+            seen_paths.append(request.url.path)
+            if isinstance(_b, str):
+                return httpx.Response(_s, text=_b)
+            return httpx.Response(_s, json=_b)
+
+        client = _transport_client(_handler)
+        try:
+            fm = FlowMonitoringClient(http_client=client, settings_getter=lambda: cfg)
+            result = await fm.get_flow_sensors()
+            assert result == expected, f"status={status} body={body!r} got={result!r}"
+        finally:
+            await client.aclose()
+    assert seen_paths == ["/api/v1/sensors/health"] * len(cases)
+
+
+@pytest.mark.asyncio
+async def test_w2_s1g_daily_demand_overflow_subnormal_and_pre_db_validation():
+    from contextlib import asynccontextmanager
+    from decimal import Decimal
+    from src.config.settings import Settings
+    from src.services.daily_demand_calculator import (
+        DailyDemandCalculator,
+        _parse_finite_number,
+    )
+
+    # OverflowError caught for huge ints; Decimal("1e400") regression control.
+    assert _parse_finite_number(10**400) is None
+    assert _parse_finite_number(-(10**400)) is None
+    assert _parse_finite_number(Decimal("1e400")) is None
+    assert _parse_finite_number(12.5) == 12.5
+
+    cfg_avg = Settings.from_monolith_config(
+        _bff_monolith_config(
+            ros_upstream_url="http://ros-ext.example.com:9000",
+            gis_service_url="http://gis.internal:8000",
+        )
+    )
+    object.__setattr__(cfg_avg, "demand_combination_strategy", "average")
+
+    class _NoConnDb:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @asynccontextmanager
+        async def get_connection(self):
+            self.calls += 1
+            raise AssertionError("DB connection must not be acquired for invalid batch")
+            yield  # pragma: no cover
+
+    db_no_conn = _NoConnDb()
+    calc = DailyDemandCalculator(
+        db_manager=db_no_conn,
+        ros_client=SimpleNamespace(),
+        awd_service=SimpleNamespace(client=SimpleNamespace()),
+        cache=SimpleNamespace(),
+        settings_getter=lambda: cfg_avg,
+    )
+
+    # Extreme float averaging: no overflow on max finite float, no underflow on subnormals.
+    max_f = 1e308
+    sub_f = 5e-324
+    avg_max = calc._combine_demands(
+        {"net_demand_m3": max_f, "source": "ros", "status": "ok"},
+        {"net_demand_m3": max_f, "source": "aquacrop", "status": "ok"},
+    )
+    assert avg_max["net_demand_m3"] == max_f
+    avg_sub = calc._combine_demands(
+        {"net_demand_m3": sub_f, "source": "ros", "status": "ok"},
+        {"net_demand_m3": sub_f, "source": "aquacrop", "status": "ok"},
+    )
+    assert avg_sub["net_demand_m3"] == sub_f
+    avg_cancel = calc._combine_demands(
+        {"net_demand_m3": max_f, "source": "ros", "status": "ok"},
+        {"net_demand_m3": -max_f, "source": "aquacrop", "status": "ok"},
+    )
+    assert avg_cancel["net_demand_m3"] == 0.0
+
+    # Priority/maximum/fallback normalize selected numeric values to float.
+    cfg_prio = Settings.from_monolith_config(
+        _bff_monolith_config(
+            ros_upstream_url="http://ros-ext.example.com:9000",
+            gis_service_url="http://gis.internal:8000",
+        )
+    )
+    object.__setattr__(cfg_prio, "demand_combination_strategy", "aquacrop_priority")
+    calc_prio = DailyDemandCalculator(
+        db_manager=db_no_conn,
+        ros_client=SimpleNamespace(),
+        awd_service=SimpleNamespace(client=SimpleNamespace()),
+        cache=SimpleNamespace(),
+        settings_getter=lambda: cfg_prio,
+    )
+    norm_prio = calc_prio._combine_demands(
+        {"net_demand_m3": None, "source": "ros", "status": "no_data"},
+        {"net_demand_m3": Decimal("12.5"), "source": "aquacrop", "status": "ok"},
+    )
+    assert type(norm_prio["net_demand_m3"]) is float
+    assert norm_prio["net_demand_m3"] == 12.5
+    object.__setattr__(cfg_prio, "demand_combination_strategy", "maximum")
+    norm_max = calc_prio._combine_demands(
+        {"net_demand_m3": Decimal("12.5"), "source": "ros", "status": "ok"},
+        {"net_demand_m3": Decimal("8.0"), "source": "aquacrop", "status": "ok"},
+    )
+    assert type(norm_max["net_demand_m3"]) is float
+    assert norm_max["net_demand_m3"] == 12.5
+    object.__setattr__(cfg_prio, "demand_combination_strategy", "fallback_other")
+    norm_fb = calc_prio._combine_demands(
+        {"net_demand_m3": None, "source": "ros", "status": "no_data"},
+        {"net_demand_m3": Decimal("12.5"), "source": "aquacrop", "status": "ok"},
+    )
+    assert type(norm_fb["net_demand_m3"]) is float
+    assert norm_fb["net_demand_m3"] == 12.5
+
+    # Huge int ROS measurement and adjusted weekly value fail cleanly without OverflowError.
+    class _RosHuge:
+        async def get_weekly_water_level(self, _inp):
+            return None
+
+        async def calculate_water_demand(self, _inp):
+            return {"netWaterDemandM3": 10**400, "adjustedNetDemandM3": 10**400}
+
+    calc_huge = DailyDemandCalculator(
+        db_manager=db_no_conn,
+        ros_client=_RosHuge(),
+        awd_service=SimpleNamespace(client=SimpleNamespace()),
+        cache=SimpleNamespace(),
+        settings_getter=lambda: cfg_avg,
+    )
+    huge_res = await calc_huge._calculate_ros_demand(
+        {"plot_id": "P1", "section_id": "01-02-01-03", "crop_type": "rice", "area_rai": 10.0},
+        date(2026, 4, 15),
+        4,
+    )
+    assert huge_res["net_demand_m3"] is None
+    assert huge_res["status"] == "invalid_data"
+
+    # Direct _store_daily_demands rejects invalid second row BEFORE acquiring DB connection.
+    good_row = {
+        "plot_id": "P1",
+        "section_id": "01-02-01-03",
+        "date": date(2026, 4, 15),
+        "ros_demand_m3": 10.0,
+        "aquacrop_demand_m3": 10.0,
+        "combined_demand_m3": 10.0,
+        "original_demand_m3": 10.0,
+        "adjusted_demand_m3": 10.0,
+        "water_level_m": 1.2,
+        "adjustment_factor": 1.0,
+        "crop_type": "rice",
+        "growth_stage": "vegetative",
+        "stress_level": "none",
+        "area_rai": 10.0,
+        "source": "ros",
+    }
+    for bad_val in (float("nan"), float("inf"), 10**400, True):
+        bad_row = {**good_row, "plot_id": "P2", "combined_demand_m3": bad_val}
+        with pytest.raises(ValueError, match="Invalid combined_demand_m3"):
+            await calc._store_daily_demands({"P1": good_row, "P2": bad_row})
+        assert db_no_conn.calls == 0
+
+    bad_opt_row = {**good_row, "plot_id": "P2", "adjusted_demand_m3": float("inf")}
+    with pytest.raises(ValueError, match="Invalid adjusted_demand_m3"):
+        await calc._store_daily_demands({"P1": good_row, "P2": bad_opt_row})
+    assert db_no_conn.calls == 0
+
+    # calculate_daily_demands validates row before returning in persist=False mode.
+    class _PlotConn:
+        async def fetch(self, q, *args):
+            return [
+                {
+                    "plot_id": "P1",
+                    "section_id": "01-02-01-03",
+                    "zone": 2,
+                    "area_rai": 10.0,
+                    "crop_type": "rice",
+                    "planting_date": date(2026, 3, 1),
+                    "expected_harvest_date": date(2026, 7, 1),
+                    "delivery_gate": "G1",
+                    "elevation_m": 200.0,
+                }
+            ]
+
+        async def fetchrow(self, q, *args):
+            return None
+
+    class _PlotDb:
+        @asynccontextmanager
+        async def get_connection(self):
+            yield _PlotConn()
+
+    class _RosBadAdj:
+        async def get_weekly_water_level(self, _inp):
+            return None
+
+        async def calculate_water_demand(self, _inp):
+            return {"netWaterDemandM3": 70.0, "adjustedNetDemandM3": 10**400}
+
+    class _NoAwd:
+        class _C:
+            async def get_plot_status(self, _pid):
+                return {"is_active": False}
+
+        client = _C()
+
+    calc_adj = DailyDemandCalculator(
+        db_manager=_PlotDb(),
+        ros_client=_RosBadAdj(),
+        awd_service=_NoAwd(),
+        cache=SimpleNamespace(),
+        settings_getter=lambda: cfg_avg,
+    )
+    calc_adj._initialized = True
+    out_adj = await calc_adj.calculate_daily_demands(
+        date(2026, 4, 15), zones=[2], persist=False
+    )
+    assert out_adj["P1"]["combined_demand_m3"] == 10.0
+    assert out_adj["P1"]["adjustment_method"] == "no_adjustment"
+
+    # Injecting non-finite value from _combine_demands must raise before AWD / return (persist=False).
+    calc_adj._combine_demands = lambda *_a, **_kw: {
+        "net_demand_m3": float("inf"),
+        "source": "combined_average",
+    }
+    with pytest.raises(ValueError, match="Invalid combined_demand_m3"):
+        await calc_adj.calculate_daily_demands(
+            date(2026, 4, 15), zones=[2], persist=False
+        )
+
+    # Final-row validation guard (L261): finite selected demand with non-finite secondary field
+    # fails closed on BOTH persist=False and persist=True without invoking _store_daily_demands.
+    store_calls = 0
+
+    async def _forbid_store(_demands):
+        nonlocal store_calls
+        store_calls += 1
+        raise AssertionError("_store_daily_demands must not be called for invalid row")
+
+    class _RosNonFiniteFactor:
+        async def get_weekly_water_level(self, _inp):
+            return None
+
+        async def calculate_water_demand(self, _inp):
+            return {
+                "netWaterDemandM3": 70.0,
+                "adjustedNetDemandM3": 70.0,
+                "weeklyAvgWaterLevel": float("nan"),
+                "waterLevelAdjustmentFactor": 1.0,
+            }
+
+    for persist_flag in (False, True):
+        calc_sec = DailyDemandCalculator(
+            db_manager=_PlotDb(),
+            ros_client=_RosNonFiniteFactor(),
+            awd_service=_NoAwd(),
+            cache=SimpleNamespace(),
+            settings_getter=lambda: cfg_avg,
+        )
+        calc_sec._initialized = True
+        calc_sec._store_daily_demands = _forbid_store
+        with pytest.raises(ValueError, match="Invalid water_level_m"):
+            await calc_sec.calculate_daily_demands(
+                date(2026, 4, 15), zones=[2], persist=persist_flag
+            )
+    assert store_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_w2_s1g_followup_awd_spatial_overflow_and_store_errors():
+    from contextlib import asynccontextmanager
+    from datetime import date
+    from types import SimpleNamespace
+
+    from src.services.daily_demand_calculator import (
+        ControlInterval,
+        DailyDemandCalculator,
+        _validate_daily_demand_row,
+    )
+
+    class _AwdClient:
+        def __init__(self, status):
+            self._status = status
+
+        async def get_plot_status(self, _plot_id):
+            return self._status
+
+    class _AwdSvc:
+        def __init__(self, status):
+            self.client = _AwdClient(status)
+
+        async def close(self):
+            return None
+
+    cfg_mock = SimpleNamespace(
+        use_mock_server=False,
+        demand_combination_strategy="aquacrop_priority",
+    )
+
+    def _make_calc(awd_status=None, db_manager=None):
+        calc = DailyDemandCalculator(
+            db_manager=db_manager if db_manager is not None else SimpleNamespace(),
+            ros_client=SimpleNamespace(),
+            gis_client=SimpleNamespace(),
+            water_level_client=SimpleNamespace(),
+            awd_service=_AwdSvc(awd_status),
+            cache=SimpleNamespace(),
+            settings_getter=lambda: cfg_mock,
+        )
+        calc._initialized = True
+        return calc
+
+    # 1. _calculate_awd_demand: reject non-finite / invalid inputs, accept valid active AWD.
+    calc_ok = _make_calc(
+        awd_status={
+            "is_active": True,
+            "irrigation_interval_days": 7,
+            "soil_moisture_threshold": 0.7,
+            "ponding_depth_cm": 5,
+        }
+    )
+    valid_awd = await calc_ok._calculate_awd_demand({"plot_id": "P1"}, 100.0, date(2026, 4, 15))
+    assert valid_awd["awd_enabled"] is True
+    assert valid_awd["awd_demand_m3"] == 78.0
+    assert valid_awd["water_saved_m3"] == 22.0
+    assert valid_awd["savings_percent"] == 22.0
+
+    for bad_std in (float("nan"), float("inf"), float("-inf"), True, "bad"):
+        with pytest.raises(ValueError, match="Invalid standard_demand_m3"):
+            await calc_ok._calculate_awd_demand({"plot_id": "P1"}, bad_std, date(2026, 4, 15))
+
+    for bad_interval in (0, -1, float("nan"), float("inf"), True, "bad"):
+        c = _make_calc(awd_status={"is_active": True, "irrigation_interval_days": bad_interval})
+        with pytest.raises(ValueError, match="Invalid irrigation_interval_days"):
+            await c._calculate_awd_demand({"plot_id": "P1"}, 100.0, date(2026, 4, 15))
+
+    for bad_thresh in (float("nan"), float("inf"), True, "bad"):
+        c = _make_calc(awd_status={"is_active": True, "soil_moisture_threshold": bad_thresh})
+        with pytest.raises(ValueError, match="Invalid soil_moisture_threshold"):
+            await c._calculate_awd_demand({"plot_id": "P1"}, 100.0, date(2026, 4, 15))
+
+    for bad_depth in (float("nan"), float("inf"), True, "bad"):
+        c = _make_calc(awd_status={"is_active": True, "ponding_depth_cm": bad_depth})
+        with pytest.raises(ValueError, match="Invalid ponding_depth_cm"):
+            await c._calculate_awd_demand({"plot_id": "P1"}, 100.0, date(2026, 4, 15))
+
+    # 2. _validate_daily_demand_row guards AWD persisted numeric columns.
+    for field_name in ("awd_demand_m3", "awd_water_saved_m3", "awd_savings_percent"):
+        with pytest.raises(ValueError, match=f"Invalid {field_name}"):
+            _validate_daily_demand_row({"combined_demand_m3": 10.0, field_name: float("nan")})
+
+    # 3. accumulate_to_control_interval rejects overflow & NaN; accepts valid batch.
+    async def _infra(_sec):
+        return {"delivery_gate": "G1", "irrigation_channel": "CH1"}
+
+    calc_acc = _make_calc()
+    calc_acc._get_delivery_infrastructure = _infra
+
+    async def _stored_overflow(_s, _e, _z):
+        return [
+            {"section_id": "S1", "plot_id": "P1", "combined_demand_m3": 1e308},
+            {"section_id": "S1", "plot_id": "P2", "combined_demand_m3": 1e308},
+        ]
+
+    calc_acc._get_stored_daily_demands = _stored_overflow
+    with pytest.raises(ValueError, match="Overflow in total_demand_m3"):
+        await calc_acc.accumulate_to_control_interval(date(2026, 4, 1), ControlInterval.WEEKLY)
+
+    async def _stored_nan(_s, _e, _z):
+        return [{"section_id": "S1", "plot_id": "P1", "combined_demand_m3": float("nan")}]
+
+    calc_acc._get_stored_daily_demands = _stored_nan
+    with pytest.raises(ValueError, match="Invalid combined_demand_m3"):
+        await calc_acc.accumulate_to_control_interval(date(2026, 4, 1), ControlInterval.WEEKLY)
+
+    async def _stored_ok(_s, _e, _z):
+        return [
+            {"section_id": "S1", "plot_id": "P1", "combined_demand_m3": 70.0},
+            {"section_id": "S1", "plot_id": "P2", "combined_demand_m3": 140.0},
+        ]
+
+    calc_acc._get_stored_daily_demands = _stored_ok
+    acc_out = await calc_acc.accumulate_to_control_interval(date(2026, 4, 1), ControlInterval.WEEKLY)
+    assert acc_out["section_demands"]["S1"]["total_demand_m3"] == 210.0
+    assert acc_out["section_demands"]["S1"]["avg_daily_demand_m3"] == 30.0
+    assert acc_out["channel_demands"]["CH1"]["total_demand_m3"] == 210.0
+
+    # 4. _aggregate_by_channel rejects overflow & non-finite peak_daily_demand_m3.
+    with pytest.raises(ValueError, match="Overflow in channel_total_demand_m3"):
+        await calc_acc._aggregate_by_channel(
+            {
+                "S1": {
+                    "irrigation_channel": "CH1",
+                    "delivery_gate": "G1",
+                    "total_demand_m3": 1e308,
+                    "plot_count": 1,
+                    "peak_daily_demand_m3": 10.0,
+                },
+                "S2": {
+                    "irrigation_channel": "CH1",
+                    "delivery_gate": "G1",
+                    "total_demand_m3": 1e308,
+                    "plot_count": 1,
+                    "peak_daily_demand_m3": 10.0,
+                },
+            }
+        )
+
+    for bad_peak in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="Invalid peak_daily_demand_m3"):
+            await calc_acc._aggregate_by_channel(
+                {
+                    "S1": {
+                        "irrigation_channel": "CH1",
+                        "delivery_gate": "G1",
+                        "total_demand_m3": 10.0,
+                        "plot_count": 1,
+                        "peak_daily_demand_m3": bad_peak,
+                    }
+                }
+            )
+
+    # 5. _store_daily_demands propagates DB errors (connect & executemany), incl. via calculate_daily_demands(persist=True).
+    valid_row = {
+        "plot_id": "P1",
+        "section_id": "S1",
+        "zone": 2,
+        "date": date(2026, 4, 15),
+        "ros_demand_m3": 10.0,
+        "aquacrop_demand_m3": 0.0,
+        "combined_demand_m3": 10.0,
+        "original_demand_m3": 10.0,
+        "adjusted_demand_m3": 10.0,
+        "water_level_m": None,
+        "adjustment_factor": 1.0,
+        "adjustment_method": "no_adjustment",
+        "water_level_data_quality": None,
+        "crop_type": "rice",
+        "growth_stage": "vegetative",
+        "stress_level": None,
+        "area_rai": 5.0,
+        "source": "ros",
+    }
+
+    class _FailConnectDB:
+        @asynccontextmanager
+        async def get_connection(self):
+            raise RuntimeError("connect failed")
+            yield  # pragma: no cover
+
+    class _FailExecConn:
+        async def executemany(self, _sql, _values):
+            raise RuntimeError("write failed")
+
+    class _FailExecDB:
+        @asynccontextmanager
+        async def get_connection(self):
+            yield _FailExecConn()
+
+    with pytest.raises(RuntimeError, match="connect failed"):
+        await _make_calc(db_manager=_FailConnectDB())._store_daily_demands({"P1": valid_row})
+
+    with pytest.raises(RuntimeError, match="write failed"):
+        await _make_calc(db_manager=_FailExecDB())._store_daily_demands({"P1": valid_row})
+
+    class _RosOk:
+        async def calculate_water_demand(self, _inp):
+            return {"netWaterDemandM3": 70.0}
+
+    calc_e2e_fail = _make_calc(
+        awd_status={"is_active": False},
+        db_manager=_FailExecDB(),
+    )
+    calc_e2e_fail.ros_client = _RosOk()
+
+    async def _one_plot(_zones, *, sections=None):
+        return [
+            {
+                "plot_id": "P1",
+                "section_id": "S1",
+                "zone": 2,
+                "area_rai": 5.0,
+                "crop_type": "rice",
+                "planting_date": date(2026, 3, 1),
+                "expected_harvest_date": date(2026, 7, 1),
+            }
+        ]
+
+    async def _no_aqua(*_a, **_kw):
+        return {"net_demand_m3": None, "source": "aquacrop", "status": "no_data"}
+
+    calc_e2e_fail._get_active_plots = _one_plot
+    calc_e2e_fail._get_aquacrop_demand = _no_aqua
+    with pytest.raises(RuntimeError, match="write failed"):
+        await calc_e2e_fail.calculate_daily_demands(date(2026, 4, 15), zones=[2], persist=True)
 

@@ -1,11 +1,12 @@
 from collections.abc import Mapping
 import copy
+import ipaddress
 import json
 from pathlib import Path
 import ssl
 import sys
 from typing import Any, List, Optional, Tuple, Type, Union, cast
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic import (
     AliasChoices,
@@ -262,7 +263,60 @@ def _validate_scheduler_database_url(raw_url: str) -> str:
         raise ValueError("database_url must be a non-empty PostgreSQL URL")
     if not stripped.startswith(("postgresql+asyncpg://", "postgresql://", "postgres://")):
         raise ValueError("database_url must use postgresql:// or postgresql+asyncpg:// scheme")
+    if "?" in stripped:
+        raise ValueError(
+            "database_url must not include query parameters; pass options via database_connect_args"
+        )
+    if "#" in stripped:
+        raise ValueError("database_url must not include a fragment")
+
+    _, _, rest = stripped.partition("://")
+    authority, sep_path, raw_path = rest.partition("/")
+    if authority.count("@") > 1 or not sep_path or not raw_path:
+        raise ValueError("database_url must include a valid host and database")
+    if "@" in raw_path or "/" in raw_path:
+        raise ValueError("database_url must include a valid database name")
+    hostport = authority.rsplit("@", 1)[-1]
+    if (
+        not hostport
+        or any(ch.isspace() for ch in hostport)
+        or any(ch in hostport for ch in ("\\", "#", "@", "%"))
+    ):
+        raise ValueError("database_url must include a valid host")
+    if hostport.startswith("["):
+        close_idx = hostport.find("]")
+        if close_idx == -1 or hostport.count("[") != 1 or hostport.count("]") != 1:
+            raise ValueError("database_url must include a valid host")
+        ipv6_literal = hostport[1:close_idx]
+        try:
+            ipaddress.IPv6Address(ipv6_literal)
+        except ValueError:
+            raise ValueError("database_url must include a valid IPv6 host") from None
+        port_tail = hostport[close_idx + 1 :]
+        if port_tail:
+            if not port_tail.startswith(":") or not port_tail[1:].isascii() or not port_tail[1:].isdigit():
+                raise ValueError("database_url port must be in 1..65535")
+            if not (1 <= int(port_tail[1:]) <= 65535):
+                raise ValueError("database_url port must be in 1..65535")
+    else:
+        if "[" in hostport or "]" in hostport:
+            raise ValueError("database_url must include a valid host")
+        if ":" in hostport:
+            host_only, sep, port_str = hostport.partition(":")
+            if not host_only or ":" in port_str or not port_str.isascii() or not port_str.isdigit():
+                raise ValueError("database_url must include a valid host and port")
+            if not (1 <= int(port_str) <= 65535):
+                raise ValueError("database_url port must be in 1..65535")
+
     candidate = _normalize_database_url_value(stripped)
+    try:
+        raw_split = urlsplit(candidate)
+        _ = raw_split.port
+    except ValueError:
+        raise ValueError("database_url must be a valid PostgreSQL URL") from None
+    if raw_split.query or raw_split.fragment:
+        raise ValueError("database_url must not include query parameters or fragments")
+
     from sqlalchemy.engine import make_url
     from sqlalchemy.exc import ArgumentError
 
@@ -282,8 +336,15 @@ def _validate_scheduler_database_url(raw_url: str) -> str:
         or not host
         or _has_ascii_control(host)
         or any(ch.isspace() for ch in host)
+        or any(ch in host for ch in ("#", "\\", "@", "%"))
     ):
         raise ValueError("database_url must include a valid host")
+    if ":" in host:
+        bare_v6 = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+        try:
+            ipaddress.IPv6Address(bare_v6)
+        except ValueError:
+            raise ValueError("database_url must include a valid IPv6 host") from None
     port = parsed.port
     if port is not None and not (1 <= port <= 65535):
         raise ValueError("database_url port must be in 1..65535")
@@ -293,10 +354,24 @@ def _validate_scheduler_database_url(raw_url: str) -> str:
         or not database
         or _has_ascii_control(database)
         or any(ch.isspace() for ch in database)
-        or any(ch in database for ch in ("/", "?", "#"))
+        or any(ch in database for ch in ("/", "?", "#", "@"))
     ):
         raise ValueError("database_url must include a valid database name")
-    if parsed.query or stripped.endswith("?"):
+    if (parsed.username is not None and _has_ascii_control(parsed.username)) or (
+        parsed.password is not None and _has_ascii_control(parsed.password)
+    ):
+        raise ValueError("database_url contains invalid control characters")
+    raw_user = unquote(raw_split.username) if raw_split.username is not None else None
+    raw_pw = unquote(raw_split.password) if raw_split.password is not None else None
+    if (
+        (raw_split.hostname or "").lower() != host.lower()
+        or raw_split.port != port
+        or raw_split.path.lstrip("/") != database
+        or raw_user != parsed.username
+        or raw_pw != parsed.password
+    ):
+        raise ValueError("database_url must be a valid PostgreSQL URL")
+    if parsed.query:
         raise ValueError(
             "database_url must not include query parameters; pass options via database_connect_args"
         )
@@ -706,7 +781,7 @@ class Settings(BaseSettings):
     @field_validator("database_url", mode="before")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:
-        return _normalize_database_url_value(v)
+        return _validate_scheduler_database_url(v)
 
     def __repr__(self) -> str:
         return (

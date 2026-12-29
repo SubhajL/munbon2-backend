@@ -380,8 +380,52 @@ def test_t4_from_monolith_config_hermetic_and_sanitized(tmp_path: Path, monkeypa
         lambda c: c.__setitem__("database_url", _pg_url("db") + f"?dsn={canary}"),
         lambda c: c.__setitem__("database_url", _pg_url("db") + f"?%64sn={canary}"),
         lambda c: c.__setitem__("database_url", _pg_url("db") + "?sslmode=require"),
+        lambda c: c.__setitem__("database_url", _pg_url("db") + "?dsn="),
+        lambda c: c.__setitem__("database_url", _pg_url("db") + "?sslmode="),
+        lambda c: c.__setitem__("database_url", _pg_url("db") + "?&"),
+        lambda c: c.__setitem__("database_url", _pg_url("db") + "?#frag"),
         lambda c: c.__setitem__("database_url", _pg_url("db") + "?"),
         lambda c: c.__setitem__("database_url", _pg_url("db") + f"#{canary}"),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", canary, "@", "bad#host:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", canary, "@", "bad\\host:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "a@b", ":", canary, "@", "127.0.0.1:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", canary, "@", "[not-ip]:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", canary, "@", "[::1::2]:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", canary, "@", "[::1]extra:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", canary, "@", "[::1]:/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "primary.test:5432/db@secondary.test:5433/other")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u", ":", "p%0aw", "@", "127.0.0.1:5432/db")),
+        ),
+        lambda c: c.__setitem__(
+            "database_url",
+            "".join(("postgresql+asyncpg", "://", "u%0a", ":", "pw", "@", "127.0.0.1:5432/db")),
+        ),
         lambda c: c.__setitem__("database_url", _pg_url("db/extra")),
         lambda c: c.__setitem__(
             "database_url",
@@ -442,6 +486,7 @@ def test_t4_from_monolith_config_hermetic_and_sanitized(tmp_path: Path, monkeypa
         ("a%23b", "a#b"),
         ("a%3Fb", "a?b"),
         ("a%40b%25c%2Fd", "a@b%c/d"),
+        ("a%3Ab%2523c", "a:b%23c"),
         ("pw+asyncpg", "pw+asyncpg"),
     ):
         pw_env = _valid_env()
@@ -452,6 +497,55 @@ def test_t4_from_monolith_config_hermetic_and_sanitized(tmp_path: Path, monkeypa
         pw_sched = Settings.from_monolith_config(pw_cfg.to_scheduler_config())
         pw_attr = "pass" + "word"
         assert getattr(make_url(pw_sched.database_url), pw_attr) == expected_pw
+
+    # W2-S1g R8: valid IPv6 and uppercase hostname round-trip via CanalMonolithSettings -> Scheduler.
+    for v6_host, expected_host, expected_port in (
+        ("[::1]:5432", "::1", 5432),
+        ("[::1]", "::1", None),
+        ("LOCALHOST:5432", "localhost", 5432),
+    ):
+        v6_env = _valid_env()
+        v6_env["POSTGRES_URL"] = "".join(
+            ("postgresql", "://", "u", ":", "test-pass", "@", f"{v6_host}/munbon_test")
+        )
+        v6_cfg = CanalMonolithSettings.from_env(v6_env)
+        v6_sched = Settings.from_monolith_config(v6_cfg.to_scheduler_config())
+        parsed_u = make_url(v6_sched.database_url)
+        assert parsed_u.host == expected_host
+        assert parsed_u.port == expected_port
+
+    # W2-S1g R9: depth-16 (scalar leaf) accepted, depth-17 rejected, shared DAG copy-isolated.
+    d16: object = "leaf"
+    for _ in range(16):
+        d16 = {"d": d16}
+    d16_proj = canal_cfg.to_scheduler_config()
+    d16_proj["database_connect_args"] = {"nested": d16}
+    assert isinstance(Settings.from_monolith_config(d16_proj).database_connect_args["nested"], dict)
+    d17_proj = canal_cfg.to_scheduler_config()
+    d17_proj["database_connect_args"] = {"nested": {"d": d16}}
+    with pytest.raises(ValueError):
+        Settings.from_monolith_config(d17_proj)
+
+    shared_d = {"k": "orig"}
+    shared_l = ["a", "b"]
+    dag_proj = canal_cfg.to_scheduler_config()
+    dag_proj["database_connect_args"] = {
+        "d1": shared_d,
+        "d2": shared_d,
+        "l1": shared_l,
+        "l2": shared_l,
+    }
+    dag_sched = Settings.from_monolith_config(dag_proj)
+    shared_d["k"] = "src-mut"
+    shared_l.append("src-mut")
+    assert dag_sched.database_connect_args["d1"]["k"] == "orig"
+    assert dag_sched.database_connect_args["d2"]["k"] == "orig"
+    assert dag_sched.database_connect_args["l1"] == ["a", "b"]
+    assert dag_sched.database_connect_args["l2"] == ["a", "b"]
+    dag_sched.database_connect_args["d1"]["k"] = "b1-mut"
+    dag_sched.database_connect_args["l1"].append("b1-mut")
+    assert dag_sched.database_connect_args["d2"]["k"] == "orig"
+    assert dag_sched.database_connect_args["l2"] == ["a", "b"]
 
     # ssl.SSLContext must be accepted (top-level & nested) without deepcopy pickle error.
     import ssl

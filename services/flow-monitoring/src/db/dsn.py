@@ -70,30 +70,49 @@ def parse_asyncpg_dsn_kwargs(url: str) -> dict[str, Any]:
 
     Never includes credentials, hostnames, query names, or the raw DSN in raised errors.
     """
-    if not isinstance(url, str) or not url.strip():
+    if not isinstance(url, str):
         raise ValueError("PostgreSQL URL must be a non-empty string")
-    stripped = url.strip()
-    if _has_control_chars(stripped):
+    if _has_control_chars(url):
         raise ValueError("PostgreSQL URL contains invalid control characters")
+    stripped = url.strip()
+    if not stripped:
+        raise ValueError("PostgreSQL URL must be a non-empty string")
     try:
         parsed = urlsplit(stripped)
         port = parsed.port
     except ValueError:
         raise ValueError("Malformed PostgreSQL URL") from None
-    if parsed.fragment:
+    if parsed.fragment or "#" in stripped:
         raise ValueError("PostgreSQL URL must not include a fragment")
+    _, _, rest = stripped.partition("://")
+    authority = rest.split("/", 1)[0]
+    hostport = authority.rsplit("@", 1)[-1]
+    if hostport.endswith(":"):
+        raise ValueError("PostgreSQL URL port must be in 1..65535")
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("PostgreSQL URL port must be in 1..65535")
     if parsed.scheme not in ("postgres", "postgresql"):
         raise ValueError("PostgreSQL URL must use postgres:// or postgresql://")
-    database = unquote(parsed.path.lstrip("/"))
-    if not parsed.username or not parsed.hostname or not database:
-        raise ValueError("PostgreSQL URL must include user, host, and database")
-
+    user = unquote(parsed.username) if parsed.username is not None else ""
     raw_pw = unquote(parsed.password) if parsed.password is not None else None
+    host = parsed.hostname or ""
+    database = unquote(parsed.path.lstrip("/"))
+    if not user or not host or not database:
+        raise ValueError("PostgreSQL URL must include user, host, and database")
+    if (
+        _has_control_chars(user)
+        or (raw_pw is not None and _has_control_chars(raw_pw))
+        or _has_control_chars(host)
+        or _has_control_chars(unquote(host))
+        or _has_control_chars(database)
+    ):
+        raise ValueError("PostgreSQL URL contains invalid control characters")
+
     kwargs: dict[str, Any] = dict(
         [
-            ("user", unquote(parsed.username)),
+            ("user", user),
             ("password", raw_pw),
-            ("host", parsed.hostname),
+            ("host", host),
             ("database", database),
         ]
     )
@@ -101,6 +120,9 @@ def parse_asyncpg_dsn_kwargs(url: str) -> dict[str, Any]:
         kwargs["port"] = port
 
     params = parse_qs(parsed.query, keep_blank_values=True)
+    for key, vals in params.items():
+        if _has_control_chars(key) or any(_has_control_chars(v) for v in vals):
+            raise ValueError("PostgreSQL DSN query parameter contains invalid control characters")
     if set(params.keys()) - _ALLOWED_QUERY_KEYS:
         raise ValueError("Unsupported PostgreSQL DSN query parameter")
 

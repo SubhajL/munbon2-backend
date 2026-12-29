@@ -52,8 +52,11 @@ def _normalize_dist_name(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).lower()
 
 
+_HEADER_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9-]+\Z")
+
+
 def _reject_crlf(value: str, label: str) -> str:
-    if "\r" in value or "\n" in value or "\x00" in value:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
         raise ValueError(f"{label} must not contain control characters")
     return value
 
@@ -164,18 +167,22 @@ def _metadata_bytes(project: dict[str, Any]) -> bytes:
         f"Version: {version}",
     ]
     summary = project.get("description")
-    if isinstance(summary, str) and summary.strip():
-        lines.append(f"Summary: {_reject_crlf(summary.strip(), '[project].description')}")
+    if isinstance(summary, str):
+        _reject_crlf(summary, "[project].description")
+        if summary.strip():
+            lines.append(f"Summary: {summary.strip()}")
     requires_python = project.get("requires-python")
-    if isinstance(requires_python, str) and requires_python.strip():
-        lines.append(
-            f"Requires-Python: {_reject_crlf(requires_python.strip(), '[project].requires-python')}"
-        )
+    if isinstance(requires_python, str):
+        _reject_crlf(requires_python, "[project].requires-python")
+        if requires_python.strip():
+            lines.append(f"Requires-Python: {requires_python.strip()}")
     deps = project.get("dependencies", [])
     if isinstance(deps, list):
         for dep in deps:
-            if isinstance(dep, str) and dep.strip():
-                lines.append(f"Requires-Dist: {_reject_crlf(dep.strip(), 'dependency')}")
+            if isinstance(dep, str):
+                _reject_crlf(dep, "dependency")
+                if dep.strip():
+                    lines.append(f"Requires-Dist: {dep.strip()}")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -371,11 +378,53 @@ def _collect_package_files() -> dict[str, bytes]:
     return entries
 
 
+def _parse_strict_headers(raw: bytes, filename: str) -> list[tuple[str, str]]:
+    """Strict R4-M2 metadata header parser for prepared METADATA and WHEEL files."""
+    if b"\x00" in raw:
+        raise ValueError(f"Prepared metadata file contains NUL byte: {filename}")
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Prepared metadata file is not valid UTF-8: {filename}") from exc
+    if "\r" in decoded:
+        raise ValueError(f"Prepared metadata file contains CR/CRLF: {filename}")
+    if not decoded or decoded.startswith("\n"):
+        raise ValueError(
+            f"Prepared metadata file must not be empty or start with a blank line: {filename}"
+        )
+    if not decoded.endswith("\n"):
+        raise ValueError(f"Prepared metadata file must end with a newline: {filename}")
+    if "\n\n" in decoded:
+        raise ValueError(f"Prepared metadata file must not include a body section: {filename}")
+    header_block = decoded[:-1]
+    if not header_block or header_block.endswith("\n"):
+        raise ValueError(f"Prepared metadata file has invalid trailing newline: {filename}")
+
+    headers: list[tuple[str, str]] = []
+    for line in header_block.split("\n"):
+        if not line or not line.strip():
+            raise ValueError(
+                f"Empty or whitespace-only continuation line is not allowed in prepared {filename}"
+            )
+        if line[0].isspace():
+            raise ValueError(f"Header continuation line is not allowed in prepared {filename}")
+        if ":" not in line:
+            raise ValueError(f"Malformed header line in prepared {filename}")
+        key, val = line.split(":", 1)
+        if not key or not _HEADER_FIELD_NAME_RE.fullmatch(key):
+            raise ValueError(f"Invalid header field name in prepared {filename}")
+        _reject_crlf(val, f"prepared {filename} header value")
+        headers.append((key, val))
+    return headers
+
+
 def _resolve_dist_info_payloads(
     project: dict[str, Any], metadata_directory: str | None
 ) -> tuple[bytes, bytes]:
+    expected_meta = _metadata_bytes(project)
+    expected_wheel = _wheel_bytes()
     if metadata_directory is None:
-        return _metadata_bytes(project), _wheel_bytes()
+        return expected_meta, expected_wheel
     dist_info = _dist_info_dir(project)
     meta_base = Path(metadata_directory)
     if meta_base.is_symlink():
@@ -388,7 +437,10 @@ def _resolve_dist_info_payloads(
         raise FileNotFoundError(f"Prepared dist-info directory not found: {meta_dir}")
     resolved_meta_dir = meta_dir.resolve()
     payloads: list[bytes] = []
-    for filename in ("METADATA", "WHEEL"):
+    for filename, expected_bytes in (
+        ("METADATA", expected_meta),
+        ("WHEEL", expected_wheel),
+    ):
         entry_path = meta_dir / filename
         if entry_path.is_symlink():
             raise ValueError(
@@ -398,20 +450,10 @@ def _resolve_dist_info_payloads(
             raise FileNotFoundError(f"Prepared metadata file missing: {filename}")
         entry_path.resolve().relative_to(resolved_meta_dir)
         raw = entry_path.read_bytes()
-        decoded = raw.decode("utf-8")
-        if "\r" in decoded:
-            raise ValueError(f"Prepared metadata file contains CR/CRLF: {filename}")
-        header_block = decoded.split("\n\n", 1)[0]
+        parsed_headers = _parse_strict_headers(raw, filename)
         headers: dict[str, list[str]] = {}
-        for line in header_block.splitlines():
-            if not line.strip():
-                continue
-            if line[0].isspace():
-                raise ValueError(f"Header continuation line is not allowed in prepared {filename}")
-            if ":" not in line:
-                raise ValueError(f"Malformed header line in prepared {filename}")
-            k, v = line.split(":", 1)
-            headers.setdefault(k.strip().lower(), []).append(v.strip())
+        for k, v in parsed_headers:
+            headers.setdefault(k.lower(), []).append(v.strip())
         if filename == "METADATA":
             expected_name = str(project["name"])
             expected_ver = str(project["version"])
@@ -428,6 +470,10 @@ def _resolve_dist_info_payloads(
                 raise ValueError("Prepared WHEEL missing or invalid Root-Is-Purelib header")
             if headers.get("tag", []) != ["py3-none-any"]:
                 raise ValueError("Prepared WHEEL Tag header must equal ['py3-none-any']")
+        if raw != expected_bytes:
+            raise ValueError(
+                f"Prepared {filename} does not match canonical generated metadata"
+            )
         payloads.append(raw)
     return payloads[0], payloads[1]
 

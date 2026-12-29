@@ -19,7 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 from typing import Callable, Literal, Mapping
 
 from .demand_contract import content_hash
@@ -88,6 +90,112 @@ _SHA256_HEX = tuple("0123456789abcdef")
 class PredictionEngineError(ValueError):
     """The prediction engine descriptor is missing, malformed, or drifted."""
 
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _open_regular_file_bytes(file_path: Path) -> bytes:
+    """Safely read a regular non-symlink file without blocking on FIFOs/devices."""
+    pre = os.lstat(file_path)
+    if stat.S_ISLNK(pre.st_mode) or not stat.S_ISREG(pre.st_mode):
+        raise OSError("target is not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(file_path, flags)
+    try:
+        post = os.fstat(fd)
+        if not stat.S_ISREG(post.st_mode):
+            raise OSError("opened target is not a regular file")
+        if (post.st_dev, post.st_ino) != (pre.st_dev, pre.st_ino):
+            raise OSError("target changed during open")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _read_manifest_file_bytes(root: Path, file_path: Path) -> bytes:
+    """Read a manifest file below ``root``, rejecting any intermediate symlink component."""
+    resolved_root = Path(root).resolve()
+    try:
+        rel = file_path.relative_to(Path(root))
+    except ValueError:
+        try:
+            rel = file_path.relative_to(resolved_root)
+        except ValueError:
+            raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable") from None
+    parts = rel.parts
+    if not parts or ".." in parts:
+        raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable")
+
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    use_dir_fd = hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+    current = resolved_root
+    for part in parts[:-1]:
+        current = current / part
+        st = os.lstat(current)
+        if stat.S_ISLNK(st.st_mode):
+            raise PredictionEngineError("manifest_symlink", reason="manifest_symlink")
+        if not stat.S_ISDIR(st.st_mode):
+            raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable")
+    leaf = current / parts[-1]
+    leaf_st = os.lstat(leaf)
+    if stat.S_ISLNK(leaf_st.st_mode):
+        raise PredictionEngineError("manifest_symlink", reason="manifest_symlink")
+    if not stat.S_ISREG(leaf_st.st_mode):
+        raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable")
+
+    if not use_dir_fd:
+        leaf.resolve().relative_to(resolved_root)
+        return _open_regular_file_bytes(leaf)
+
+    # Traverse below trusted resolved_root with dir_fd + O_NOFOLLOW to defeat component races.
+    dir_fd = os.open(resolved_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        for part in parts[:-1]:
+            try:
+                next_fd = os.open(part, dir_flags, dir_fd=dir_fd)
+            except OSError as exc:
+                import errno
+
+                if exc.errno == errno.ELOOP:
+                    raise PredictionEngineError("manifest_symlink", reason="manifest_symlink") from None
+                raise
+            old_fd = dir_fd
+            dir_fd = next_fd
+            os.close(old_fd)
+        file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            file_fd = os.open(parts[-1], file_flags, dir_fd=dir_fd)
+        except OSError as exc:
+            import errno
+
+            if exc.errno == errno.ELOOP:
+                raise PredictionEngineError("manifest_symlink", reason="manifest_symlink") from None
+            raise
+        try:
+            post = os.fstat(file_fd)
+            if not stat.S_ISREG(post.st_mode):
+                raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable")
+            if (post.st_dev, post.st_ino) != (leaf_st.st_dev, leaf_st.st_ino):
+                raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable")
+            chunks: list[bytes] = []
+            while True:
+                chunk = os.read(file_fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(file_fd)
+    finally:
+        os.close(dir_fd)
+
 
 def _is_sha256_hex(value: object) -> bool:
     return (
@@ -123,20 +231,16 @@ def _fingerprint_manifest(
     path_resolver: Callable[[Path, str], Path],
 ) -> dict:
     """Shared deterministic manifest fingerprinter parameterized by layout mapper."""
-    resolved_root = Path(root).resolve()
     ordered: list[list[str]] = []
+    root_path = Path(root)
     for relative_path in PREDICTION_ENGINE_MANIFEST:
-        file_path = path_resolver(Path(root), relative_path)
+        file_path = path_resolver(root_path, relative_path)
         try:
-            if file_path.is_symlink():
-                raise PredictionEngineError("manifest_symlink")
-            resolved_file = file_path.resolve()
-            resolved_file.relative_to(resolved_root)
-            data = resolved_file.read_bytes()
+            data = _read_manifest_file_bytes(root_path, file_path)
         except PredictionEngineError:
             raise
         except (OSError, ValueError):
-            raise PredictionEngineError("manifest_unreadable") from None
+            raise PredictionEngineError("manifest_unreadable", reason="manifest_unreadable") from None
         ordered.append([relative_path, hashlib.sha256(data).hexdigest()])
     build_digest = hashlib.sha256(
         PREDICTION_ENGINE_MANIFEST_PREFIX + canonical_json_bytes(ordered)
@@ -189,14 +293,14 @@ def verify_prediction_engine_descriptor(
 ) -> DescriptorVerificationResult:
     """Load and verify a descriptor against live bytes for the active layout."""
     path = Path(descriptor_path)
-    if not path.exists():
+    try:
+        raw_bytes = _open_regular_file_bytes(path)
+    except FileNotFoundError:
         return DescriptorVerificationResult(
             status="missing",
             descriptor=None,
             reason="descriptor_missing",
         )
-    try:
-        raw_bytes = path.read_bytes()
     except OSError:
         return DescriptorVerificationResult(
             status="unreadable",
@@ -240,7 +344,11 @@ def verify_prediction_engine_descriptor(
         else:
             rebuilt = build_prediction_engine_descriptor(flow_data_root())
     except (PredictionEngineError, OSError) as exc:
-        reason = "manifest_symlink" if "manifest_symlink" in str(exc) else "manifest_unreadable"
+        reason = (
+            "manifest_symlink"
+            if isinstance(exc, PredictionEngineError) and exc.reason == "manifest_symlink"
+            else "manifest_unreadable"
+        )
         return DescriptorVerificationResult(
             status="unreadable",
             descriptor=None,
@@ -264,10 +372,13 @@ def validate_prediction_engine_descriptor(descriptor: Mapping) -> None:
     keys = set(descriptor)
     if keys != _DESCRIPTOR_KEYS:
         raise PredictionEngineError(
-            f"engine descriptor keys must be exactly {sorted(_DESCRIPTOR_KEYS)}, "
-            f"got {sorted(keys)}"
+            f"engine descriptor keys must be exactly {sorted(_DESCRIPTOR_KEYS)}"
         )
-    if descriptor["schema_version"] != PREDICTION_ENGINE_SCHEMA_VERSION:
+    schema_version = descriptor["schema_version"]
+    if (
+        type(schema_version) is not int
+        or schema_version != PREDICTION_ENGINE_SCHEMA_VERSION
+    ):
         raise PredictionEngineError(
             f"engine descriptor schema_version must be "
             f"{PREDICTION_ENGINE_SCHEMA_VERSION}"
@@ -276,10 +387,7 @@ def validate_prediction_engine_descriptor(descriptor: Mapping) -> None:
     if not isinstance(engine_id, str) or not engine_id.strip():
         raise PredictionEngineError("engine_id must be a non-blank string")
     semantic_contract_version = descriptor["semantic_contract_version"]
-    if (
-        isinstance(semantic_contract_version, bool)
-        or not isinstance(semantic_contract_version, int)
-    ):
+    if type(semantic_contract_version) is not int:
         raise PredictionEngineError("semantic_contract_version must be an int")
     if not _is_sha256_hex(descriptor["build_digest"]):
         raise PredictionEngineError("build_digest must be a 64-char sha256 hex")
@@ -299,7 +407,8 @@ def load_prediction_engine_descriptor(path: Path) -> dict:
     drifted all fail closed as PredictionEngineError."""
     file_path = Path(path)
     try:
-        raw = file_path.read_text(encoding="utf-8")
+        raw_bytes = _open_regular_file_bytes(file_path)
+        raw = raw_bytes.decode("utf-8")
     except UnicodeDecodeError:
         raise PredictionEngineError("engine descriptor is not valid UTF-8") from None
     except OSError:

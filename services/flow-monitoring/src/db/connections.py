@@ -97,6 +97,7 @@ class DatabaseManager:
     async def disconnect_all(self) -> None:
         """Disconnect from all databases independently (cancellation-safe)."""
         deferred_base_exc: Optional[BaseException] = None
+        had_error = False
         for name, client in (
             ("timescale", self.timescale),
             ("postgres", self.postgres),
@@ -105,12 +106,14 @@ class DatabaseManager:
             try:
                 await client.disconnect()
             except Exception as e:
+                had_error = True
                 logger.error(
                     "Error disconnecting from database",
                     store=name,
                     error_type=type(e).__name__,
                 )
             except BaseException as exc:
+                had_error = True
                 logger.error(
                     "Interrupted disconnecting from database",
                     store=name,
@@ -118,7 +121,10 @@ class DatabaseManager:
                 )
                 if deferred_base_exc is None:
                     deferred_base_exc = exc
-        logger.info("Disconnected from all databases")
+        if had_error:
+            logger.warning("Completed database disconnect loop with errors")
+        else:
+            logger.info("Disconnected from all databases")
         if deferred_base_exc is not None:
             raise deferred_base_exc
 
