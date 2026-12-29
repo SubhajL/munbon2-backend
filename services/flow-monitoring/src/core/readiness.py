@@ -110,25 +110,33 @@ def evaluate_commandability_approval(approval) -> str:
 
 
 def evaluate_prediction_engine(descriptor, service=None, *, verification=None) -> str:
-    """Verify prediction-engine descriptor shape, verification evidence, and service binding."""
-    if verification is not None:
-        v_status = getattr(verification, "status", None)
-        if v_status == "missing":
-            return "missing"
-        if v_status != "ok":
-            return "invalid"
-    if descriptor is None:
+    """Verify prediction-engine verification evidence, shape, and full 3-way binding."""
+    if verification is None:
+        return "missing" if descriptor is None else "invalid"
+    v_status = getattr(verification, "status", None)
+    if v_status == "missing":
         return "missing"
+    if v_status != "ok":
+        return "invalid"
+    verified_descriptor = getattr(verification, "descriptor", None)
+    if (
+        not isinstance(verified_descriptor, Mapping)
+        or not isinstance(descriptor, Mapping)
+        or service is None
+    ):
+        return "invalid"
+    bound = getattr(service, "prediction_engine_descriptor", None)
+    if not isinstance(bound, Mapping):
+        return "invalid"
     try:
+        validate_prediction_engine_descriptor(verified_descriptor)
         validate_prediction_engine_descriptor(descriptor)
+        validate_prediction_engine_descriptor(bound)
     except PredictionEngineError:
         return "invalid"
-    if service is not None:
-        bound = getattr(service, "prediction_engine_descriptor", None)
-        if not isinstance(bound, Mapping):
-            return "invalid"
-        if bound.get("content_hash") != descriptor["content_hash"]:
-            return "invalid"
+    verified_map = dict(verified_descriptor)
+    if verified_map != dict(descriptor) or verified_map != dict(bound):
+        return "invalid"
     return "ok"
 
 

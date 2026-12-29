@@ -3,7 +3,7 @@ Daily Demand Calculator Service
 Calculates daily water demands from ROS and AquaCrop, accumulating until control interval
 """
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from datetime import datetime, timedelta, date
 from enum import Enum
 import asyncio
@@ -41,9 +41,38 @@ def _parse_finite_number(value: Any) -> Optional[float]:
         return None
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return parsed if math.isfinite(parsed) else None
+
+
+def _safe_average_finite(a: float, b: float) -> float:
+    """Average two finite floats without overflow on max finite values or subnormal underflow."""
+    total = a + b
+    if math.isfinite(total):
+        return total / 2.0
+    return (a / 2.0) + (b / 2.0)
+
+
+_OPTIONAL_PERSISTED_NUMERIC_FIELDS = (
+    "ros_demand_m3",
+    "aquacrop_demand_m3",
+    "original_demand_m3",
+    "adjusted_demand_m3",
+    "water_level_m",
+    "adjustment_factor",
+    "area_rai",
+)
+
+
+def _validate_daily_demand_row(row: Mapping[str, Any]) -> None:
+    """Fail closed with static field-named ValueError on non-finite persisted demand values."""
+    if _parse_finite_number(row.get("combined_demand_m3")) is None:
+        raise ValueError("Invalid combined_demand_m3")
+    for field_name in _OPTIONAL_PERSISTED_NUMERIC_FIELDS:
+        raw_val = row.get(field_name)
+        if raw_val is not None and _parse_finite_number(raw_val) is None:
+            raise ValueError(f"Invalid {field_name}")
 
 
 def _is_demand_source_available(entry: Optional[Dict]) -> bool:
@@ -160,6 +189,10 @@ class DailyDemandCalculator:
                     aquacrop_status=aquacrop_demand.get("status"),
                 )
                 continue
+            selected_daily = _parse_finite_number(combined_demand.get("net_demand_m3"))
+            if selected_daily is None:
+                raise ValueError("Invalid combined_demand_m3")
+            combined_demand["net_demand_m3"] = selected_daily
 
             if (
                 combined_demand.get("source") in ("ros", "ros_only", "ros_maximum", "ros_default")
@@ -169,9 +202,15 @@ class DailyDemandCalculator:
                 adj_weekly = _parse_finite_number(ros_demand.get("adjustedNetDemandM3"))
                 orig_weekly = _parse_finite_number(ros_demand.get("netWaterDemandM3"))
                 if adj_weekly is not None and orig_weekly is not None:
-                    combined_demand["net_demand_m3"] = adj_weekly / 7
-                    combined_demand["original_demand_m3"] = orig_weekly / 7
-                    combined_demand["adjusted_demand_m3"] = adj_weekly / 7
+                    adj_daily = _parse_finite_number(adj_weekly / 7)
+                    orig_daily = _parse_finite_number(orig_weekly / 7)
+                else:
+                    adj_daily = None
+                    orig_daily = None
+                if adj_daily is not None and orig_daily is not None:
+                    combined_demand["net_demand_m3"] = adj_daily
+                    combined_demand["original_demand_m3"] = orig_daily
+                    combined_demand["adjusted_demand_m3"] = adj_daily
                     combined_demand["water_level_m"] = ros_demand.get("weeklyAvgWaterLevel")
                     combined_demand["adjustment_factor"] = ros_demand.get(
                         "waterLevelAdjustmentFactor", 1.0
@@ -195,7 +234,7 @@ class DailyDemandCalculator:
 
             awd_demand = await self._calculate_awd_demand(plot, combined_demand['net_demand_m3'], target_date)
 
-            daily_demands[plot_id] = {
+            row = {
                 "plot_id": plot_id,
                 "section_id": section_id,
                 "zone": plot.get("zone"),
@@ -219,6 +258,8 @@ class DailyDemandCalculator:
                 "awd_water_saved_m3": awd_demand.get('water_saved_m3', 0),
                 "awd_savings_percent": awd_demand.get('savings_percent', 0),
             }
+            _validate_daily_demand_row(row)
+            daily_demands[plot_id] = row
 
         if persist and daily_demands:
             await self._store_daily_demands(daily_demands)
@@ -396,50 +437,51 @@ class DailyDemandCalculator:
                 "status": "unavailable",
             }
 
+        ros_val = _parse_finite_number(ros_demand.get("net_demand_m3")) if ros_ok else None
+        aqua_val = _parse_finite_number(aquacrop_demand.get("net_demand_m3")) if aqua_ok else None
+
         if strategy == "aquacrop_priority":
-            if aqua_ok:
+            if aqua_ok and aqua_val is not None:
                 return {
                     **aquacrop_demand,
+                    "net_demand_m3": aqua_val,
                     "source": "aquacrop",
-                    "ros_backup": ros_demand.get("net_demand_m3"),
+                    "ros_backup": ros_val,
                 }
             return {
                 **ros_demand,
+                "net_demand_m3": ros_val,
                 "source": "ros",
                 "aquacrop_status": aquacrop_demand.get("status", "unavailable"),
             }
 
         elif strategy == "average":
-            if ros_ok and aqua_ok:
-                ros_val = float(ros_demand["net_demand_m3"])
-                aqua_val = float(aquacrop_demand["net_demand_m3"])
+            if ros_ok and aqua_ok and ros_val is not None and aqua_val is not None:
                 return {
-                    "net_demand_m3": (ros_val + aqua_val) / 2,
+                    "net_demand_m3": _safe_average_finite(ros_val, aqua_val),
                     "source": "combined_average",
                     "ros_demand_m3": ros_val,
                     "aquacrop_demand_m3": aqua_val,
                     "growth_stage": aquacrop_demand.get("growth_stage") or ros_demand.get("growth_stage"),
                     "stress_level": aquacrop_demand.get("stress_level") or ros_demand.get("stress_level"),
                 }
-            if ros_ok:
-                return {**ros_demand, "source": "ros_only"}
-            return {**aquacrop_demand, "source": "aquacrop_only"}
+            if ros_ok and ros_val is not None:
+                return {**ros_demand, "net_demand_m3": ros_val, "source": "ros_only"}
+            return {**aquacrop_demand, "net_demand_m3": aqua_val, "source": "aquacrop_only"}
 
         elif strategy == "maximum":
-            if ros_ok and aqua_ok:
-                ros_val = float(ros_demand["net_demand_m3"])
-                aqua_val = float(aquacrop_demand["net_demand_m3"])
+            if ros_ok and aqua_ok and ros_val is not None and aqua_val is not None:
                 if ros_val >= aqua_val:
-                    return {**ros_demand, "source": "ros_maximum"}
-                return {**aquacrop_demand, "source": "aquacrop_maximum"}
-            if ros_ok:
-                return {**ros_demand, "source": "ros_maximum"}
-            return {**aquacrop_demand, "source": "aquacrop_maximum"}
+                    return {**ros_demand, "net_demand_m3": ros_val, "source": "ros_maximum"}
+                return {**aquacrop_demand, "net_demand_m3": aqua_val, "source": "aquacrop_maximum"}
+            if ros_ok and ros_val is not None:
+                return {**ros_demand, "net_demand_m3": ros_val, "source": "ros_maximum"}
+            return {**aquacrop_demand, "net_demand_m3": aqua_val, "source": "aquacrop_maximum"}
 
         else:
-            if ros_ok:
-                return {**ros_demand, "source": "ros_default"}
-            return {**aquacrop_demand, "source": "aquacrop_fallback"}
+            if ros_ok and ros_val is not None:
+                return {**ros_demand, "net_demand_m3": ros_val, "source": "ros_default"}
+            return {**aquacrop_demand, "net_demand_m3": aqua_val, "source": "aquacrop_fallback"}
     
     async def _calculate_awd_demand(
         self, 
@@ -727,7 +769,9 @@ class DailyDemandCalculator:
         return mock_plots
     
     async def _store_daily_demands(self, demands: Dict[str, Dict]) -> None:
-        """Store calculated daily demands"""
+        """Store calculated daily demands after full-batch pre-connection validation."""
+        for demand in demands.values():
+            _validate_daily_demand_row(demand)
         try:
             async with self.db.get_connection() as conn:
                 # Prepare bulk insert

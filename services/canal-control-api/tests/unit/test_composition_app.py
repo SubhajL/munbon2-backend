@@ -669,9 +669,10 @@ async def test_t7_all_seven_in_process_s2s_hops_and_three_websockets():
     bff_rt = rt.bff_app.state.runtime
     bff_rt.db_manager._pg_pool = _FakeAsyncPool(rows_by_table=_all_migration_rows())
     bff_rt.db_manager._redis_client = _FakeRedisLeaf(ok=True)
+    # W2-S1g H2: bind Flow's runtime db_manager so real /api/v1/sensors/health returns 200 (not 503).
+    rt.flow_app.state.db_manager = rt.flow_app.state.runtime.db_manager
 
     # Prepend lightweight probe routes (keeping real auth on Flow endpoints) for leaf-free S2S hops.
-    # M4: do NOT fabricate nonexistent `/api/v1/flow/sensors`; BFF's path mismatch is deferred to W2-S1g.
     from fastapi import Depends
     from fastapi.routing import APIRoute
     from munbon_canal.flow.api.auth import require_flow_internal_auth
@@ -744,15 +745,32 @@ async def test_t7_all_seven_in_process_s2s_hops_and_three_websockets():
         )
         assert wr_resp["dataStatus"] == "no_publication"
 
-        # 4. bff -> flow (M4 + R2-L3: directly verify real Flow route table returns 404
-        # for `/api/v1/flow/sensors`, and FlowMonitoringClient maps it to None).
-        r_real_sensors_404 = await bff_rt.http_clients.flow_monitoring.get(
+        # 4. bff -> flow (W2-S1g S1f-M4: old path stays 404; real /api/v1/sensors/health returns 403/200)
+        r_old_sensors_404 = await bff_rt.http_clients.flow_monitoring.get(
             "http://flow.internal/api/v1/flow/sensors",
             headers={_FLOW_INTERNAL_HEADER: internal_hdr},
         )
-        assert r_real_sensors_404.status_code == 404
+        assert r_old_sensors_404.status_code == 404
+        r_sensors_noauth = await bff_rt.http_clients.flow_monitoring.get(
+            "http://flow.internal/api/v1/sensors/health"
+        )
+        assert r_sensors_noauth.status_code == 403
+        r_sensors_ok = await bff_rt.http_clients.flow_monitoring.get(
+            "http://flow.internal/api/v1/sensors/health",
+            headers={_FLOW_INTERNAL_HEADER: internal_hdr},
+        )
+        assert r_sensors_ok.status_code == 200
+        assert r_sensors_ok.headers.get("cache-control") == "no-store"
+        flow_metrics = rt.flow_app.state.runtime.metrics
+        before_count = flow_metrics.http_requests_total.labels(
+            method="GET", endpoint="/sensors/health", status="200"
+        )._value.get()
         sensors = await bff_rt.flow_monitoring_client.get_flow_sensors()
-        assert sensors is None
+        assert sensors == []
+        after_count = flow_metrics.http_requests_total.labels(
+            method="GET", endpoint="/sensors/health", status="200"
+        )._value.get()
+        assert after_count == before_count + 1
         r_real_flow_snap_noauth = await bff_rt.http_clients.flow_monitoring.post(
             "http://flow.internal/api/v1/control/model-snapshots"
         )
@@ -1004,6 +1022,54 @@ async def test_r1_scheduler_5xx_sanitizer_metrics_timeout_collision_t2_m8_lifecy
         status="ok", descriptor=desc_a, reason=None
     )
     assert mono_readiness._flow_t2_m8_engine_ok(probe_flow) is True
+
+    # W2-S1g R5: unmocked upstream check_flow_local_readiness & evaluate_prediction_engine enforce 3-way T2-M8 parity.
+    from munbon_canal.flow.core.model_release import EvidenceClass
+    from munbon_canal.flow.core.prediction_engine import descriptor_from_build_digest
+    from munbon_canal.flow.core.readiness import (
+        check_flow_local_readiness,
+        evaluate_prediction_engine,
+    )
+
+    valid_d = descriptor_from_build_digest("d" * 64)
+    other_d = descriptor_from_build_digest("e" * 64)
+    assert evaluate_prediction_engine(valid_d, _Svc(), verification=None) == "invalid"
+    assert (
+        evaluate_prediction_engine(
+            valid_d,
+            None,
+            verification=DescriptorVerificationResult(status="ok", descriptor=valid_d, reason=None),
+        )
+        == "invalid"
+    )
+    svc_valid = type("_SvcValid", (), {"prediction_engine_descriptor": dict(valid_d)})()
+    assert (
+        evaluate_prediction_engine(
+            valid_d,
+            svc_valid,
+            verification=DescriptorVerificationResult(status="ok", descriptor=other_d, reason=None),
+        )
+        == "invalid"
+    )
+    assert (
+        evaluate_prediction_engine(
+            valid_d,
+            svc_valid,
+            verification=DescriptorVerificationResult(status="ok", descriptor=dict(valid_d), reason=None),
+        )
+        == "ok"
+    )
+    unmocked_app = FastAPI()
+    unmocked_app.state.hydraulic_model_release = type(
+        "_Rel", (), {"commandable": False, "evidence_class": EvidenceClass.ENGINEERING_PRIOR}
+    )()
+    unmocked_app.state.commandability_approval = None
+    unmocked_app.state.control_prediction_service = svc_valid
+    unmocked_app.state.prediction_engine_descriptor = dict(valid_d)
+    unmocked_app.state.prediction_engine_verification = None
+    unmocked_res = await check_flow_local_readiness(unmocked_app, None, postgres_probe_timeout_seconds=0.1)
+    assert unmocked_res.ready is False
+    assert unmocked_res.checks["prediction_engine"] == "invalid"
 
     # F11: _run_bounded propagates CancelledError.
     async def _sleep_forever() -> tuple[bool, dict[str, str]]:

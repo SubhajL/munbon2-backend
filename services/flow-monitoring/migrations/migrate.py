@@ -99,11 +99,15 @@ _SUPPORTED_SSLMODES = frozenset(
 )
 
 
+def _has_ascii_control(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _single_query_param(params: dict[str, list[str]], key: str) -> str:
     values = params[key]
     if len(values) != 1 or not values[0]:
         raise MigrationError(
-            f"POSTGRES_URL query parameter {key!r} must be single-valued"
+            "POSTGRES_URL query parameter must be single-valued and non-empty"
         )
     return values[0]
 
@@ -111,25 +115,44 @@ def _single_query_param(params: dict[str, list[str]], key: str) -> str:
 def postgres_connection_kwargs(url: str) -> dict:
     import math
 
-    if not isinstance(url, str) or not url.strip():
+    if not isinstance(url, str):
         raise MigrationError("POSTGRES_URL must be a non-empty string")
-    stripped = url.strip()
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
+    if _has_ascii_control(url):
         raise MigrationError("POSTGRES_URL contains invalid control characters")
+    stripped = url.strip()
+    if not stripped:
+        raise MigrationError("POSTGRES_URL must be a non-empty string")
     try:
         parsed = urlsplit(stripped)
         port = parsed.port
     except ValueError:
         raise MigrationError("Malformed POSTGRES_URL") from None
-    if parsed.fragment:
+    if parsed.fragment or "#" in stripped:
         raise MigrationError("POSTGRES_URL must not include a fragment")
+    _, _, rest = stripped.partition("://")
+    authority = rest.split("/", 1)[0]
+    hostport = authority.rsplit("@", 1)[-1]
+    if hostport.endswith(":"):
+        raise MigrationError("POSTGRES_URL port must be in 1..65535")
+    if port is not None and not (1 <= port <= 65535):
+        raise MigrationError("POSTGRES_URL port must be in 1..65535")
     if parsed.scheme not in ("postgres", "postgresql"):
         raise MigrationError("POSTGRES_URL must use postgres:// or postgresql://")
     database = unquote(parsed.path.lstrip("/"))
     if not parsed.username or not parsed.hostname or not database:
         raise MigrationError("POSTGRES_URL must include user, host, and database")
+    decoded_user = unquote(parsed.username)
+    decoded_pw = unquote(parsed.password) if parsed.password is not None else None
+    if (
+        _has_ascii_control(decoded_user)
+        or (decoded_pw is not None and _has_ascii_control(decoded_pw))
+        or _has_ascii_control(parsed.hostname)
+        or _has_ascii_control(unquote(parsed.hostname))
+        or _has_ascii_control(database)
+    ):
+        raise MigrationError("POSTGRES_URL contains invalid control characters")
     result: dict = {
-        "user": unquote(parsed.username),
+        "user": decoded_user,
         "password": unquote(parsed.password) if parsed.password is not None else None,
         "host": parsed.hostname,
         "database": database,
@@ -138,6 +161,9 @@ def postgres_connection_kwargs(url: str) -> dict:
         result["port"] = port
 
     params = parse_qs(parsed.query, keep_blank_values=True)
+    for key, vals in params.items():
+        if _has_ascii_control(key) or any(_has_ascii_control(v) for v in vals):
+            raise MigrationError("POSTGRES_URL query parameter contains invalid control characters")
     if set(params.keys()) - _ALLOWED_QUERY_KEYS:
         raise MigrationError("Unsupported POSTGRES_URL query parameter")
 

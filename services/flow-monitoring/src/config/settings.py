@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Any, List, Mapping, Optional
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +13,10 @@ from ..core.resources import default_model_release_path
 
 _ALLOWED_ENVIRONMENTS = frozenset({"development", "staging", "production"})
 _ALLOWED_LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})
+
+
+def _has_ascii_control(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
 def _unwrap_secret(value: object) -> str:
@@ -24,6 +28,8 @@ def _unwrap_secret(value: object) -> str:
 
 
 def _validate_cors_origins_value(value: str) -> str:
+    if _has_ascii_control(value):
+        raise ValueError("cors_origins contains invalid control characters")
     origins = [item.strip() for item in value.split(",") if item.strip()]
     for origin in origins:
         if origin == "*" or origin.lower() == "null":
@@ -31,23 +37,46 @@ def _validate_cors_origins_value(value: str) -> str:
     return ",".join(origins)
 
 
+def _has_decoded_url_controls(parsed: Any) -> bool:
+    for part in (parsed.username, parsed.password, parsed.hostname, parsed.path):
+        if part is not None and _has_ascii_control(unquote(part)):
+            return True
+    for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+        if _has_ascii_control(k) or _has_ascii_control(v):
+            return True
+    return False
+
+
+def _has_empty_port(stripped_url: str) -> bool:
+    _, _, rest = stripped_url.partition("://")
+    authority = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    hostport = authority.rsplit("@", 1)[-1]
+    return hostport.endswith(":")
+
+
 def _validate_flow_redis_url(value: str) -> str:
-    if not value or not value.strip():
+    if not isinstance(value, str):
+        raise ValueError("redis_url must be non-empty")
+    if _has_ascii_control(value):
+        raise ValueError("redis_url contains invalid control characters")
+    if not value.strip():
         raise ValueError("redis_url must be non-empty")
     stripped = value.strip()
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
-        raise ValueError("redis_url contains invalid control characters")
     try:
         parsed = urlsplit(stripped)
-        _ = parsed.port
+        port = parsed.port
     except ValueError:
         raise ValueError("redis_url is malformed") from None
-    if parsed.fragment:
+    if parsed.fragment or "#" in stripped:
         raise ValueError("redis_url must not include a fragment")
+    if _has_empty_port(stripped) or (port is not None and not (1 <= port <= 65535)):
+        raise ValueError("redis_url port must be in 1..65535")
     if parsed.scheme not in ("redis", "rediss"):
         raise ValueError("redis_url must use redis:// or rediss://")
     if not parsed.hostname:
         raise ValueError("redis_url must include a host")
+    if _has_decoded_url_controls(parsed):
+        raise ValueError("redis_url contains invalid control characters")
 
     raw_path = parsed.path.lstrip("/")
     path_db: Optional[int] = None
@@ -73,14 +102,29 @@ def _validate_flow_redis_url(value: str) -> str:
 
 
 def _validate_pg_url_value(value: str, label: str) -> str:
-    if not value or not value.strip():
+    if not isinstance(value, str):
         raise ValueError(f"{label} must be non-empty")
-    parsed = urlsplit(value.strip())
+    if _has_ascii_control(value):
+        raise ValueError(f"{label} contains invalid control characters")
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError(f"{label} must be non-empty")
+    try:
+        parsed = urlsplit(stripped)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(f"{label} is malformed") from None
+    if parsed.fragment or "#" in stripped:
+        raise ValueError(f"{label} must not include a fragment")
+    if _has_empty_port(stripped) or (port is not None and not (1 <= port <= 65535)):
+        raise ValueError(f"{label} port must be in 1..65535")
     if parsed.scheme not in ("postgres", "postgresql"):
         raise ValueError(f"{label} must use postgres:// or postgresql://")
     if not parsed.hostname or not parsed.path.lstrip("/"):
         raise ValueError(f"{label} must include host and database")
-    return value.strip()
+    if _has_decoded_url_controls(parsed):
+        raise ValueError(f"{label} contains invalid control characters")
+    return stripped
 
 
 def _sanitize_validation_error(exc: ValidationError) -> str:
@@ -116,6 +160,8 @@ class _MonolithFlowConfig(BaseModel):
     @field_validator("service_name")
     @classmethod
     def _val_service_name(cls, value: str) -> str:
+        if _has_ascii_control(value):
+            raise ValueError("service_name contains invalid control characters")
         stripped = value.strip()
         if not stripped:
             raise ValueError("service_name must be non-empty")
@@ -124,6 +170,8 @@ class _MonolithFlowConfig(BaseModel):
     @field_validator("environment")
     @classmethod
     def _val_environment(cls, value: str) -> str:
+        if _has_ascii_control(value):
+            raise ValueError("environment contains invalid control characters")
         lowered = value.strip().lower()
         if lowered not in _ALLOWED_ENVIRONMENTS:
             raise ValueError("environment must be development, staging, or production")
@@ -132,6 +180,8 @@ class _MonolithFlowConfig(BaseModel):
     @field_validator("log_level")
     @classmethod
     def _val_log_level(cls, value: str) -> str:
+        if _has_ascii_control(value):
+            raise ValueError("log_level contains invalid control characters")
         upper = value.strip().upper()
         if upper not in _ALLOWED_LOG_LEVELS:
             raise ValueError("log_level is unsupported")
@@ -160,7 +210,8 @@ class _MonolithFlowConfig(BaseModel):
     @field_validator("flow_monitoring_internal_auth")
     @classmethod
     def _val_internal_auth(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value().strip():
+        raw = value.get_secret_value()
+        if _has_ascii_control(raw) or not raw.strip():
             raise ValueError("flow_monitoring_internal_auth must be non-blank")
         return value
 
@@ -169,6 +220,8 @@ class _MonolithFlowConfig(BaseModel):
     def _val_approval_path(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
             return None
+        if _has_ascii_control(value):
+            raise ValueError("commandability_approval_path contains invalid control characters")
         stripped = value.strip()
         return stripped or None
 
@@ -240,7 +293,22 @@ class Settings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
         protected_namespaces=("settings_",),
+        hide_input_in_errors=True,
     )
+
+    @field_validator("postgres_url", "timescale_url")
+    @classmethod
+    def _validate_standalone_pg_url(cls, value: str) -> str:
+        if _has_ascii_control(value):
+            raise ValueError("PostgreSQL URL contains invalid control characters")
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def _validate_standalone_redis_url(cls, value: str) -> str:
+        if _has_ascii_control(value):
+            raise ValueError("redis_url contains invalid control characters")
+        return value
 
     @field_validator("flow_monitoring_internal_auth", mode="before")
     @classmethod
@@ -248,8 +316,13 @@ class Settings(BaseSettings):
         if value is None:
             return None
         if isinstance(value, SecretStr):
-            return value if value.get_secret_value().strip() else None
+            raw = value.get_secret_value()
+            if _has_ascii_control(raw):
+                raise ValueError("flow_monitoring_internal_auth contains invalid control characters")
+            return value if raw.strip() else None
         if isinstance(value, str):
+            if _has_ascii_control(value):
+                raise ValueError("flow_monitoring_internal_auth contains invalid control characters")
             stripped = value.strip()
             return stripped or None
         return value

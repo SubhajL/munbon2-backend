@@ -138,11 +138,23 @@ class FlowMonitoringClient:
 
     async def get_flow_sensors(self) -> Optional[List[Dict]]:
         try:
-            response = await self._get("/api/v1/flow/sensors")
+            response = await self._get("/api/v1/sensors/health")
             response.raise_for_status()
-            return response.json().get("sensors", [])
-        except httpx.HTTPError as e:
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, RecursionError) as e:
             self.logger.error(
                 "Failed to get flow sensors", error_type=type(e).__name__
             )
             return None
+        if not isinstance(payload, dict) or payload.get("success") is not True:
+            self.logger.error(
+                "Failed to get flow sensors", error_type="InvalidEnvelope"
+            )
+            return None
+        data = payload.get("data")
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            self.logger.error(
+                "Failed to get flow sensors", error_type="InvalidPayloadData"
+            )
+            return None
+        return data

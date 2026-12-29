@@ -865,10 +865,11 @@ async def test_s2s_flow_internal_headers_and_no_mock_tokens(monkeypatch):
 
         def json(self):
             return {
+                "success": True,
+                "data": [{"sensor_id": "s-1"}],
                 "gates": {},
                 "levels": {},
                 "sections": [],
-                "sensors": [],
                 "feasible": True,
             }
 
@@ -900,7 +901,9 @@ async def test_s2s_flow_internal_headers_and_no_mock_tokens(monkeypatch):
     )
     fm_client = FlowMonitoringClient()
     await fm_client.get_current_flow("sec-1")
-    await fm_client.get_flow_sensors()
+    sensors = await fm_client.get_flow_sensors()
+    assert sensors == [{"sensor_id": "s-1"}]
+    assert any(u.endswith("/api/v1/sensors/health") for _, u, _ in captured_headers)
 
     ic = IntegrationClient()
     assert "gis" in ic.base_urls

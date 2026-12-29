@@ -210,29 +210,49 @@ def test_s1c01_backend_rejects_unknown_keys_symlinks_and_unexpected_migrations(
     (dist_out / "METADATA").unlink()
 
     # Invalid prepared METADATA header rejected even if expected values appear in body (T1#12)
+    fresh_meta_dir = tmp_path / "fresh_prep"
+    fresh_meta_dir.mkdir()
+    fresh_dist = fresh_meta_dir / backend.prepare_metadata_for_build_wheel(str(fresh_meta_dir))
+    canon_meta = (fresh_dist / "METADATA").read_bytes()
+    canon_wheel = (fresh_dist / "WHEEL").read_bytes()
+
+    # Positive control: unchanged prepared metadata passes both build_wheel & build_editable
+    ok_whl = tmp_path / "ok_prep_whl"
+    ok_ed = tmp_path / "ok_prep_ed"
+    backend.build_wheel(str(ok_whl), metadata_directory=str(fresh_meta_dir))
+    backend.build_editable(str(ok_ed), metadata_directory=str(fresh_meta_dir))
+
     (dist_out / "METADATA").write_text(
         "Metadata-Version: 2.1\nName: wrong-pkg\nVersion: 9.9.9\n\n"
         "Name: munbon-canal-bff\nVersion: 0.1.0\n",
         encoding="utf-8",
     )
-    (dist_out / "WHEEL").write_text(
-        "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="Metadata-Version|mismatch"):
+    (dist_out / "WHEEL").write_bytes(canon_wheel)
+    with pytest.raises(ValueError, match="body|Metadata-Version|mismatch"):
         backend.build_wheel(str(tmp_path / "out_bad_meta"), metadata_directory=str(meta_out))
 
-    # Empty prepared WHEEL rejected (T1#12)
+    # Header-only Name mismatch (no body) still emits field-specific diagnostic on wheel & editable.
     (dist_out / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: munbon-canal-bff\nVersion: 0.1.0\n",
+        "Metadata-Version: 2.1\nName: wrong-pkg\nVersion: 9.9.9\n",
         encoding="utf-8",
     )
-    (dist_out / "WHEEL").write_text("", encoding="utf-8")
+    (dist_out / "WHEEL").write_bytes(canon_wheel)
+    for hook_name in ("build_wheel", "build_editable"):
+        with pytest.raises(ValueError, match="Name header mismatch"):
+            getattr(backend, hook_name)(
+                str(tmp_path / f"out_name_mismatch_{hook_name}"),
+                metadata_directory=str(meta_out),
+            )
+
+    # Empty prepared WHEEL rejected (T1#12)
+    (dist_out / "METADATA").write_bytes(canon_meta)
+    (dist_out / "WHEEL").write_bytes(b"")
     with pytest.raises(ValueError, match="WHEEL"):
         backend.build_wheel(str(tmp_path / "out_empty_wheel"), metadata_directory=str(meta_out))
 
     # Bogus Metadata-Version, case-variant duplicate name, continuation, extra Tag rejected (R4 T1#12)
-    good_wheel = "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    good_wheel = canon_wheel.decode("utf-8")
+    good_meta = canon_meta.decode("utf-8")
     for label, meta_txt, wheel_txt, pat in (
         (
             "bogus_mv",
@@ -254,15 +274,109 @@ def test_s1c01_backend_rejects_unknown_keys_symlinks_and_unexpected_migrations(
         ),
         (
             "extra_tag",
-            "Metadata-Version: 2.1\nName: munbon-canal-bff\nVersion: 0.1.0\n",
+            good_meta,
             good_wheel + "Tag: cp311-cp311-linux_x86_64\n",
             "Tag",
+        ),
+        # W2-S1g S1c-R4-M2 mutations:
+        ("leading_blank_meta", "\n" + good_meta, good_wheel, "blank|empty|METADATA"),
+        ("leading_blank_wheel", good_meta, "\n" + good_wheel, "blank|empty|WHEEL"),
+        (
+            "ws_only_cont_meta",
+            "Metadata-Version: 2.1\n   \nName: munbon-canal-bff\nVersion: 0.1.0\n",
+            good_wheel,
+            "continuation|whitespace|blank|METADATA",
+        ),
+        (
+            "ws_only_cont_tab",
+            "Metadata-Version: 2.1\n\t\nName: munbon-canal-bff\nVersion: 0.1.0\n",
+            good_wheel,
+            "continuation|whitespace|blank|METADATA",
+        ),
+        (
+            "ws_before_colon_meta",
+            good_meta.replace("Name:", "Name :"),
+            good_wheel,
+            "header|field name|Name|METADATA",
+        ),
+        (
+            "ws_before_colon_wheel",
+            good_meta,
+            good_wheel.replace("Tag:", "Tag :"),
+            "header|field name|Tag|WHEEL",
+        ),
+        ("missing_final_lf_meta", good_meta.rstrip("\n"), good_wheel, "newline|METADATA"),
+        ("missing_final_lf_wheel", good_meta, good_wheel.rstrip("\n"), "newline|WHEEL"),
+        ("body_after_valid_meta", good_meta + "\nBody\n", good_wheel, "body|METADATA"),
+        ("body_after_valid_wheel", good_meta, good_wheel + "\nBody\n", "body|WHEEL"),
+        (
+            "casing_only_meta",
+            good_meta.replace("Name:", "name:"),
+            good_wheel,
+            "canonical|match|METADATA",
+        ),
+        (
+            "changed_generator_wheel",
+            good_meta,
+            good_wheel.replace("munbon-pep517-backend", "other-generator"),
+            "canonical|match|WHEEL",
         ),
     ):
         (dist_out / "METADATA").write_text(meta_txt, encoding="utf-8")
         (dist_out / "WHEEL").write_text(wheel_txt, encoding="utf-8")
-        with pytest.raises(ValueError, match=pat):
-            backend.build_wheel(str(tmp_path / f"out_{label}"), metadata_directory=str(meta_out))
+        for hook_name in ("build_wheel", "build_editable"):
+            with pytest.raises(ValueError, match=pat):
+                getattr(backend, hook_name)(
+                    str(tmp_path / f"out_{label}_{hook_name}"),
+                    metadata_directory=str(meta_out),
+                )
+
+    # Binary/encoding/CR/value-control/canary-header-name checks on both build hooks
+    hdr_canary = "HDR_CANARY_443322"
+    raw_bad_cases = (
+        ("nul_meta", good_meta.encode("utf-8") + b"\x00", canon_wheel, "NUL"),
+        ("utf8_meta", b"\xff\xfe", canon_wheel, "UTF-8"),
+        ("crlf_meta", good_meta.replace("\n", "\r\n").encode("utf-8"), canon_wheel, "CR/CRLF"),
+        ("ctrl_val_meta", good_meta.replace("0.1.0", "0.1.0\tbad").encode("utf-8"), canon_wheel, "control"),
+        ("bad_hdr_canary", (f"Bad {hdr_canary}: x\n" + good_meta).encode("utf-8"), canon_wheel, "Invalid header field name"),
+    )
+    for label, meta_b, wheel_b, pat in raw_bad_cases:
+        (dist_out / "METADATA").write_bytes(meta_b)
+        (dist_out / "WHEEL").write_bytes(wheel_b)
+        for hook_name in ("build_wheel", "build_editable"):
+            with pytest.raises(ValueError, match=pat) as h_exc:
+                getattr(backend, hook_name)(
+                    str(tmp_path / f"out_{label}_{hook_name}"),
+                    metadata_directory=str(meta_out),
+                )
+            assert hdr_canary not in str(h_exc.value)
+
+    # _metadata_bytes rejects tab/newline-only control chars BEFORE .strip()
+    for bad_desc in ("\t", "\n", "ok\r\n"):
+        with pytest.raises(ValueError, match="control"):
+            backend._metadata_bytes(
+                {
+                    "name": "munbon-canal-bff",
+                    "version": "0.1.0",
+                    "description": bad_desc,
+                }
+            )
+    with pytest.raises(ValueError, match="control"):
+        backend._metadata_bytes(
+            {
+                "name": "munbon-canal-bff",
+                "version": "0.1.0",
+                "requires-python": "\t>=3.11",
+            }
+        )
+    with pytest.raises(ValueError, match="control"):
+        backend._metadata_bytes(
+            {
+                "name": "munbon-canal-bff",
+                "version": "0.1.0",
+                "dependencies": ["httpx>=0.25.1\n"],
+            }
+        )
 
     # Unknown packaging key rejected
     (fake_pkg / "pyproject.toml").write_text(

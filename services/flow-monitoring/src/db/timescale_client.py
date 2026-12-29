@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime
+import re
 from typing import Any, Dict, List, Optional
 import asyncpg
 import structlog
@@ -23,6 +24,20 @@ _NON_MISSING_EXTENSION_TYPES = (
 )
 
 
+_TIMESCALE_CONTROL_FILE_RE = re.compile(
+    r"^could not open extension control file\s+['\"]?(?:[^'\"\\/\n]*[/\\])*timescaledb\.control['\"]?:\s*(?:no such file or directory|no such file|does not exist|cannot find the file specified)\.?\Z",
+    re.IGNORECASE,
+)
+_TIMESCALE_EXT_ABSENT_RE = re.compile(
+    r"^(?:extension\s+['\"]?timescaledb['\"]?\s+(?:is\s+)?(?:not available|not installed|does not exist)|timescaledb\s+extension\s+(?:is\s+)?(?:not available|not installed|does not exist))\.?\Z",
+    re.IGNORECASE,
+)
+_TIMESCALE_EXT_UNDEF_RE = re.compile(
+    r"^(?:extension\s+['\"]?timescaledb['\"]?\s+(?:is\s+)?(?:not available|does not exist)|timescaledb\s+extension\s+(?:is\s+)?(?:not available|does not exist))\.?\Z",
+    re.IGNORECASE,
+)
+
+
 def _is_missing_timescale_extension_error(exc: Exception, *, operation: str) -> bool:
     """Narrow standalone compatibility check for missing TimescaleDB extension/function.
 
@@ -33,14 +48,25 @@ def _is_missing_timescale_extension_error(exc: Exception, *, operation: str) -> 
     msg = str(exc).lower()
     if any(bad in msg for bad in ("permission denied", "timeout", "connection")):
         return False
+    lines = [ln.strip() for ln in msg.splitlines() if ln.strip()]
+    primary = re.sub(r"^error:\s*", "", lines[0]) if lines else ""
     if operation == "create_extension":
-        if isinstance(exc, (asyncpg.UndefinedFileError, asyncpg.FeatureNotSupportedError)):
-            return "timescaledb" in msg or "extension" in msg
+        if isinstance(exc, asyncpg.UndefinedFileError):
+            return bool(
+                _TIMESCALE_CONTROL_FILE_RE.fullmatch(primary)
+                or _TIMESCALE_EXT_UNDEF_RE.fullmatch(primary)
+            )
+        if isinstance(exc, asyncpg.FeatureNotSupportedError):
+            return bool(
+                _TIMESCALE_CONTROL_FILE_RE.fullmatch(primary)
+                or _TIMESCALE_EXT_ABSENT_RE.fullmatch(primary)
+            )
         if isinstance(exc, asyncpg.PostgresError):
             return False
         if type(exc) is Exception:
-            return ("timescaledb" in msg or "extension" in msg) and (
-                "not available" in msg or "does not exist" in msg
+            return bool(
+                _TIMESCALE_CONTROL_FILE_RE.fullmatch(primary)
+                or _TIMESCALE_EXT_ABSENT_RE.fullmatch(primary)
             )
         return False
     if operation == "create_hypertable":

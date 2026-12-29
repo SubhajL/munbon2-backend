@@ -28,18 +28,18 @@
 
 | ID | Origin | Target | Surface (`path:line`) | Item | Status |
 |---|---|---|---|---|---|
-| `S1a-R2-M1` | `W2-S1a` | `W2-S1f` | `services/canal-control-api/src/canal_control_api/settings.py` | Reject control-only explicit Redis override (e.g., `"\t"`, `"\r\n"`) before `.strip()` | `CLOSED (W2-S1f local commit)` |
-| `S1e-R3-L1-sa` | `W2-S1e` | `W2-S1f` | `services/canal-control-api/src/canal_control_api/settings.py` | Lossless SQLAlchemy 2.0.23 `make_url` round-trip encoding (`username`/`password` quoted, `database` unquoted) | `CLOSED (W2-S1f local commit)` |
-| `S1f-CLAUDE` | `W2-S1e` | `W2-S1f` | `services/canal-control-api/CLAUDE.md` | Document `W2-S1f` composition contract, offline 6-package install order, and known deferrals | `CLOSED (W2-S1f local commit)` |
-| `S1f-M4` | `W2-S1f` | `W2-S1g` | `services/bff-water-planning/src/clients/flow_monitoring_client.py:139-148` | Requests `GET /api/v1/flow/sensors`, whereas `flow-monitoring` mounts `/api/v1/sensors` (404 silently mapped to `None`) | `OPEN` |
-| `S1c-R4-M1` | `W2-S1c` | `W2-S1g` | `services/bff-water-planning/src/services/daily_demand_calculator.py:42-46,169-170,417,223-224` | Catch `OverflowError` in `_parse_finite_number`, overflow-safe averaging, validate finite combined demand before persistence | `OPEN` |
-| `S1c-R4-M2` | `W2-S1c` | `W2-S1g` | `services/bff-water-planning/_build/pep517_backend.py:404-414` | Reject whitespace-only continuation lines, whitespace before `:` in header names, and leading blank lines in prepared metadata | `OPEN` |
-| `S1d-T2-M1` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/db/timescale_client.py` | Narrow `FeatureNotSupportedError`/generic `"extension"` matching in standalone `strict_timescale=False` mode | `MITIGATED (monolith uses strict_timescale=True)` |
-| `S1d-T2-M8` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/core/prediction_engine.py` / `readiness.py` | Require non-`None` `verification` evidence and full 3-way descriptor equality inside upstream `evaluate_prediction_engine` | `MITIGATED (W2-S1f root /ready guard)` |
-| `S1d-T2-M9` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/core/prediction_engine.py` | Wrap `path.exists()` in `verify_prediction_engine_descriptor`, reject existing non-regular/FIFO descriptors before reading, avoid substring check on `manifest_symlink` | `OPEN` |
-| `S1d-T2-L1` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/{db/dsn,config/settings,config/__init__}.py`, `migrations/migrate.py`, `runtime.py`, `db/connections.py`, `core/readiness.py` | Pre-strip ASCII control checks (`T2-L1`/`T2-M10`), `__getattr__("settings")` import-order cleanup (`T2-L2`), and Tier 1 R2 minor LOWs (`migrate.py:106`, `runtime.py:107`, `prediction_engine.py:243`, `connections.py:121`, `readiness.py:127-131`) | `OPEN` |
-| `S1e-R3-M1` | `W2-S1e` | `W2-S1g` | `services/scheduler/src/core/config.py` | Reject blank/valueless query tails (`?dsn=`, `?sslmode=`, `?&`, `?#frag`) and `#`/`\`/`@`/invalid bracketed IPv6 in standalone `_validate_scheduler_database_url` | `MITIGATED (W2-S1f validate_monolith_postgres_dsn)` |
-| `S1e-R3-L1-tests` | `W2-S1e` | `W2-S1g` | `services/scheduler/tests/` | Add `_env_file=None` + malformed-JSON env test in `test_r3_standalone_settings_hide_input_in_errors` and explicit depth-16/DAG copy-isolation assertions | `OPEN` |
+| `S1a-R2-M1` | `W2-S1a` | `W2-S1f` | `services/canal-control-api/src/canal_control_api/settings.py` | Reject control-only explicit Redis override (e.g., `"\t"`, `"\r\n"`) before `.strip()` | `CLOSED (W2-S1f / PR #262)` |
+| `S1e-R3-L1-sa` | `W2-S1e` | `W2-S1f` | `services/canal-control-api/src/canal_control_api/settings.py` | Lossless SQLAlchemy 2.0.23 `make_url` round-trip encoding (`username`/`password` quoted, `database` unquoted) | `CLOSED (W2-S1f / PR #262)` |
+| `S1f-CLAUDE` | `W2-S1e` | `W2-S1f` | `services/canal-control-api/CLAUDE.md` | Document `W2-S1f` composition contract, offline 6-package install order, and known deferrals | `CLOSED (W2-S1f / PR #262)` |
+| `S1f-M4` | `W2-S1f` | `W2-S1g` | `services/bff-water-planning/src/clients/flow_monitoring_client.py:139-148` | Requests `GET /api/v1/flow/sensors`, whereas `flow-monitoring` mounts `/api/v1/sensors` (404 silently mapped to `None`) | `CLOSED (W2-S1g local commit)` |
+| `S1c-R4-M1` | `W2-S1c` | `W2-S1g` | `services/bff-water-planning/src/services/daily_demand_calculator.py:42-46,169-170,417,223-224` | Catch `OverflowError` in `_parse_finite_number`, overflow-safe averaging, validate finite combined demand before persistence | `CLOSED (W2-S1g local commit)` |
+| `S1c-R4-M2` | `W2-S1c` | `W2-S1g` | `services/bff-water-planning/_build/pep517_backend.py:404-414` | Reject whitespace-only continuation lines, whitespace before `:` in header names, and leading blank lines in prepared metadata | `CLOSED (W2-S1g local commit)` |
+| `S1d-T2-M1` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/db/timescale_client.py` | Narrow `FeatureNotSupportedError`/generic `"extension"` matching in standalone `strict_timescale=False` mode | `CLOSED (W2-S1g local commit)` |
+| `S1d-T2-M8` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/core/prediction_engine.py` / `readiness.py` | Require non-`None` `verification` evidence and full 3-way descriptor equality inside upstream `evaluate_prediction_engine` | `CLOSED (W2-S1g local commit)` |
+| `S1d-T2-M9` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/core/prediction_engine.py` | Wrap `path.exists()` in `verify_prediction_engine_descriptor`, reject existing non-regular/FIFO descriptors before reading, avoid substring check on `manifest_symlink` | `CLOSED (W2-S1g local commit)` |
+| `S1d-T2-L1` | `W2-S1d` | `W2-S1g` | `services/flow-monitoring/src/{db/dsn,config/settings,config/__init__}.py`, `migrations/migrate.py`, `runtime.py`, `db/connections.py`, `core/readiness.py` | Pre-strip ASCII control checks (`T2-L1`/`T2-M10`), `__getattr__("settings")` import-order cleanup (`T2-L2`), and Tier 1 R2 minor LOWs (`migrate.py:106`, `runtime.py:107`, `prediction_engine.py:243`, `connections.py:121`, `readiness.py:127-131`) | `CLOSED (W2-S1g local commit)` |
+| `S1e-R3-M1` | `W2-S1e` | `W2-S1g` | `services/scheduler/src/core/config.py` | Reject blank/valueless query tails (`?dsn=`, `?sslmode=`, `?&`, `?#frag`) and `#`/`\`/`@`/invalid bracketed IPv6 in standalone `_validate_scheduler_database_url` | `CLOSED (W2-S1g local commit)` |
+| `S1e-R3-L1-tests` | `W2-S1e` | `W2-S1g` | `services/scheduler/tests/` | Add `_env_file=None` + malformed-JSON env test in `test_r3_standalone_settings_hide_input_in_errors` and explicit depth-16/DAG copy-isolation assertions | `CLOSED (W2-S1g local commit)` |
 | `S1e-B20` | `W2-S1e` | `W2-S2` / dedicated PR | `services/scheduler/src/` (12 files: `control_flow_client.py`, `ros_gis_requirements_client.py`, `scada_{execution,readback,validation}_client.py`, `control_plan_repository.py`, `core/{control_plan_lifecycle,activation_freeze,authority_grant,device_capabilities}.py`, `api/v1/endpoints/control_plans.py`, unmounted `api/{demands,field_ops,schedule}.py`) | Pre-existing B-20 error-sanitization backlog (`detail=str(error)` and upstream/persistence error strings) | `MITIGATED (W2-S1f _SchedulerErrorSanitizerMiddleware)` |
 | `S1e-RUFF` | `W2-S1e` | `W2-S2` / dedicated PR | `services/scheduler/src/services/demand_aggregator.py` | 4 pre-existing ruff warnings (`F401`/`F841`) | `OPEN` |
 | `S1f-GCE` | `W2-S1a` / `W2-S1f` | `W2-S2` | GCE Linux x86-64 (`e2-medium` 4 GB / `e2-standard-2` 8 GB) | Certify Linux x86-64 wheels (incl. `ortools==9.7.2996` + `protobuf==7.37.1`), actual RSS & pool ceilings (`<= 24` / `<= 44`), and `asyncpg` `sslmode=verify-ca`/`verify-full` root CA bundle | `OPEN` |
@@ -359,4 +359,76 @@ Zero edits to sibling domain packages (`ros-gis-integration`, `bff-water-plannin
 ### Worktree & Temp Artifact Custody
 - Temporary venv `/private/tmp/w2-s1f-canal-venv` removed; `0` OrbStack `w2-s1f-*` containers remain.
 - Clean committed linked worktree `/private/tmp/munbon2-backend-w2-s1f` (`feat/w2-s1f-canal-monolith-composition`) retained for owner review.
+- Dirty primary checkout `/Users/subhajlimanond/dev/munbon2-backend`, `.codex/coding-log.current`, and unrelated worktrees untouched.
+
+---
+
+## Slice `W2-S1g` Execution Record — **LOCAL COMMIT READY (NO PUSH/PR/MERGE)**
+
+- **DREP:** `munbon2-backend-3B-W2-S1g-20261229-r1` (approved by project owner on 2026-12-29, including disposable local OrbStack live stack verification).
+- **Base Commit (`origin/main`):** `80202d4697c2cee62cbfe0d9aecd2c27bacb4872` (PR `#262`, `W2-S1f`).
+- **Worktree & Branch:** `/private/tmp/munbon2-backend-w2-s1g` on `feat/w2-s1g-sibling-hardening-and-closure` (clean linked worktree). Dirty primary checkout `/Users/subhajlimanond/dev/munbon2-backend` (`dab16304768fa9fd1e9ff8fea461886b6ea1488f`) and `.codex/coding-log.current` untouched.
+- **Ledger Closure:** Flipped the 3 `Target == W2-S1f` rows to `CLOSED (W2-S1f / PR #262)` and all 9 `Target == W2-S1g` rows (`S1f-M4`, `S1c-R4-M1`, `S1c-R4-M2`, `S1d-T2-M1`, `S1d-T2-M8`, `S1d-T2-M9`, `S1d-T2-L1`, `S1e-R3-M1`, `S1e-R3-L1-tests`) to `CLOSED (W2-S1g local commit)`. The 4 `W2-S2` rows (`S1e-B20`, `S1e-RUFF`, `S1f-GCE`, `S1f-METRICS`) remain unchanged.
+- **Scope (22 tracked files; zero untracked; zero Do-Not-Touch edits):**
+  - `services/bff-water-planning/{_build/pep517_backend.py,src/clients/flow_monitoring_client.py,src/services/daily_demand_calculator.py,tests/unit/test_bff_security_and_pool_hygiene.py,tests/unit/test_w2_s1c_domain_boundary.py}`
+  - `services/canal-control-api/{CLAUDE.md,tests/unit/test_bff_qualified_package.py,tests/unit/test_composition_app.py,tests/unit/test_scheduler_qualified_package.py}`
+  - `services/flow-monitoring/{migrations/migrate.py,src/config/__init__.py,src/config/settings.py,src/core/prediction_engine.py,src/core/readiness.py,src/db/connections.py,src/db/dsn.py,src/db/timescale_client.py,src/runtime.py,tests/unit/test_w2_s1d_domain_boundary.py}`
+  - `services/scheduler/{src/core/config.py,tests/unit/test_w2_s1e_domain_boundary.py}`
+  - `coding-logs/2026-12-27-08-30-00 Coding Log (phase-3b-w2-canal-monolith).md`
+
+### Planning Provenance (`g2-agy-planning`)
+- **Primary Planner (Draft A & Synthesis):** `Gemini Neon (High)`.
+- **Independent Second Planner (Draft B — true cross-family):** OpenAI `gpt-6.3-astra` (`high`) via isolated read-only `codex exec` (ChatGPT subscription auth; `EXIT_CODE=0`, `7m46s`, `138` JSONL events, `0` errors; prompt SHA-256 `4ce52b49edbe6b8b5bff1b669f7134040c05a239ae2d727d70b34786f2479fe5`; coverage `PARTIAL`; `22/22` findings accepted).
+
+### Summary of Hardening & Closure Changes
+1. **`S1f-M4`:** Aligned `FlowMonitoringClient.get_flow_sensors()` from `/api/v1/flow/sensors` to Flow's existing protected `GET /api/v1/sensors/health`, enforced strict `APIResponse` dict-list validation (`success is True`, `list` of `dict`), handled `RecursionError` alongside `httpx.HTTPError`/`ValueError` returning `None` with static error-type logging, updated `T7` and `services/canal-control-api/CLAUDE.md:46`.
+2. **`S1c-R4-M1`:** Caught `OverflowError` in `_parse_finite_number`, implemented overflow/subnormal-safe averaging, normalized selected numeric values to `float`, validated completed daily-demand rows before returning (`persist=True` and `persist=False`), and validated the full batch before opening a DB connection in `_store_daily_demands`.
+3. **`S1c-R4-M2`:** Added pre-strip ASCII control checks in `_metadata_bytes`, strict header parsing (`_HEADER_FIELD_NAME_RE = r"^[A-Za-z0-9-]+\Z"`, static invalid-field-name error omitting raw header names, field-specific diagnostics), and exact canonical byte parity across `build_wheel` and `build_editable`.
+4. **`S1d-T2-M1`:** Narrowed standalone `TimescaleClient` `create_extension` suppression to full-line `.fullmatch(primary)` patterns matching only missing `timescaledb.control` (explicit missing-file reason) or missing `timescaledb` extension diagnostics; monolith `strict_timescale=True` unchanged.
+5. **`S1d-T2-M8`:** Enforced strict `type(...) is int` version checks, static key-mismatch error, mandatory non-`None` `verification` evidence and `service`, full 3-way validated mapping equality in upstream `evaluate_prediction_engine`, and independent `dict(...)` copies via `_copy_descriptor_mapping` across `FlowRuntime` verification (including non-dict `Mapping`s like `UserDict`), publication, and `ControlPredictionService` construction.
+6. **`S1d-T2-M9`:** Added `PredictionEngineError.reason`, `_open_regular_file_bytes` (`lstat`, `S_ISLNK`/`S_ISREG`, `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`, `fstat`, `(st_dev, st_ino)` parity, `finally` fd close), `_read_manifest_file_bytes` (`dir_fd` + `O_NOFOLLOW` traversal below trusted root with safe `old_fd` close ordering), and structured `exc.reason == "manifest_symlink"` checks.
+7. **`S1d-T2-L1` (`T2-L1`/`T2-M10`/`T2-L2`/R2 LOWs):** Hardened Flow `dsn.py`, `migrate.py` (static query-key error; shifted pre-existing scanner baseline line without byte change), `config/settings.py` (pre-strip and decoded URL control checks, empty-port rejection, `hide_input_in_errors=True`, standalone Redis DB 0 preserved), `config/__init__.py` (removed dead `__getattr__` and `Any`), `runtime.py` (removed dead code, wrapped escaping descriptor containment errors), and `db/connections.py` (error/cancellation-aware `disconnect_all` logging).
+8. **`S1e-R3-M1`:** Tightened `_validate_scheduler_database_url` against ambiguous `raw_path` (`@`/`/`), blank/valueless query tails, invalid bracketed IPv6, raw authority/host defects, decoded credential ASCII controls, and `urlsplit` vs SQLAlchemy `make_url` field mismatches across both standalone and monolith construction paths (preserving shifted pre-existing scanner baseline lines without byte change).
+9. **`S1e-R3-L1-tests`:** Added `_env_file=None`, `_seed_valid(mp)` (clearing `DATABASE_URL`, `DATABASE_CONNECT_ARGS`, `CORS_ORIGINS`, `ALLOWED_ORIGINS`), separated `SettingsError` vs `ValidationError` coverage with field `loc` and canary-absent `str`/`repr`/tb/`__cause__` assertions, plus depth-16/17 (scalar leaf) and shared dict/list DAG copy-isolation tests in both standalone Scheduler and qualified Canal suites.
+
+### Final Verification Matrix (R3 Bytes · Diff SHA-256 `e9df09eab4bf815ab9f1c29b1b8322ad03dd9e3c80d5238561d17a886040ab5e`)
+| Gate | Command / Scope | Result |
+|---|---|---|
+| BFF unit (3×) | `services/bff-water-planning/tests/unit` (Py 3.11.12) | PASS: `380 passed` × 3 (`5.09s`, `5.67s`, `5.79s`) |
+| Flow unit (3×) | `services/flow-monitoring/tests/unit --cov-fail-under=90` (Py 3.11.12) | PASS: `1423 passed` × 3, `93.09%` cov (`187.92s`, `177.85s`, `178.79s`) |
+| Scheduler unit+api (3×) | `services/scheduler/tests/{unit,api,test_suite_discovery.py}` (Py 3.11.12) | PASS: `1098 passed` × 3 (`81.57s`, `37.27s`, `47.11s`) |
+| Canal unit (3×) | `services/canal-control-api/tests/unit` (Py 3.11.12, offline 6-pkg venv) | PASS: `57 passed` × 3 (`34.45s`, `26.59s`, `27.24s`) |
+| Descriptor determinism | `services/flow-monitoring/scripts/build_prediction_engine_descriptor.py --check` | PASS (exit `0`; `12/12` manifest files untouched) |
+| OrbStack live stack (owner-authorized) | `test_monolith_live_stack.py` + live BFF→Flow `/ready`, `/flow/api/v1/sensors/health` (403/200/`no-store`), old `/flow/api/v1/flow/sensors` (404), `get_flow_sensors() == []` | PASS (`1 passed` + `LIVE_W2_S1G_R3_PROBE_OK`; `CONTAINERS_REMAINING=0`) |
+| `ruff --no-cache` | All 6 R2→R3 files (and earlier R1 checks on authored lines) | PASS (0 errors on authored lines; 3 pre-existing warnings in untouched lines of `daily_demand_calculator.py`) |
+| `mypy --strict` | `pep517_backend.py`, `dsn.py`, `config/__init__.py` (R2 run; unchanged in R3) | PASS (`3/3` clean) |
+| `git diff --check HEAD` | Full working tree | PASS (exit `0`) |
+| `infra/pm2` (R1 run; unchanged) | `npm ci --silent && npm run lint && npm run verify` | PASS (`10 suites / 99 tests`) |
+| `tests/security` (R1 run; unchanged) | Host Py 3.13 full security suite | PASS (`1461 passed in 385.81s`) |
+| Secret scanner delta (R3) | `scan_tracked_secrets._classify_blob` across 21 changed files vs `HEAD` | PASS (`OLD_BLOCKED=3`, `CUR_BLOCKED=3`, `NEW_BLOCKED=0`) |
+| Post-commit gates | `ci_gate.py diff`, `scan_tracked_secrets.py --mode range`, `protected-baseline.sha256`, `tests/planning` | Executed immediately after commit (recorded in final delivery summary) |
+
+### `g2-agy-qcheck` Review Provenance & Dispositions (True Cross-Family Achieved)
+- **Round 1 (`w2-s1g-r1.diff`, SHA-256 `b5e1106ce385bebc4f3b88e2afcd0b5aca41b2a02e2c83413efd82620886718e`, prompt SHA-256 `0e2fe170c8657466e788a4c17065e7fc514be16ed2893ef998e20e9449e5290c`):**
+  - Tier 1 (`g2-agy-check`, `research` `pro`, `a2092443-ed44-46b8-89a8-48f99a4b8aef`, `COMPLETE`): **`LAND`** (`0C, 0H, 5M, 3L`).
+  - Tier 2 (True cross-family OpenAI `gpt-6.3-astra`, `high`, read-only `codex exec`, ChatGPT auth, `EXIT_CODE=0`, `3m31s`, `85` JSONL events, `COMPLETE`): **`BLOCK — H1`** (`0C, 1H, 5M, 4L`).
+  - Remediated all R1 findings in one batch pass (`r1-to-r2.diff`, `1,328` lines, SHA-256 `5984d192eae0a0e19ebcae0c2b22cddf1a9f35d5ffeed2e5ecd016261283c5a1`).
+- **Round 2 (`r1-to-r2.diff`, `w2-s1g-r2.diff` SHA-256 `65a723d19ceafb52982deec8ccd130c74be09e791eb7a3edee187ff9428f9476`, prompt SHA-256 `3dd93ed8597931cff5c31734e4ed697774e5fcc9cc668434e38bcb711e9c85dc`):**
+  - Tier 1 (`research` `pro`, `d579ddfd-b825-4f20-8e55-becc53d0103c`, `COMPLETE`): **`BLOCK — R2-NEW-H1`** (two synthetic Redis URL test strings matched `credential-url`; `T2-M3`/`T2-L4` `PARTIAL`).
+  - Tier 2 (Cross-family `gpt-6.3-astra`, `high`, `2026-12-29T10:28:57Z`→`10:33:47Z`, `EXIT_CODE=0`, `4m50s`, `117` JSONL events, `COMPLETE`): **`BLOCK — R2-H1`** (same two `credential-url` test lines; `13` R1 `FIXED`, `5` R1 `PARTIAL`, `0` R1 `UNFIXED` → `M1`, `M2`, `M3`, `R2-L1`).
+  - **Escalated via `enter_plan_mode` (no auto-loop past R2).** Approved one surgical R2→R3 remediation batch (`r2-to-r3.diff`, `482` lines, SHA-256 `09949d13df85b26d93c2b060023524f88b20a08010ae39ec5eed4564f9272e50`) and one narrow R3 confirmation (matching `W2-S1f` precedent).
+- **Round 3 (narrow confirmation scoped to `r2-to-r3.diff`, `w2-s1g-r3.diff` SHA-256 `e9df09eab4bf815ab9f1c29b1b8322ad03dd9e3c80d5238561d17a886040ab5e`, prompt SHA-256 `c6edd1f84366c0a76b1ad0a1ddc0fffdc732f266e914824e2a1313c82ab53604`):**
+  - Tier 1 (`research` `pro`, `a887a46d-982e-4f79-aa52-bbc454836a13`, `COMPLETE`): **`LAND`** (`0C, 0H, 0M`, `6/6` R2 items `FIXED`, `NEW_BLOCKED=0`; optional LOW note on balanced quotes in `timescale_client.py:28`).
+  - Tier 2 (Cross-family `gpt-6.3-astra`, `high`, `2026-12-29T10:37:43Z`→`10:40:36Z`, `EXIT_CODE=0`, `2m54s`, `80` JSONL events, `COMPLETE`): **`LAND`** (`0C, 0H, 0M, 0L`, `6/6` R2 items `FIXED`, `OLD_BLOCKED == CUR_BLOCKED == 3`, `NEW_BLOCKED=0`, `54/54` protected baseline, `12/12` manifest, `59/59` Track C1).
+- **Assurance Note:** Cross-family OpenAI `gpt-6.3-astra` at `high` (ChatGPT subscription auth) satisfied Tier 2 across R1/R2/R3 (`high` is not equivalent to `xhigh`).
+
+### Explicit `NOT EXECUTED` & Residual Disclosures
+- **NOT EXECUTED:** Per-service env-gated DB integration suites under `services/{bff-water-planning,flow-monitoring,scheduler}/tests/integration/*` (outside the composed OrbStack `test_monolith_live_stack.py` + live BFF→Flow probe) and GCE Linux x86-64 memory/pool/TLS/`ortools` certification (`S1f-GCE`, `W2-S2`).
+- **Pre-existing non-goals preserved:** `SensorService.get_sensor_health` placeholder still returns `[]` (no live sensor inventory implemented); `daily_demand_calculator.py` AWD arithmetic, spatial sum overflow, and swallowed DB write errors remain outside `S1c-R4-M1`.
+- **Optional non-blocking follow-up noted in R3 Tier 1:** `_TIMESCALE_CONTROL_FILE_RE` in `services/flow-monitoring/src/db/timescale_client.py:28` accepts mismatched optional quotes around `timescaledb.control` (does not admit another extension or non-missing reason).
+- **Hosted GitHub Actions note:** Prior PRs `#261`/`#262` hit an account billing lock (`steps: 0`); local verification + `ci_gate.py diff` + `3×` unit suites remain the primary gate evidence.
+
+### Worktree & Temp Artifact Custody
+- Temporary venvs `/private/tmp/w2-s1g-{bff,flow,scheduler,canal}-venv` removed after commit verification; `0` OrbStack `w2-s1g-*` containers remain.
+- Clean committed linked worktree `/private/tmp/munbon2-backend-w2-s1g` (`feat/w2-s1g-sibling-hardening-and-closure`) retained for owner review (NO push, NO PR, NO merge).
 - Dirty primary checkout `/Users/subhajlimanond/dev/munbon2-backend`, `.codex/coding-log.current`, and unrelated worktrees untouched.

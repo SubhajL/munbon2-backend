@@ -615,12 +615,29 @@ def test_t11_pm2_worker_import_and_readiness_dual_layout():
 
 
 def test_r3_standalone_settings_hide_input_in_errors(monkeypatch):
-    """R2-H1: standalone Settings validation errors must never expose rejected credentials."""
+    """R2-H1 + S1e-R3-L1-tests: standalone Settings errors hide rejected secrets."""
     import json
     import traceback
 
     from pydantic import ValidationError
+    from pydantic_settings.sources import SettingsError
     from src.core.config import Settings
+
+    def _seed_valid(mp):
+        for alias in ("DATABASE_URL", "DATABASE_CONNECT_ARGS", "CORS_ORIGINS", "ALLOWED_ORIGINS"):
+            mp.delenv(alias, raising=False)
+        mp.setenv("POSTGRES_URL", "postgresql://ci-dummy@127.0.0.1:59999/ci_unused")
+        mp.setenv("REDIS_URL", "redis://127.0.0.1:6379/4")
+        mp.setenv("ROS_SERVICE_URL", "http://ros.test")
+        mp.setenv("GIS_SERVICE_URL", "http://gis.test")
+        mp.setenv("FLOW_MONITORING_URL", "http://flow.test")
+        mp.setenv("ROS_GIS_URL", "http://ros-gis.test")
+        mp.setenv("WEATHER_SERVICE_URL", "http://weather.test")
+        mp.setenv("AUTH_SERVICE_URL", "http://auth.test")
+        mp.setenv("JWT_SECRET_KEY", secrets.token_urlsafe(36))
+        mp.setenv("JWT_ISSUER", "munbon-auth-test")
+        mp.setenv("JWT_AUDIENCE", "munbon-scheduler-test")
+        mp.setenv("JWT_CLAIM_POLICY_MODE", "strict")
 
     canary = "STANDALONE_CRED_CANARY_445566"
     cred_dsn = "postgresql://" + "u:" + canary + "@127.0.0.1:5432/db"
@@ -630,25 +647,239 @@ def test_r3_standalone_settings_hide_input_in_errors(monkeypatch):
         {"nested": {"bad": f"x\n{canary}"}},
     ]
     for payload in bad_payloads:
-        with pytest.raises(ValidationError) as exc_info:
-            Settings(database_connect_args=payload)
-        tb = "".join(
+        with monkeypatch.context() as mp:
+            _seed_valid(mp)
+            assert Settings(_env_file=None).database_connect_args == {}
+            with pytest.raises(ValidationError) as exc_info:
+                Settings(_env_file=None, database_connect_args=payload)
+            tb = "".join(
+                traceback.format_exception(
+                    type(exc_info.value), exc_info.value, exc_info.value.__traceback__
+                )
+            )
+            assert any(
+                err.get("loc") == ("database_connect_args",)
+                for err in exc_info.value.errors(include_input=False)
+            )
+            assert canary not in str(exc_info.value)
+            assert canary not in repr(exc_info.value)
+            assert canary not in tb
+            if exc_info.value.__cause__ is not None:
+                assert canary not in str(exc_info.value.__cause__)
+                assert canary not in repr(exc_info.value.__cause__)
+
+    # Valid JSON env with forbidden connect args -> ValidationError (canary hidden)
+    with monkeypatch.context() as mp:
+        _seed_valid(mp)
+        assert Settings(_env_file=None).database_connect_args == {}
+        mp.setenv("DATABASE_CONNECT_ARGS", json.dumps({"dsn": cred_dsn}))
+        with pytest.raises(ValidationError) as env_exc:
+            Settings(_env_file=None)
+        env_tb = "".join(
             traceback.format_exception(
-                type(exc_info.value), exc_info.value, exc_info.value.__traceback__
+                type(env_exc.value), env_exc.value, env_exc.value.__traceback__
             )
         )
-        assert canary not in str(exc_info.value)
-        assert canary not in repr(exc_info.value)
-        assert canary not in tb
-
-    monkeypatch.setenv("DATABASE_CONNECT_ARGS", json.dumps({"dsn": cred_dsn}))
-    with pytest.raises(ValidationError) as env_exc:
-        Settings()
-    env_tb = "".join(
-        traceback.format_exception(
-            type(env_exc.value), env_exc.value, env_exc.value.__traceback__
+        assert any(
+            err.get("loc") == ("database_connect_args",)
+            for err in env_exc.value.errors(include_input=False)
         )
+        assert canary not in str(env_exc.value)
+        assert canary not in repr(env_exc.value)
+        assert canary not in env_tb
+        if env_exc.value.__cause__ is not None:
+            assert canary not in str(env_exc.value.__cause__)
+            assert canary not in repr(env_exc.value.__cause__)
+
+    # Malformed JSON in DATABASE_CONNECT_ARGS env -> SettingsError (source decode, canary hidden)
+    with monkeypatch.context() as mp:
+        _seed_valid(mp)
+        assert Settings(_env_file=None).database_connect_args == {}
+        mp.setenv("DATABASE_CONNECT_ARGS", '{"dsn": "' + canary)
+        with pytest.raises(SettingsError) as json_exc:
+            Settings(_env_file=None)
+        json_tb = "".join(
+            traceback.format_exception(
+                type(json_exc.value), json_exc.value, json_exc.value.__traceback__
+            )
+        )
+        assert "database_connect_args" in str(json_exc.value)
+        assert canary not in str(json_exc.value)
+        assert canary not in repr(json_exc.value)
+        assert canary not in json_tb
+        if json_exc.value.__cause__ is not None:
+            assert canary not in str(json_exc.value.__cause__)
+            assert canary not in repr(json_exc.value.__cause__)
+
+    # Malformed JSON-shaped CORS_ORIGINS env -> ValidationError (canary hidden)
+    with monkeypatch.context() as mp:
+        _seed_valid(mp)
+        assert Settings(_env_file=None).cors_origins == []
+        mp.setenv("CORS_ORIGINS", '["https://' + canary + '.example')
+        with pytest.raises(ValidationError) as cors_exc:
+            Settings(_env_file=None)
+        cors_tb = "".join(
+            traceback.format_exception(
+                type(cors_exc.value), cors_exc.value, cors_exc.value.__traceback__
+            )
+        )
+        assert any(
+            err.get("loc") == ("cors_origins",)
+            for err in cors_exc.value.errors(include_input=False)
+        )
+        assert canary not in str(cors_exc.value)
+        assert canary not in repr(cors_exc.value)
+        assert canary not in cors_tb
+        if cors_exc.value.__cause__ is not None:
+            assert canary not in str(cors_exc.value.__cause__)
+            assert canary not in repr(cors_exc.value.__cause__)
+
+
+def test_w2_s1g_scheduler_database_url_both_paths_and_connect_arg_dag_isolation(monkeypatch):
+    from pydantic import ValidationError
+    from src.core.config import Settings, _validate_scheduler_database_url
+
+    canary = "SCHED_URL_CANARY_918273"
+    base_pg = "".join(("postgresql", "://", "u", ":", canary, "@", "127.0.0.1:5432/munbon"))
+    bad_urls = (
+        base_pg + "?dsn=evil",
+        base_pg + "?sslmode=require",
+        base_pg + "?&",
+        base_pg + "?#frag",
+        base_pg + "#frag",
+        "".join(("postgresql", "://", "u", ":", canary, "@", "bad#host:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", canary, "@", "bad\\host:5432/munbon")),
+        "".join(("postgresql", "://", "a@b", ":", canary, "@", "127.0.0.1:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", canary, "@", "[not-ip]:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", canary, "@", "[::1::2]:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", canary, "@", "[::1]extra:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", canary, "@", "[::1]:/munbon")),
+        "".join(("postgresql", "://", "u", ":", canary, "@", "127.0.0.1:0/munbon")),
+        # W2-S1g QCHECK R1 H1: ambiguous path containing '@' makes urlsplit & SQLAlchemy disagree!
+        "".join(("postgresql", "://", "primary.test:5432/db@secondary.test:5433/other")),
+        "".join(("postgresql", "://", "u", ":", "p%0aw", "@", "127.0.0.1:5432/munbon")),
+        "".join(("postgresql", "://", "u%0a", ":", "pw", "@", "127.0.0.1:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", "p%00w", "@", "127.0.0.1:5432/munbon")),
+        "".join(("postgresql", "://", "u", ":", "p%7fw", "@", "127.0.0.1:5432/munbon")),
     )
-    assert canary not in str(env_exc.value)
-    assert canary not in repr(env_exc.value)
-    assert canary not in env_tb
+    common_kwargs = dict(
+        redis_url="redis://127.0.0.1:6379/4",
+        ros_service_url="http://ros.test",
+        gis_service_url="http://gis.test",
+        flow_monitoring_url="http://flow.test",
+        ros_gis_url="http://ros-gis.test",
+        weather_service_url="http://weather.test",
+        auth_service_url="http://auth.test",
+        jwt_secret_key=secrets.token_urlsafe(36),
+        jwt_issuer="munbon-auth-test",
+        jwt_audience="munbon-scheduler-test",
+        jwt_claim_policy_mode="strict",
+    )
+    for bad in bad_urls:
+        with pytest.raises(ValueError) as h_exc:
+            _validate_scheduler_database_url(bad)
+        assert canary not in str(h_exc.value)
+        assert canary not in repr(h_exc.value)
+
+        with monkeypatch.context() as mp:
+            mp.delenv("POSTGRES_URL", raising=False)
+            mp.delenv("DATABASE_URL", raising=False)
+            with pytest.raises(ValidationError) as s_exc:
+                Settings(_env_file=None, database_url=bad, **common_kwargs)
+            assert canary not in str(s_exc.value)
+            assert canary not in repr(s_exc.value)
+
+            mp.setenv("POSTGRES_URL", bad)
+            with pytest.raises(ValidationError) as env_exc:
+                Settings(_env_file=None, **common_kwargs)
+            assert canary not in str(env_exc.value)
+            assert canary not in repr(env_exc.value)
+
+    # Valid IPv6 hosts and uppercase hostname pass helper AND standalone Settings.
+    with monkeypatch.context() as mp:
+        mp.delenv("POSTGRES_URL", raising=False)
+        mp.delenv("DATABASE_URL", raising=False)
+        for ok_url in (
+            "".join(("postgresql", "://", "u", ":", "pw", "@", "[::1]:5432/munbon")),
+            "".join(("postgresql", "://", "u", ":", "pw", "@", "[::1]/munbon")),
+            "".join(("postgresql", "://", "u", ":", "pw", "@", "LOCALHOST:5432/munbon")),
+        ):
+            normalized = _validate_scheduler_database_url(ok_url)
+            assert normalized.startswith("postgresql+asyncpg://")
+            s_ok = Settings(_env_file=None, database_url=ok_url, **common_kwargs)
+            assert s_ok.database_url.startswith("postgresql+asyncpg://")
+
+    # Baseline-green characterization: depth-16 (scalar leaf) accepted, depth-17 rejected.
+    depth16: object = "leaf"
+    for _ in range(16):
+        depth16 = {"d": depth16}
+    depth17 = {"d": depth16}
+    s_d16 = Settings(
+        _env_file=None,
+        database_url="postgresql+asyncpg://ci-dummy@127.0.0.1:59999/ci_unused",
+        database_connect_args={"nested": depth16},
+        redis_url="redis://127.0.0.1:6379/4",
+        ros_service_url="http://ros.test",
+        gis_service_url="http://gis.test",
+        flow_monitoring_url="http://flow.test",
+        ros_gis_url="http://ros-gis.test",
+        weather_service_url="http://weather.test",
+        auth_service_url="http://auth.test",
+        jwt_secret_key=secrets.token_urlsafe(36),
+        jwt_issuer="munbon-auth-test",
+        jwt_audience="munbon-scheduler-test",
+        jwt_claim_policy_mode="strict",
+    )
+    assert isinstance(s_d16.database_connect_args["nested"], dict)
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            database_url="postgresql+asyncpg://ci-dummy@127.0.0.1:59999/ci_unused",
+            database_connect_args={"nested": depth17},
+            redis_url="redis://127.0.0.1:6379/4",
+            ros_service_url="http://ros.test",
+            gis_service_url="http://gis.test",
+            flow_monitoring_url="http://flow.test",
+            ros_gis_url="http://ros-gis.test",
+            weather_service_url="http://weather.test",
+            auth_service_url="http://auth.test",
+            jwt_secret_key=secrets.token_urlsafe(36),
+            jwt_issuer="munbon-auth-test",
+            jwt_audience="munbon-scheduler-test",
+            jwt_claim_policy_mode="strict",
+        )
+
+    # Baseline-green characterization: shared dict/list DAG branches are copied independently.
+    shared_dict = {"k": "orig"}
+    shared_list = ["a", "b"]
+    s_dag = Settings(
+        _env_file=None,
+        database_url="postgresql+asyncpg://ci-dummy@127.0.0.1:59999/ci_unused",
+        database_connect_args={
+            "d1": shared_dict,
+            "d2": shared_dict,
+            "l1": shared_list,
+            "l2": shared_list,
+        },
+        redis_url="redis://127.0.0.1:6379/4",
+        ros_service_url="http://ros.test",
+        gis_service_url="http://gis.test",
+        flow_monitoring_url="http://flow.test",
+        ros_gis_url="http://ros-gis.test",
+        weather_service_url="http://weather.test",
+        auth_service_url="http://auth.test",
+        jwt_secret_key=secrets.token_urlsafe(36),
+        jwt_issuer="munbon-auth-test",
+        jwt_audience="munbon-scheduler-test",
+        jwt_claim_policy_mode="strict",
+    )
+    shared_dict["k"] = "src-mut"
+    shared_list.append("src-mut")
+    assert s_dag.database_connect_args["d1"]["k"] == "orig"
+    assert s_dag.database_connect_args["d2"]["k"] == "orig"
+    assert s_dag.database_connect_args["l1"] == ["a", "b"]
+    assert s_dag.database_connect_args["l2"] == ["a", "b"]
+    s_dag.database_connect_args["d1"]["k"] = "b1-mut"
+    s_dag.database_connect_args["l1"].append("b1-mut")
+    assert s_dag.database_connect_args["d2"]["k"] == "orig"
+    assert s_dag.database_connect_args["l2"] == ["a", "b"]

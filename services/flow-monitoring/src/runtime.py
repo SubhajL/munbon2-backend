@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from typing import Any, Callable, Optional
 
@@ -46,6 +47,10 @@ from .services.gate_registry import GateRegistry
 from .services.hydraulic_service import HydraulicService
 
 logger = structlog.get_logger()
+
+
+def _copy_descriptor_mapping(value: Any) -> Any:
+    return dict(value) if isinstance(value, Mapping) else value
 
 LEGACY_GATES_DISABLED_REASON = (
     "legacy gates API disabled by default (PROGRAM_REVIEW_2026-07-09 "
@@ -100,11 +105,17 @@ class FlowRuntime:
     def _verify_descriptor(self) -> tuple[Any, Optional[DescriptorVerificationResult]]:
         data_root = flow_data_root()
         if self.settings.prediction_engine_descriptor_path:
-            descriptor_path = resolve_configured_data_path(
-                self.settings.prediction_engine_descriptor_path, must_exist=False
-            )
+            try:
+                descriptor_path = resolve_configured_data_path(
+                    self.settings.prediction_engine_descriptor_path, must_exist=False
+                )
+            except ValueError:
+                return None, DescriptorVerificationResult(
+                    status="unreadable",
+                    descriptor=None,
+                    reason="descriptor_containment_failed",
+                )
         else:
-            descriptor_path = data_root / "data" / "prediction-engine" / "prediction-engine-v1.json"
             try:
                 descriptor_path = resolve_configured_data_path(
                     "data/prediction-engine/prediction-engine-v1.json", must_exist=False
@@ -117,17 +128,16 @@ class FlowRuntime:
                 )
 
         if self._descriptor_loader is not None:
-            descriptor = self._descriptor_loader(str(descriptor_path), str(data_root))
-            verification = (
-                DescriptorVerificationResult(status="ok", descriptor=descriptor, reason=None)
-                if descriptor is not None
-                else DescriptorVerificationResult(
-                    status="unreadable",
-                    descriptor=None,
-                    reason="descriptor_unavailable",
+            raw_descriptor = self._descriptor_loader(str(descriptor_path), str(data_root))
+            if isinstance(raw_descriptor, Mapping):
+                return dict(raw_descriptor), DescriptorVerificationResult(
+                    status="ok", descriptor=dict(raw_descriptor), reason=None
                 )
+            return None, DescriptorVerificationResult(
+                status="unreadable",
+                descriptor=None,
+                reason="descriptor_unavailable",
             )
-            return descriptor, verification
 
         verification = verify_prediction_engine_descriptor(descriptor_path)
         if verification.status != "ok":
@@ -137,13 +147,22 @@ class FlowRuntime:
                 reason=verification.reason,
             )
             return None, verification
-        descriptor = verification.descriptor
+        verif_desc = verification.descriptor
+        descriptor = _copy_descriptor_mapping(verif_desc)
+        isolated_verification = DescriptorVerificationResult(
+            status=verification.status,
+            descriptor=_copy_descriptor_mapping(verif_desc),
+            reason=verification.reason,
+        )
         logger.info(
             "Prediction engine descriptor loaded",
             engine_id=descriptor["engine_id"],
             build_digest=descriptor["build_digest"],
         )
-        return descriptor, verification
+        return descriptor, isolated_verification
+
+    def _control_prediction_service_descriptor(self) -> Any:
+        return _copy_descriptor_mapping(self.prediction_engine_descriptor)
 
     def _publish_state(self, app: FastAPI, *, bind_module_globals: bool) -> None:
         app.state.runtime = self
@@ -162,8 +181,20 @@ class FlowRuntime:
         app.state.model_config_sha256 = self.model_config_sha256
         app.state.hydraulic_model_release = self.hydraulic_model_release
         app.state.reach_responses = self.reach_responses
-        app.state.prediction_engine_descriptor = self.prediction_engine_descriptor
-        app.state.prediction_engine_verification = self.prediction_engine_verification
+        app.state.prediction_engine_descriptor = _copy_descriptor_mapping(
+            self.prediction_engine_descriptor
+        )
+        app.state.prediction_engine_verification = (
+            DescriptorVerificationResult(
+                status=self.prediction_engine_verification.status,
+                descriptor=_copy_descriptor_mapping(
+                    self.prediction_engine_verification.descriptor
+                ),
+                reason=self.prediction_engine_verification.reason,
+            )
+            if self.prediction_engine_verification is not None
+            else None
+        )
         app.state.commandability_approval = self.commandability_approval
         app.state.prediction_identity_rollout_mode = (
             self.settings.prediction_identity_rollout_mode
@@ -374,7 +405,7 @@ class FlowRuntime:
                     if self.hydraulic_model_release is None
                     else self.hydraulic_model_release.operating_envelope.maximum_horizon_seconds
                 ),
-                prediction_engine_descriptor=self.prediction_engine_descriptor,
+                prediction_engine_descriptor=self._control_prediction_service_descriptor(),
             )
             logger.info(
                 "Control prediction service initialized (non-commanding)",
