@@ -54,9 +54,20 @@ def _safe_average_finite(a: float, b: float) -> float:
     return (a / 2.0) + (b / 2.0)
 
 
+def _safe_add_finite(acc: float, delta: float, field_name: str) -> float:
+    """Add two finite floats, failing closed with a static field-named ValueError on overflow."""
+    total = acc + delta
+    if not math.isfinite(total):
+        raise ValueError(f"Overflow in {field_name}")
+    return total
+
+
 _OPTIONAL_PERSISTED_NUMERIC_FIELDS = (
     "ros_demand_m3",
     "aquacrop_demand_m3",
+    "awd_demand_m3",
+    "awd_water_saved_m3",
+    "awd_savings_percent",
     "original_demand_m3",
     "adjusted_demand_m3",
     "water_level_m",
@@ -510,19 +521,29 @@ class DailyDemandCalculator:
             if owns_awd:
                 await awd_service.close()
         
+        standard_val = _parse_finite_number(standard_demand_m3)
+        if standard_val is None:
+            raise ValueError("Invalid standard_demand_m3")
+
         if not awd_status or not awd_status.get('is_active'):
             return {
                 "awd_enabled": False,
-                "awd_demand_m3": standard_demand_m3,  # Use standard demand if AWD not enabled
+                "awd_demand_m3": standard_val,  # Use standard demand if AWD not enabled
                 "water_saved_m3": 0,
                 "savings_percent": 0
             }
-        
-        # Get AWD parameters
-        irrigation_interval = awd_status.get('irrigation_interval_days', 7)
-        soil_moisture_threshold = awd_status.get('soil_moisture_threshold', 0.7)
-        ponding_depth = awd_status.get('ponding_depth_cm', 5)
-        
+
+        # Get and validate AWD parameters
+        irrigation_interval = _parse_finite_number(awd_status.get('irrigation_interval_days', 7))
+        if irrigation_interval is None or irrigation_interval <= 0:
+            raise ValueError("Invalid irrigation_interval_days")
+        soil_moisture_threshold = _parse_finite_number(awd_status.get('soil_moisture_threshold', 0.7))
+        if soil_moisture_threshold is None:
+            raise ValueError("Invalid soil_moisture_threshold")
+        ponding_depth = _parse_finite_number(awd_status.get('ponding_depth_cm', 5))
+        if ponding_depth is None:
+            raise ValueError("Invalid ponding_depth_cm")
+
         # Calculate reduction factor based on AWD parameters
         # AWD typically saves 15-30% water
         if irrigation_interval <= 5:
@@ -531,23 +552,32 @@ class DailyDemandCalculator:
             reduction_factor = 0.75  # 25% savings  
         else:
             reduction_factor = 0.70  # 30% savings
-            
+
         # Adjust for soil moisture threshold
         reduction_factor = reduction_factor + ((1 - soil_moisture_threshold) * 0.1)
-        
+
         # Ensure reduction factor is within reasonable bounds
         reduction_factor = max(0.6, min(0.9, reduction_factor))
-        
+
         # Calculate AWD demand
-        awd_demand_m3 = standard_demand_m3 * reduction_factor
-        water_saved_m3 = standard_demand_m3 - awd_demand_m3
-        savings_percent = (water_saved_m3 / standard_demand_m3) * 100 if standard_demand_m3 > 0 else 0
-        
+        awd_demand_raw = standard_val * reduction_factor
+        water_saved_raw = standard_val - awd_demand_raw
+        savings_raw = (water_saved_raw / standard_val) * 100 if standard_val > 0 else 0.0
+        awd_demand_m3 = round(awd_demand_raw, 2)
+        water_saved_m3 = round(water_saved_raw, 2)
+        savings_percent = round(savings_raw, 2)
+        if not math.isfinite(awd_demand_m3):
+            raise ValueError("Invalid awd_demand_m3")
+        if not math.isfinite(water_saved_m3):
+            raise ValueError("Invalid awd_water_saved_m3")
+        if not math.isfinite(savings_percent):
+            raise ValueError("Invalid awd_savings_percent")
+
         return {
             "awd_enabled": True,
-            "awd_demand_m3": round(awd_demand_m3, 2),
-            "water_saved_m3": round(water_saved_m3, 2),
-            "savings_percent": round(savings_percent, 2),
+            "awd_demand_m3": awd_demand_m3,
+            "water_saved_m3": water_saved_m3,
+            "savings_percent": savings_percent,
             "irrigation_interval_days": irrigation_interval,
             "ponding_depth_cm": ponding_depth,
             "soil_moisture_threshold": soil_moisture_threshold,
@@ -612,25 +642,37 @@ class DailyDemandCalculator:
         for demand in daily_demands:
             section_id = demand['section_id']
             section = section_demands[section_id]
-            
-            section['total_demand_m3'] += demand['combined_demand_m3']
-            section['plots'].append(demand['plot_id'])
-            section['days_with_demand'] += 1 if demand['combined_demand_m3'] > 0 else 0
-            section['peak_daily_demand_m3'] = max(
-                section['peak_daily_demand_m3'],
-                demand['combined_demand_m3']
+            combined_val = _parse_finite_number(demand.get('combined_demand_m3'))
+            if combined_val is None:
+                raise ValueError("Invalid combined_demand_m3")
+
+            section['total_demand_m3'] = _safe_add_finite(
+                float(section['total_demand_m3']),
+                combined_val,
+                "total_demand_m3",
             )
-            
+            section['plots'].append(demand['plot_id'])
+            section['days_with_demand'] += 1 if combined_val > 0 else 0
+            section['peak_daily_demand_m3'] = max(
+                float(section['peak_daily_demand_m3']),
+                combined_val,
+            )
+
             # Get delivery infrastructure
             if not section['delivery_gate']:
                 gate_info = await self._get_delivery_infrastructure(section_id)
                 section['delivery_gate'] = gate_info['delivery_gate']
                 section['irrigation_channel'] = gate_info['irrigation_channel']
-        
+
         # Calculate averages and prepare for scheduling
+        days = (end_date - start_date).days
+        if days <= 0:
+            raise ValueError("Invalid accumulation interval")
         for section_id, section in section_demands.items():
-            days = (end_date - start_date).days
-            section['avg_daily_demand_m3'] = section['total_demand_m3'] / days
+            avg_daily = section['total_demand_m3'] / days
+            if not math.isfinite(avg_daily):
+                raise ValueError("Invalid avg_daily_demand_m3")
+            section['avg_daily_demand_m3'] = avg_daily
             section['section_id'] = section_id
             section['control_interval'] = interval.value
             section['start_date'] = start_date.isoformat()
@@ -670,16 +712,32 @@ class DailyDemandCalculator:
         for section_id, demand in section_demands.items():
             channel = demand.get('irrigation_channel', 'unknown')
             gate = demand.get('delivery_gate', 'unknown')
-            
+            sec_total = _parse_finite_number(demand.get('total_demand_m3'))
+            if sec_total is None:
+                raise ValueError("Invalid total_demand_m3")
+            sec_peak = _parse_finite_number(demand.get('peak_daily_demand_m3'))
+            if sec_peak is None:
+                raise ValueError("Invalid peak_daily_demand_m3")
+
             ch_demand = channel_demands[channel]
-            ch_demand['total_demand_m3'] += demand['total_demand_m3']
+            ch_demand['total_demand_m3'] = _safe_add_finite(
+                float(ch_demand['total_demand_m3']),
+                sec_total,
+                "channel_total_demand_m3",
+            )
             ch_demand['sections'].append(section_id)
             ch_demand['total_plots'] += demand['plot_count']
             ch_demand['delivery_gates'].add(gate)
-            
+
             # Calculate peak flow (assuming 8-hour delivery window)
-            peak_flow = demand['peak_daily_demand_m3'] / (8 * 3600)
-            ch_demand['peak_flow_required_m3s'] += peak_flow
+            peak_flow = sec_peak / (8 * 3600)
+            if not math.isfinite(peak_flow):
+                raise ValueError("Invalid peak_flow_required_m3s")
+            ch_demand['peak_flow_required_m3s'] = _safe_add_finite(
+                float(ch_demand['peak_flow_required_m3s']),
+                peak_flow,
+                "peak_flow_required_m3s",
+            )
         
         # Convert sets to lists for JSON serialization
         for channel, data in channel_demands.items():
@@ -832,6 +890,7 @@ class DailyDemandCalculator:
                 
         except Exception as e:
             self.logger.error("Failed to store daily demands", error_type=type(e).__name__)
+            raise
     
     async def _get_stored_daily_demands(
         self,

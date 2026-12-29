@@ -432,3 +432,53 @@ Zero edits to sibling domain packages (`ros-gis-integration`, `bff-water-plannin
 - Temporary venvs `/private/tmp/w2-s1g-{bff,flow,scheduler,canal}-venv` removed after commit verification; `0` OrbStack `w2-s1g-*` containers remain.
 - Clean committed linked worktree `/private/tmp/munbon2-backend-w2-s1g` (`feat/w2-s1g-sibling-hardening-and-closure`) retained for owner review (NO push, NO PR, NO merge).
 - Dirty primary checkout `/Users/subhajlimanond/dev/munbon2-backend`, `.codex/coding-log.current`, and unrelated worktrees untouched.
+
+---
+
+### `W2-S1g` Follow-Up Hardening & Verification Addendum (on top of `390e6564`)
+
+- **Authorization:** Owner selected Option 1 — complete the 3 actionable follow-up items (`15` per-service DB integration suites, `daily_demand_calculator.py` AWD/spatial-overflow/re-raise hardening, `timescale_client.py:28` balanced quotes) plus local `linux/amd64` wheel & `asyncpg` TLS pre-flight while keeping `SensorService.get_sensor_health` and GCE VM RSS/pool certification (`S1f-GCE`) explicitly open.
+- **Prior Local Commit:** `390e6564d2ffb6ac615ba8f852042acdf9b73237` (preserved; follow-up added as a clean separate commit on `feat/w2-s1g-sibling-hardening-and-closure`).
+- **Scope (5 tracked files; zero untracked; zero Do-Not-Touch edits):**
+  - `services/flow-monitoring/src/db/timescale_client.py`
+  - `services/flow-monitoring/tests/unit/test_w2_s1d_domain_boundary.py`
+  - `services/bff-water-planning/src/services/daily_demand_calculator.py`
+  - `services/bff-water-planning/tests/unit/test_w2_s1c_domain_boundary.py`
+  - `coding-logs/2026-12-27-08-30-00 Coding Log (phase-3b-w2-canal-monolith).md`
+- **Production Changes (TDD RED observed on both tests before editing):**
+  1. **`timescale_client.py` (`_TIMESCALE_CONTROL_FILE_RE`):** Enforced balanced optional quotes (`(?P<q>['"])...(?P=q)` or unquoted) around `timescaledb.control`; added mismatched/dangling quote negative tests and single-quoted/unquoted positive controls.
+  2. **`daily_demand_calculator.py`:** Added `_safe_add_finite`, included `awd_demand_m3`/`awd_water_saved_m3`/`awd_savings_percent` in `_OPTIONAL_PERSISTED_NUMERIC_FIELDS`, validated finite AWD inputs/outputs (`standard_demand_m3`, positive `irrigation_interval_days`, `soil_moisture_threshold`, `ponding_depth_cm`, rounded outputs), guarded `accumulate_to_control_interval` (`combined_demand_m3`, `_safe_add_finite`, `days > 0`, finite `avg_daily_demand_m3`) and `_aggregate_by_channel` (`total_demand_m3`, `peak_daily_demand_m3`, `_safe_add_finite` on channel total and `peak_flow_required_m3s`, finite `peak_flow`), and changed `_store_daily_demands` to re-raise DB write errors after logging `error_type` (verified `daily_demand_scheduler.py` calls with `persist=False`).
+
+#### Verification Matrix (Follow-Up Diff SHA-256 `5e5ad90c8c12d4fd51ea549170f8cb09bbe4a21c539c019476b3093ebb9841c1`)
+| Gate | Result |
+|---|---|
+| BFF DB integration (2 files, OrbStack PostGIS, percent-encoded `%21` DSN) | **PASS** — `31 passed in 9.78s` (`0 skipped, 0 failed`) |
+| Flow DB integration (1 file, OrbStack PostGIS) | **PASS** — `15 passed in 5.43s` (`0 skipped, 0 failed`) |
+| Scheduler DB integration (12 files, isolated throwaway DB per file) | **PASS** — `59 passed` (`12+16+1+3+5+7+2+2+3+3+3+2`; `0 skipped, 0 failed`; `INT_CONTAINERS_REMAINING=0`) |
+| BFF unit (3×, Py 3.11.12) | **PASS** — `381 passed` × 3 (`7.56s`, `4.89s`, `4.53s`) |
+| Flow unit (3×, Py 3.11.12, `--cov-fail-under=90`) | **PASS** — `1423 passed` × 3, `93.09%` cov (`191.73s`, `175.87s`, `177.34s`) |
+| Canal unit (3×, Py 3.11.12, offline 6-pkg venv) | **PASS** — `57 passed` × 3 (`61.87s`, `29.02s`, `26.17s`) |
+| Local `linux/amd64` wheel pre-flight (`python:3.11-slim-bookworm`, `MACHINE: x86_64`) | **PASS** — `canal-control-api/requirements.txt` (`ortools==9.7.2996`, `protobuf==7.37.1`, `asyncpg==0.29.0`) + 6 offline local packages installed (`pip check` clean), real OR-Tools `GUIDED_LOCAL_SEARCH` + protobuf `Duration` round-trip (`AMD64_ORTOOLS_PROTOBUF_OK`) |
+| Live `asyncpg` TLS pre-flight (`parse_postgres_dsn` + `PGSSLROOTCERT`) | **PASS** — `verify-ca` OK, `verify-full` matching SAN (`localhost`) OK, `verify-full` unmatched SAN (`127.0.0.1`) rejected (`SSLCertVerificationError`), `sslrootcert` query param rejected (`PostgresDsnError`), untrusted CA rejected (`SSLCertVerificationError`); `TLS3_CONTAINERS_REMAINING=0` |
+| `ruff --no-cache` (4 edited files) | **PASS** — 0 errors on authored lines (3 pre-existing warnings in untouched lines of `daily_demand_calculator.py`) |
+| `build_prediction_engine_descriptor.py --check` | **PASS** (exit `0`) |
+| `git diff --check 390e6564` | **PASS** (exit `0`) |
+| Secret scanner delta (all 22 files vs `80202d46`) | **PASS** — `OLD_BLOCKED=3`, `CUR_BLOCKED=3`, `NEW_BLOCKED=0` |
+
+- **Operational Finding for `W2-S2` (`S1f-GCE`):** `water_planning_core.db.postgres_dsn.parse_postgres_dsn` intentionally rejects `sslrootcert` as a DSN query parameter, and `asyncpg` reads `PGSSLROOTCERT` (or `~/.postgresql/root.crt`) — **not** `SSL_CERT_FILE` — when `sslmode=verify-ca` / `verify-full` is passed in the URL. Provision `PGSSLROOTCERT` (or `~/.postgresql/root.crt`) in the GCE runtime environment.
+
+#### Follow-Up `g2-agy-qcheck` Provenance (True Cross-Family)
+- **Tier 1** (`g2-agy-check`, `research` `pro`, `e3fb07a6-e015-4641-b517-b1488e08c498`, `COMPLETE`): **`LAND`** (`0C, 0H, 2M, 3L`, `NEW_BLOCKED=0`, `git diff --check 390e6564` clean).
+- **Tier 2** (True cross-family OpenAI `gpt-6.3-astra`, `high`, isolated read-only `codex exec`, ChatGPT auth, `2026-12-29T11:55:43Z`→`11:58:48Z`, `EXIT_CODE=0`, `3m5s`, `94` JSONL events, prompt SHA-256 `40d49ecb825f3a9c954311f66a9940537d79817c1c5ee3d3e89cfe0773614592`, `COMPLETE`): **`LAND`** (`0C, 0H, 1M, 2L`, `54/54` protected hashes, `NEW_BLOCKED=0`).
+- **Non-blocking findings logged (not modified after double `LAND`):**
+  - Tier 2 `M1` (`timescale_client.py:30`): unquoted paths containing spaces (e.g. `C:\Program Files\PG\timescaledb.control`) no longer match in standalone compat mode; quoted paths still match.
+  - Tier 2 `L2` (`timescale_client.py:27-32`): pre-existing `re.IGNORECASE` Unicode case-folding accepts `timeſcaledb.control` / `tımescaledb.control`.
+  - Tier 1 `M1` (`daily_demand_calculator.py:524-585`): negative `standard_demand_m3` / out-of-range AWD params remain accepted under the finite-only contract, and subnormal `1e-323` quantization can skew `savings_percent` to `50.0` (finite).
+  - Tier 2 `L1` / Tier 1 `M2` (`test_w2_s1c_domain_boundary.py` / `test_w2_s1d_domain_boundary.py`): minor additional edge-case tests (`days <= 0` on month-end `MONTHLY`, `total_demand_m3=NaN` in `_aggregate_by_channel`, `peak_flow` overflow, explicit `None` AWD fields, captured sanitized log check, `ERROR:`/`.`/`HINT:`/dangling single-quote regex cases).
+  - Tier 1 `L1` (`daily_demand_calculator.py:668-670`): `days <= 0` check runs after `_get_stored_daily_demands`.
+  - Tier 1 `L2` (`daily_demand_calculator.py:65-76,581-583`): `irrigation_interval_days` coerced to `float`; AWD numeric fields validated even though not currently inserted by `_store_daily_demands`.
+  - Tier 1 `L3` (pre-existing out-of-scope): `_get_stored_daily_demands` and `_get_delivery_infrastructure` still fail open on DB errors.
+
+#### Remaining Open Disclosures (Cannot Close Here)
+- **`SensorService.get_sensor_health` placeholder (`services/flow-monitoring/src/services/sensor_service.py:29-31`):** Still returns `[]` — `flow_sensors` holds static config only and `flow_aggregates` lacks per-sensor `sensor_id`, `error_count`, `uptime_percentage`, `drift_detected`, and maintenance/calibration-due telemetry columns. Requires a new schema/ingestion contract outside `W2-S1g`.
+- **`S1f-GCE` real GCE Linux x86-64 VM certification (`W2-S2`):** Local `linux/amd64` OrbStack emulation verified wheel resolution, OR-Tools solve, and `asyncpg` TLS behavior only; it does **not** certify actual GCE `e2-medium` (4 GB) / `e2-standard-2` (8 GB) RSS/pool ceilings or cloud VM provisioning.

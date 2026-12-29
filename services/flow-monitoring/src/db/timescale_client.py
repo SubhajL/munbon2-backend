@@ -25,7 +25,10 @@ _NON_MISSING_EXTENSION_TYPES = (
 
 
 _TIMESCALE_CONTROL_FILE_RE = re.compile(
-    r"^could not open extension control file\s+['\"]?(?:[^'\"\\/\n]*[/\\])*timescaledb\.control['\"]?:\s*(?:no such file or directory|no such file|does not exist|cannot find the file specified)\.?\Z",
+    r"^could not open extension control file\s+"
+    r"(?:(?P<q>['\"])(?:[^'\"\\/\n]*[/\\])*timescaledb\.control(?P=q)"
+    r"|(?:[^'\"\\/\n\s]*[/\\])*timescaledb\.control)"
+    r":\s*(?:no such file or directory|no such file|does not exist|cannot find the file specified)\.?\Z",
     re.IGNORECASE,
 )
 _TIMESCALE_EXT_ABSENT_RE = re.compile(

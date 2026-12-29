@@ -926,6 +926,8 @@ async def test_w2_s1g_timescale_narrow_extension_matching():
     # Allowed standalone missing-timescaledb errors
     for exc in (
         asyncpg.UndefinedFileError('could not open extension control file "/usr/share/pgsql/extension/timescaledb.control": No such file or directory'),
+        asyncpg.UndefinedFileError("could not open extension control file '/usr/share/pgsql/extension/timescaledb.control': No such file or directory"),
+        asyncpg.UndefinedFileError('could not open extension control file timescaledb.control: No such file or directory'),
         asyncpg.FeatureNotSupportedError('extension "timescaledb" is not available'),
         Exception('timescaledb extension does not exist'),
     ):
@@ -945,6 +947,10 @@ async def test_w2_s1g_timescale_narrow_extension_matching():
         asyncpg.FeatureNotSupportedError("other_timescaledb extension is not available"),
         asyncpg.FeatureNotSupportedError('extension "timescaledb" is not available for this server version'),
         asyncpg.UndefinedFileError('could not open extension control file "timescaledb.control": Input/output error'),
+        asyncpg.UndefinedFileError("""could not open extension control file 'timescaledb.control": No such file or directory"""),
+        asyncpg.UndefinedFileError("""could not open extension control file "timescaledb.control': No such file or directory"""),
+        asyncpg.UndefinedFileError('could not open extension control file "timescaledb.control: No such file or directory'),
+        asyncpg.UndefinedFileError('could not open extension control file timescaledb.control": No such file or directory'),
         asyncpg.FeatureNotSupportedError('extension loading disabled by policy'),
         PermissionError("permission denied"),
         TimeoutError("timed out"),
