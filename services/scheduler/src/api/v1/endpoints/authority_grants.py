@@ -21,6 +21,8 @@ from ....core.auth import (
     principal_from_user,
 )
 from ....core.authority_grant import (
+    EVIDENCE_REASONS,
+    EXECUTION_REASONS,
     AuthorityEvidenceCorruptError,
     AuthorityEvidenceError,
     AuthorityHistoryCorruptError,
@@ -101,9 +103,20 @@ def _actor_subject(current_user: Dict) -> str:
     return str(subject)
 
 
+_SAFE_AUTHORITY_REJECTION_REASONS = frozenset(EVIDENCE_REASONS) | (
+    frozenset(EXECUTION_REASONS) - {"evidence_corrupt", "intent_evidence_corrupt"}
+)
+
+
 def _map_authority_errors(error: Exception) -> HTTPException:
-    if isinstance(error, (UnknownPlanForGrantError, UnknownAuthorityGrantError)):
-        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    if isinstance(error, UnknownPlanForGrantError):
+        return HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="control plan not found"
+        )
+    if isinstance(error, UnknownAuthorityGrantError):
+        return HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="authority grant not found"
+        )
     if isinstance(error, ExecutionAuthorityError) and error.reason_code in {
         "evidence_corrupt",
         "intent_evidence_corrupt",
@@ -116,20 +129,35 @@ def _map_authority_errors(error: Exception) -> HTTPException:
     if isinstance(error, (AuthorityEvidenceError, ExecutionAuthorityError)):
         # Both are bounded validation refusals of the would-be grant (the
         # execution predicate runs as grant/review preflight) -> 422, never 500.
-        return HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        code = (
+            error.reason
+            if isinstance(error, AuthorityEvidenceError)
+            else error.reason_code
         )
-    if isinstance(
-        error,
-        (
-            AuthorityGrantConflictError,
-            RenewalNotAllowedError,
-            PlanNotShadowActiveForAuthorityError,
-        ),
-    ):
+        safe_detail = (
+            code
+            if code in _SAFE_AUTHORITY_REJECTION_REASONS
+            else "authority_grant_rejected"
+        )
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=safe_detail
+        )
+    if isinstance(error, AuthorityGrantConflictError):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="authority grant conflict"
+        )
+    if isinstance(error, RenewalNotAllowedError):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="authority grant renewal not allowed",
+        )
+    if isinstance(error, PlanNotShadowActiveForAuthorityError):
         # PlanNotShadowActive... = the plan's lifecycle changed concurrently
         # under the authority lock: an honest state conflict, not a 500.
-        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="control plan is not shadow_active",
+        )
     if isinstance(
         error,
         (

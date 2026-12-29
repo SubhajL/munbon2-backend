@@ -467,12 +467,15 @@ def verify_stored_execution_receipt(row: Any) -> None:
         raise ExecutionReceiptCorruptError(
             "execution receipt text does not match its hash"
         )
+    detached: Exception | None = None
     try:
         receipt = ExecutionReceipt.model_validate_json(row.receipt_document_text)
-    except (ValueError, ValidationError) as error:
-        raise ExecutionReceiptCorruptError(
+    except (ValueError, ValidationError):
+        detached = ExecutionReceiptCorruptError(
             "execution receipt violates its contract"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     replicas = {
         "intent_id": str(row.intent_id),
         "grant_id": str(row.grant_id),
@@ -516,15 +519,18 @@ def verify_stored_validation_receipt(row: Any) -> None:
         raise AuthorityEvidenceStoreCorruptError(
             "validation receipt document does not match its stored hash"
         )
+    detached: Exception | None = None
     try:
         receipt = ValidationReceipt.model_validate(json.loads(document_text))
         validated_at = datetime.fromisoformat(
             receipt.validated_at.removesuffix("Z") + "+00:00"
         )
-    except (ValueError, TypeError, ValidationError) as error:
-        raise AuthorityEvidenceStoreCorruptError(
+    except (ValueError, TypeError, ValidationError):
+        detached = AuthorityEvidenceStoreCorruptError(
             "validation receipt document violates its contract"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     replicas = {
         "receipt_id": str(row.receipt_id),
         "intent_id": str(row.intent_id),
@@ -586,12 +592,15 @@ def verify_stored_grant(row: AuthorityGrantRow) -> None:
         raise AuthorityGrantCorruptError(
             f"grant {row.grant_id}: document does not match grant_content_sha256"
         )
+    detached: Exception | None = None
     try:
         document = json.loads(row.grant_document_text)
-    except ValueError as error:
-        raise AuthorityGrantCorruptError(
+    except ValueError:
+        detached = AuthorityGrantCorruptError(
             f"grant {row.grant_id}: document is not valid JSON"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     from ..core.canonical_json import canonicalize
 
     if (
@@ -614,10 +623,12 @@ def verify_stored_grant(row: AuthorityGrantRow) -> None:
     try:
         commandability_evidence = json.loads(row.commandability_evidence_document_text)
         validate_commandability_evidence(commandability_evidence)
-    except (TypeError, ValueError, AuthorityEvidenceError) as error:
-        raise AuthorityGrantCorruptError(
+    except (TypeError, ValueError, AuthorityEvidenceError):
+        detached = AuthorityGrantCorruptError(
             f"grant {row.grant_id}: commandability evidence is invalid"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
 
     def _numbers_equal(doc_value, column_value) -> bool:
         # Strict: only a real JSON number (never bool, never a numeric string)
@@ -691,12 +702,15 @@ def verify_stored_grant_event(row: AuthorityGrantEventRow) -> None:
             f"grant event {row.event_id}: authorization evidence does not "
             "match its hash"
         )
+    detached: Exception | None = None
     try:
         document = json.loads(row.event_document_text)
-    except ValueError as error:
-        raise AuthorityGrantCorruptError(
+    except ValueError:
+        detached = AuthorityGrantCorruptError(
             f"grant event {row.event_id}: document is not valid JSON"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     if not isinstance(document, dict):
         raise AuthorityGrantCorruptError(
             f"grant event {row.event_id}: document is not an object"
@@ -705,10 +719,12 @@ def verify_stored_grant_event(row: AuthorityGrantEventRow) -> None:
 
     try:
         authorization_evidence = json.loads(row.authorization_evidence_document_text)
-    except ValueError as error:
-        raise AuthorityGrantCorruptError(
+    except ValueError:
+        detached = AuthorityGrantCorruptError(
             f"grant event {row.event_id}: authorization evidence is not valid JSON"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     if (
         canonicalize(document) != row.event_document_text
         or document.get("schema_version") != AUTHORITY_GRANT_SCHEMA_VERSION
@@ -897,18 +913,19 @@ def verify_stored_draft(record: DraftPlanRecord) -> None:
         _verify_stored_draft_v1(record)
     else:
         raise DraftStoreCorruptError(
-            f"stored draft carries unknown provenance_version {version!r}"
+            "stored draft carries unknown provenance_version"
         )
 
 
 def _verify_input_and_optimizer(record: DraftPlanRecord) -> dict:
     """Shared v1/v2 checks: input hash, header pins, optimizer sha."""
+    detached: Exception | None = None
     try:
         input_document = json.loads(record.canonical_input_document_text)
-    except ValueError as error:
-        raise DraftStoreCorruptError(
-            f"stored input document is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = DraftStoreCorruptError("stored input document is not valid JSON")
+    if detached is not None:
+        raise detached
     recomputed_input = control_plan_input_hash(input_document)
     if recomputed_input != record.input_content_hash:
         raise DraftStoreCorruptError(
@@ -941,14 +958,22 @@ def _draft_hash_over(
     input_document: dict,
     prediction_binding: Optional[str],
 ) -> None:
-    draft_document = {
-        "input_document": input_document,
-        "optimizer_result_document": json.loads(record.optimizer_result_document_text),
-        "prediction_request_document": (
+    detached: Exception | None = None
+    try:
+        optimizer_doc = json.loads(record.optimizer_result_document_text)
+        prediction_req_doc = (
             None
             if record.prediction_request_document_text is None
             else json.loads(record.prediction_request_document_text)
-        ),
+        )
+    except ValueError:
+        detached = DraftStoreCorruptError("stored draft document is not valid JSON")
+    if detached is not None:
+        raise detached
+    draft_document = {
+        "input_document": input_document,
+        "optimizer_result_document": optimizer_doc,
+        "prediction_request_document": prediction_req_doc,
         "prediction_response_sha256": prediction_binding,
     }
     if control_plan_draft_hash(draft_document) != record.draft_content_hash:
@@ -959,10 +984,13 @@ def _draft_hash_over(
 
 def _verify_ledger_columns(record: DraftPlanRecord) -> None:
     for entry in record.ledger_entries:
+        detached: Exception | None = None
         try:
             verify_ledger_entry_columns(entry)
-        except LedgerProjectionError as error:
-            raise DraftStoreCorruptError(str(error)) from error
+        except LedgerProjectionError:
+            detached = DraftStoreCorruptError("stored ledger row violates its contract")
+        if detached is not None:
+            raise detached
 
 
 def _verify_stored_draft_v1(record: DraftPlanRecord) -> None:
@@ -989,12 +1017,15 @@ def _verify_engine_matches_snapshot(record: DraftPlanRecord) -> None:
     can be cross-checked against the snapshot itself — an engine-B pin set stored on
     an engine-A snapshot is corruption even when internally self-consistent with the
     draft hash."""
+    detached: Exception | None = None
     try:
         snapshot = json.loads(record.model_snapshot_document_text)
-    except ValueError as error:
-        raise DraftStoreCorruptError(
-            f"stored model snapshot document is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = DraftStoreCorruptError(
+            "stored model snapshot document is not valid JSON"
+        )
+    if detached is not None:
+        raise detached
     engine = snapshot.get("prediction_engine") if isinstance(snapshot, dict) else None
     if not isinstance(engine, dict):
         raise DraftStoreCorruptError(
@@ -1313,6 +1344,7 @@ class PostgresControlPlanRepository:
         """Append one immutable lifecycle transition. The (plan, version,
         sequence) primary key is the concurrency backstop: a racer that computed
         the same next sequence loses with a conflict, never a double-append."""
+        detached: Exception | None = None
         try:
             await session.execute(
                 pg_insert(ControlStateTransition).values(
@@ -1329,13 +1361,16 @@ class PostgresControlPlanRepository:
             # service let an illegal transition through — a bug, not a race, so
             # re-raise it rather than mislabel it as concurrency.
             if getattr(error.orig, "sqlstate", None) == "23505":
-                raise TransitionConflictError(
+                detached = TransitionConflictError(
                     "a concurrent lifecycle action already advanced this plan"
-                ) from error
-            raise
+                )
+            else:
+                raise
         except BaseException:
             await session.rollback()
             raise
+        if detached is not None:
+            raise detached
 
     async def insert_activation(
         self,
@@ -1359,6 +1394,7 @@ class PostgresControlPlanRepository:
         mutex writer and restart recovery) so a boot-time reconcile can never read
         the transition truth and the mutex across a concurrent activation/release —
         i.e. it can never resurrect or drop an authority row mid-flight."""
+        detached: Exception | None = None
         try:
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(:key)"),
@@ -1385,17 +1421,20 @@ class PostgresControlPlanRepository:
         except IntegrityError as error:
             await session.rollback()
             if _violated_constraint(error) == "control_active_gate_authority_pkey":
-                raise ScopeConflictError(
+                detached = ScopeConflictError(
                     "another active plan already controls one of these gates"
-                ) from error
-            if getattr(error.orig, "sqlstate", None) == "23505":
-                raise TransitionConflictError(
+                )
+            elif getattr(error.orig, "sqlstate", None) == "23505":
+                detached = TransitionConflictError(
                     "a concurrent lifecycle action already advanced this plan"
-                ) from error
-            raise
+                )
+            else:
+                raise
         except BaseException:
             await session.rollback()
             raise
+        if detached is not None:
+            raise detached
 
     async def append_transition_and_release_scope(
         self,
@@ -1431,6 +1470,7 @@ class PostgresControlPlanRepository:
         (transition PK, or a terminal-event partial-index conflict from a concurrent
         claim) becomes TransitionConflictError. Used by the emergency-invalidate
         release path and the missed-deadline cascade so neither forks the algorithm."""
+        detached: Exception | None = None
         try:
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(:key)"),
@@ -1457,13 +1497,16 @@ class PostgresControlPlanRepository:
         except IntegrityError as error:
             await session.rollback()
             if getattr(error.orig, "sqlstate", None) == "23505":
-                raise TransitionConflictError(
+                detached = TransitionConflictError(
                     "a concurrent lifecycle action already advanced this plan"
-                ) from error
-            raise
+                )
+            else:
+                raise
         except BaseException:
             await session.rollback()
             raise
+        if detached is not None:
+            raise detached
 
     async def load_command_outbox(
         self, session: AsyncSession, plan_id: UUID, plan_version: int
@@ -2048,6 +2091,7 @@ class PostgresControlPlanRepository:
         raising aborts the append. The partial one-revocation index is the
         LAST backstop: losing that race raises
         AuthorityRevocationConflictError (the service reloads the winner)."""
+        detached: Exception | None = None
         try:
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(:key)"),
@@ -2081,13 +2125,16 @@ class PostgresControlPlanRepository:
                 _violated_constraint(error)
                 == "control_authority_grant_events_one_revocation"
             ):
-                raise AuthorityRevocationConflictError(
+                detached = AuthorityRevocationConflictError(
                     f"grant {grant_id} is already terminally revoked"
-                ) from error
-            raise
+                )
+            else:
+                raise
         except BaseException:
             await session.rollback()
             raise
+        if detached is not None:
+            raise detached
 
     async def _load_grant_row(
         self,
@@ -2149,6 +2196,7 @@ class PostgresControlPlanRepository:
         birth = next((e for e in events if e.event_sequence == 1), None)
         if birth is None:
             return  # the status fold fails closed on a birth-less ledger
+        detached: Exception | None = None
         try:
             document = json.loads(grant.grant_document_text)
             authorization_evidence = json.loads(
@@ -2162,10 +2210,12 @@ class PostgresControlPlanRepository:
                 else None
             )
             manifest_text = canonicalize(manifest) if manifest is not None else None
-        except (AttributeError, TypeError, ValueError) as error:
-            raise AuthorityGrantCorruptError(
+        except (AttributeError, TypeError, ValueError):
+            detached = AuthorityGrantCorruptError(
                 f"grant {grant.grant_id}: document evidence is malformed"
-            ) from error
+            )
+        if detached is not None:
+            raise detached
         if (
             birth.event_type != "granted"
             or not isinstance(doc_expiry, str)

@@ -45,6 +45,10 @@ class ControlPlanError(ValueError):
 class DraftInputError(ControlPlanError):
     """The caller's draft request cannot be composed into a valid problem."""
 
+    def __init__(self, message: str, *, category: str | None = None) -> None:
+        super().__init__(message)
+        self.category = category
+
 
 class UpstreamContractError(ControlPlanError):
     """An upstream payload violates its documented contract."""
@@ -420,12 +424,14 @@ def build_limited_adjustment_problem(
     missing_bindings = sorted(positive_sections - set(section_bindings))
     if missing_bindings:
         raise DraftInputError(
-            f"sections without a delivery binding: {missing_bindings}"
+            f"sections without a delivery binding: {missing_bindings}",
+            category="section_binding",
         )
     orphan_bindings = sorted(set(section_bindings) - positive_sections)
     if orphan_bindings:
         raise DraftInputError(
-            f"bindings for sections with no positive requirement: {orphan_bindings}"
+            f"bindings for sections with no positive requirement: {orphan_bindings}",
+            category="section_binding",
         )
     missing_policies = sorted(positive_ids - set(requirement_policies))
     if missing_policies:

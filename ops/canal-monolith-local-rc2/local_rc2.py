@@ -81,6 +81,141 @@ _SAMPLE_LINE_RE = re.compile(
 )
 _LABEL_PAIR_RE = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^"\\])*)"')
 _STATUS_LINE_RE = re.compile(r"^(ros_gis|bff|flow|scheduler):\s+(\d+)\s+applied$")
+_IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
+
+
+def _inspect_image_id(
+    image_ref: str,
+    *,
+    docker_env: dict[str, str],
+    operation: str,
+) -> str:
+    """Resolve and validate an immutable sha256 image ID for image_ref."""
+    img_id = _run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", image_ref],
+        check=True,
+        env=docker_env,
+        operation=operation,
+    ).stdout.strip()
+    if _IMAGE_ID_RE.fullmatch(img_id) is None:
+        raise RuntimeError(f"invalid image id returned during {operation}")
+    return img_id
+
+
+def _inspect_ephemeral_image_id(
+    expected_img: str,
+    *,
+    docker_env: dict[str, str],
+    operation: str,
+) -> str | None:
+    """Return sole full image ID if present, None if absent; fail closed on malformed/ambiguous output or Docker errors."""
+    out = _run(
+        ["docker", "images", "-q", "--no-trunc", expected_img],
+        check=True,
+        env=docker_env,
+        operation=operation,
+    ).stdout.strip()
+    if not out:
+        return None
+    unique_ids = sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
+    if len(unique_ids) != 1 or _IMAGE_ID_RE.fullmatch(unique_ids[0]) is None:
+        raise RuntimeError(f"malformed or ambiguous image listing during {operation}")
+    return unique_ids[0]
+
+
+def _inspect_container_image_id(
+    container_ref: str,
+    *,
+    docker_env: dict[str, str],
+    operation: str,
+) -> str:
+    """Resolve and validate the immutable sha256 image ID on a container."""
+    img_id = _run(
+        ["docker", "container", "inspect", "--format", "{{.Image}}", container_ref],
+        check=True,
+        env=docker_env,
+        operation=operation,
+    ).stdout.strip()
+    if _IMAGE_ID_RE.fullmatch(img_id) is None:
+        raise RuntimeError(f"invalid image id on container during {operation}")
+    return img_id
+
+
+def _remove_container_checked(
+    container_ref: str,
+    *,
+    docker_env: dict[str, str],
+    operation: str,
+) -> None:
+    """Force-remove a temporary container by immutable ID, confirming absence via checked query."""
+    if _CONTAINER_ID_RE.fullmatch(container_ref) is None:
+        raise RuntimeError(f"invalid container id during {operation}")
+    res = _run(
+        ["docker", "rm", "-f", container_ref],
+        check=False,
+        env=docker_env,
+        operation=operation,
+    )
+    if res.returncode == 0:
+        return
+    remaining = _run(
+        ["docker", "ps", "-aq", "--no-trunc", "--filter", f"id={container_ref}"],
+        check=True,
+        env=docker_env,
+        operation=f"{operation} verify absent",
+    ).stdout.strip()
+    if remaining:
+        raise RuntimeError(f"{operation} failed (rc={res.returncode})")
+
+
+def _verify_api_container_image(
+    state_dir: Path,
+    profile: str,
+    project_name: str,
+    env: dict[str, str],
+    redact_values: tuple[str, ...],
+    *,
+    docker_env: dict[str, str],
+    expected_image_id: str | None = None,
+    expected_container_id: str | None = None,
+) -> tuple[str, str]:
+    """Confirm the running canal-control-api container matches ID, tag, and expected image ID."""
+    cids = [
+        ln.strip()
+        for ln in _run(
+            _compose_cmd(state_dir, profile, project_name, "ps", "-q", "canal-control-api"),
+            env=env,
+            redact_values=redact_values,
+            operation="compose ps canal-control-api",
+        ).stdout.splitlines()
+        if ln.strip()
+    ]
+    if len(set(cids)) != 1:
+        raise RuntimeError("expected exactly one running canal-control-api container")
+    cid = cids[0]
+    if _CONTAINER_ID_RE.fullmatch(cid) is None:
+        raise RuntimeError("invalid container id for running canal-control-api container")
+    if expected_container_id is not None and cid != expected_container_id:
+        raise RuntimeError("running canal-control-api container was replaced during verification")
+    container_img_id = _run(
+        ["docker", "container", "inspect", "--format", "{{.Image}}", cid],
+        check=True,
+        env=docker_env,
+        operation="inspect canal-control-api container image",
+    ).stdout.strip()
+    if _IMAGE_ID_RE.fullmatch(container_img_id) is None:
+        raise RuntimeError("invalid image id on running canal-control-api container")
+    tag_img_id = _inspect_image_id(
+        _expected_image_tag(project_name),
+        docker_env=docker_env,
+        operation="verify canal-control-api tag image id",
+    )
+    if container_img_id != tag_img_id:
+        raise RuntimeError("running canal-control-api container image id does not match tag")
+    if expected_image_id is not None and container_img_id != expected_image_id:
+        raise RuntimeError("running canal-control-api container image id does not match built image")
+    return cid, container_img_id
 
 
 @contextmanager
@@ -889,6 +1024,7 @@ def verify_stack(
     profile: str,
     db_platform: str | None = None,
     docker_env: dict[str, str] | None = None,
+    expected_image_id: str | None = None,
 ) -> dict[str, Any]:
     """Run live endpoint, TLS, exact metrics, RBAC, Redis isolation, RSS/mem, and pool checks."""
     project_name, env_vals = _verify_owner_and_project(state_dir)
@@ -905,12 +1041,35 @@ def verify_stack(
     redis_cred = env_vals["REDIS_" + "PASSWORD"]
     internal_hdr = "X-Munbon-Internal-" + "Token"
 
+    # Check 1: verify running canal-control-api container ID & image BEFORE health wait (H3).
+    api_cid, api_img_id = _verify_api_container_image(
+        state_dir,
+        profile,
+        project_name,
+        env,
+        redactions,
+        docker_env=resolved_docker_env,
+        expected_image_id=expected_image_id,
+    )
+
     _wait_for_health(base_url)
 
     ready_payload = _wait_for_ready(base_url)
     for domain in ("flow", "scheduler", "ros_gis", "bff"):
         if ready_payload["checks"].get(domain) != "ok":
             raise RuntimeError(f"/ready domain {domain} not ok")
+
+    # Check 2: confirm same container ID & image immediately BEFORE authenticated/Redis probes (H3 residual).
+    _verify_api_container_image(
+        state_dir,
+        profile,
+        project_name,
+        env,
+        redactions,
+        docker_env=resolved_docker_env,
+        expected_image_id=api_img_id,
+        expected_container_id=api_cid,
+    )
 
     # Negative + positive /metrics auth checks.
     if _http_request("GET", f"{base_url}/metrics")[0] != 401:
@@ -1093,10 +1252,19 @@ def verify_stack(
 
     api_rss_mib = _measure_api_process_rss_mib(state_dir, profile, project_name, env, redactions)
 
-    img_ids = [ln.strip() for ln in _run(_compose_cmd(state_dir, profile, project_name, "images", "-q", "canal-control-api"), env=env, redact_values=redactions, operation="compose images").stdout.splitlines() if ln.strip()]
-    if len(set(img_ids)) != 1:
-        raise RuntimeError("expected exactly one image id for canal-control-api")
-    img_size = _run(["docker", "image", "inspect", "--format", "{{.Size}}", img_ids[0]], env=resolved_docker_env, operation="image inspect").stdout.strip()
+    # Check 3: final confirmation that container ID & image were not replaced during verification (H3 residual).
+    _verify_api_container_image(
+        state_dir,
+        profile,
+        project_name,
+        env,
+        redactions,
+        docker_env=resolved_docker_env,
+        expected_image_id=api_img_id,
+        expected_container_id=api_cid,
+    )
+
+    img_size = _run(["docker", "image", "inspect", "--format", "{{.Size}}", api_img_id], env=resolved_docker_env, operation="image inspect").stdout.strip()
     if not img_size.isdigit():
         raise RuntimeError("invalid image size readout")
     img_size_mb = round(int(img_size) / (1024 * 1024), 1)
@@ -1107,6 +1275,7 @@ def verify_stack(
         "profile": profile,
         "db_platform": db_platform or "linux/amd64",
         "ready": ready_payload,
+        "image_id": api_img_id,
         "image_size_mib": img_size_mb,
         "api_container_mem_mib": api_mem_mib,
         "api_process_rss_mib": api_rss_mib,
@@ -1121,53 +1290,219 @@ def verify_stack(
     }
 
 
+def _run_migrate_apply_verified(
+    state_dir: Path,
+    profile: str,
+    project_name: str,
+    mig_env: dict[str, str],
+    redact_values: tuple[str, ...],
+    *,
+    docker_env: dict[str, str],
+    target_image_id: str,
+    label: str,
+) -> int:
+    """Create canal-migrate without starting, verify .Image matches target_image_id, then start and remove."""
+    cid = ""
+    try:
+        _run(
+            _compose_cmd(
+                state_dir, profile, project_name, "--profile", "migrate",
+                "create", "--no-build", "--pull", "never", "--force-recreate", "canal-migrate",
+            ),
+            env=mig_env,
+            redact_values=redact_values,
+            operation=f"{label} create",
+        )
+        cids = [
+            ln.strip()
+            for ln in _run(
+                _compose_cmd(
+                    state_dir, profile, project_name, "--profile", "migrate",
+                    "ps", "-aq", "canal-migrate",
+                ),
+                env=mig_env,
+                redact_values=redact_values,
+                operation=f"{label} ps",
+            ).stdout.splitlines()
+            if ln.strip()
+        ]
+        if len(set(cids)) != 1:
+            raise RuntimeError(f"expected exactly one created container for {label}")
+        if _CONTAINER_ID_RE.fullmatch(cids[0]) is None:
+            raise RuntimeError(f"invalid container id for {label}")
+        cid = cids[0]
+        actual_img = _inspect_container_image_id(
+            cid, docker_env=docker_env, operation=f"{label} inspect image"
+        )
+        if actual_img != target_image_id:
+            raise RuntimeError(f"{label} container image id does not match target image")
+        proc = _run(
+            ["docker", "start", "-a", cid],
+            check=True,
+            env=docker_env,
+            redact_values=redact_values,
+            operation=label,
+        )
+        return proc.returncode
+    finally:
+        if cid:
+            _remove_container_checked(cid, docker_env=docker_env, operation=f"{label} rm")
+
+
+def _run_migrate_status_verified(
+    state_dir: Path,
+    profile: str,
+    project_name: str,
+    mig_env: dict[str, str],
+    redact_values: tuple[str, ...],
+    *,
+    docker_env: dict[str, str],
+    target_image_id: str,
+    idx: int,
+) -> dict[str, int]:
+    """Run migration status detached with an invocation nonce label, verify ownership before .Image/cleanup, then remove."""
+    invocation_id = secrets.token_hex(12)
+    label = f"canal-migrate status {idx}"
+    owned_cid = ""
+    primary_exc: BaseException | None = None
+    cleanup_exc: BaseException | None = None
+    try:
+        run_proc = _run(
+            _compose_cmd(
+                state_dir, profile, project_name, "--profile", "migrate",
+                "run", "-T", "-d", "-l", f"munbon.rc2.invocation={invocation_id}",
+                "canal-migrate", "python", "-m", "canal_control_api.migrations", "status",
+            ),
+            env=mig_env,
+            redact_values=redact_values,
+            operation=label,
+        )
+        raw_lines = [ln.strip() for ln in run_proc.stdout.splitlines() if ln.strip()]
+        if not raw_lines or _CONTAINER_ID_RE.fullmatch(raw_lines[-1]) is None:
+            raise RuntimeError(f"invalid container id from {label}")
+        candidate_cid = raw_lines[-1]
+        inspect_lines = _run(
+            [
+                "docker", "container", "inspect", "--format",
+                '{{.Image}}\n{{index .Config.Labels "munbon.rc2.invocation"}}',
+                candidate_cid,
+            ],
+            check=True,
+            env=docker_env,
+            operation=f"{label} inspect image",
+        ).stdout.splitlines()
+        if len(inspect_lines) != 2:
+            raise RuntimeError(f"malformed container inspect output for {label}")
+        actual_img = inspect_lines[0].strip()
+        actual_inv = inspect_lines[1].strip()
+        if actual_inv != invocation_id:
+            raise RuntimeError(f"{label} container ownership label mismatch")
+        owned_cid = candidate_cid
+        if _IMAGE_ID_RE.fullmatch(actual_img) is None:
+            raise RuntimeError(f"invalid image id on container during {label}")
+        if actual_img != target_image_id:
+            raise RuntimeError(f"{label} container image id does not match target image")
+        wait_rc = _run(
+            ["docker", "wait", owned_cid],
+            check=True,
+            env=docker_env,
+            operation=f"{label} wait",
+        ).stdout.strip()
+        if wait_rc != "0":
+            raise RuntimeError(f"{label} exited with status {wait_rc}")
+        logs_proc = _run(
+            ["docker", "logs", owned_cid],
+            check=True,
+            env=docker_env,
+            redact_values=redact_values,
+            operation=f"{label} logs",
+        )
+        return _parse_and_verify_migration_status(logs_proc.stdout)
+    except BaseException as exc:
+        primary_exc = exc
+        raise
+    finally:
+        if owned_cid:
+            try:
+                _remove_container_checked(owned_cid, docker_env=docker_env, operation=f"{label} rm")
+            except BaseException as exc:
+                cleanup_exc = exc
+        else:
+            try:
+                owned_ids = [
+                    ln.strip()
+                    for ln in _run(
+                        [
+                            "docker", "ps", "-aq", "--no-trunc",
+                            "--filter", f"label=munbon.rc2.invocation={invocation_id}",
+                        ],
+                        check=True,
+                        env=docker_env,
+                        operation=f"{label} find owned",
+                    ).stdout.splitlines()
+                    if ln.strip()
+                ]
+            except BaseException as exc:
+                cleanup_exc = exc
+            else:
+                for oid in owned_ids:
+                    try:
+                        _remove_container_checked(oid, docker_env=docker_env, operation=f"{label} rm")
+                    except BaseException as exc:
+                        if cleanup_exc is None:
+                            cleanup_exc = exc
+        if cleanup_exc is not None:
+            if primary_exc is None:
+                raise cleanup_exc
+            raise RuntimeError(f"{primary_exc}; cleanup also failed: {cleanup_exc}") from primary_exc
+
+
 def _cmd_migrate(
     state_dir: Path,
     profile: str,
     project_name: str,
     env: dict[str, str],
     redact_values: tuple[str, ...],
+    *,
+    expected_image_id: str | None = None,
+    docker_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    first = _run(
-        _compose_cmd(state_dir, profile, project_name, "--profile", "migrate", "run", "--rm", "canal-migrate"),
-        env=env,
-        redact_values=redact_values,
-        operation="canal-migrate pass 1",
+    resolved_docker_env = _docker_base_env() if docker_env is None else docker_env
+    if expected_image_id is not None:
+        if _IMAGE_ID_RE.fullmatch(expected_image_id) is None:
+            raise RuntimeError("invalid expected image id for canal-migrate")
+        target_image_id = expected_image_id
+    else:
+        target_image_id = _inspect_image_id(
+            _expected_image_tag(project_name),
+            docker_env=resolved_docker_env,
+            operation="resolve migrate image id",
+        )
+    mig_env = {**env, "CANAL_IMAGE": target_image_id}
+    first_rc = _run_migrate_apply_verified(
+        state_dir, profile, project_name, mig_env, redact_values,
+        docker_env=resolved_docker_env, target_image_id=target_image_id, label="canal-migrate pass 1",
     )
-    status1 = _run(
-        _compose_cmd(
-            state_dir, profile, project_name, "--profile", "migrate", "run", "--rm", "canal-migrate",
-            "python", "-m", "canal_control_api.migrations", "status",
-        ),
-        env=env,
-        redact_values=redact_values,
-        operation="canal-migrate status 1",
+    counts1 = _run_migrate_status_verified(
+        state_dir, profile, project_name, mig_env, redact_values,
+        docker_env=resolved_docker_env, target_image_id=target_image_id, idx=1,
     )
-    counts1 = _parse_and_verify_migration_status(status1.stdout)
-
-    second = _run(
-        _compose_cmd(state_dir, profile, project_name, "--profile", "migrate", "run", "--rm", "canal-migrate"),
-        env=env,
-        redact_values=redact_values,
-        operation="canal-migrate pass 2",
+    second_rc = _run_migrate_apply_verified(
+        state_dir, profile, project_name, mig_env, redact_values,
+        docker_env=resolved_docker_env, target_image_id=target_image_id, label="canal-migrate pass 2",
     )
-    status2 = _run(
-        _compose_cmd(
-            state_dir, profile, project_name, "--profile", "migrate", "run", "--rm", "canal-migrate",
-            "python", "-m", "canal_control_api.migrations", "status",
-        ),
-        env=env,
-        redact_values=redact_values,
-        operation="canal-migrate status 2",
+    counts2 = _run_migrate_status_verified(
+        state_dir, profile, project_name, mig_env, redact_values,
+        docker_env=resolved_docker_env, target_image_id=target_image_id, idx=2,
     )
-    counts2 = _parse_and_verify_migration_status(status2.stdout)
     if counts1 != counts2:
         raise RuntimeError("migration counts changed on idempotence re-run")
     return {
-        "first_rc": first.returncode,
-        "second_rc": second.returncode,
+        "first_rc": first_rc,
+        "second_rc": second_rc,
         "counts": counts2,
         "total_applied": sum(counts2.values()),
+        "image_id": target_image_id,
     }
 
 
@@ -1179,6 +1514,7 @@ def _cmd_down(
     redact_values: tuple[str, ...],
     *,
     docker_env: dict[str, str] | None = None,
+    expected_image_id: str | None = None,
 ) -> None:
     resolved_docker_env = _docker_base_env() if docker_env is None else docker_env
     _run(
@@ -1198,11 +1534,43 @@ def _cmd_down(
             f"containers={bool(rem_c)} volumes={bool(rem_v)} networks={bool(rem_n)}"
         )
     expected_img = _expected_image_tag(project_name)
-    present = _run(["docker", "image", "inspect", "--format", "{{.Id}}", expected_img], check=False, env=resolved_docker_env, operation="inspect ephemeral image")
-    if present.returncode == 0:
-        _run(["docker", "image", "rm", "-f", expected_img], check=True, env=resolved_docker_env, operation="remove ephemeral image")
-        still = _run(["docker", "image", "inspect", "--format", "{{.Id}}", expected_img], check=False, env=resolved_docker_env, operation="verify ephemeral image removed")
-        if still.returncode == 0:
+    found_id = _inspect_ephemeral_image_id(
+        expected_img,
+        docker_env=resolved_docker_env,
+        operation="inspect ephemeral image",
+    )
+    if found_id is not None:
+        if expected_image_id is not None and found_id != expected_image_id:
+            raise RuntimeError(
+                f"refusing to remove ephemeral tag pointing to unexpected image id: {expected_img}"
+            )
+        raw_tags = _run(
+            ["docker", "image", "inspect", "--format", "{{json .RepoTags}}", found_id],
+            check=True,
+            env=resolved_docker_env,
+            operation="inspect ephemeral image tags",
+        ).stdout.strip()
+        try:
+            repo_tags = json.loads(raw_tags)
+        except json.JSONDecodeError:
+            raise RuntimeError(f"malformed RepoTags for ephemeral image: {expected_img}") from None
+        if repo_tags is None:
+            repo_tags = []
+        if not isinstance(repo_tags, list) or not all(isinstance(t, str) for t in repo_tags):
+            raise RuntimeError(f"malformed RepoTags for ephemeral image: {expected_img}")
+        if any(t != expected_img for t in repo_tags):
+            raise RuntimeError(
+                f"refusing to remove ephemeral image id shared with unexpected tags: {expected_img}"
+            )
+        _run(["docker", "image", "rm", found_id], check=True, env=resolved_docker_env, operation="remove ephemeral image")
+        if (
+            _inspect_ephemeral_image_id(
+                expected_img,
+                docker_env=resolved_docker_env,
+                operation="verify ephemeral image removed",
+            )
+            is not None
+        ):
             raise RuntimeError(f"ephemeral image still present after removal: {expected_img}")
 
 
@@ -1244,7 +1612,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "migrate":
             _validate_rendered_compose(state_dir, args.profile, project_name, env, env_vals)
-            print(json.dumps(_cmd_migrate(state_dir, args.profile, project_name, env, redactions), indent=2))
+            print(json.dumps(_cmd_migrate(state_dir, args.profile, project_name, env, redactions, docker_env=docker_env), indent=2))
             return 0
         if args.command == "verify":
             _validate_rendered_compose(state_dir, args.profile, project_name, env, env_vals)
@@ -1258,6 +1626,7 @@ def main(argv: list[str] | None = None) -> int:
     primary_exc: BaseException | None = None
     down_exc: BaseException | None = None
     created_infra = False
+    built_image_id: str | None = None
     project_name = ""
     docker_env: dict[str, str] = {}
     env: dict[str, str] = {}
@@ -1271,14 +1640,61 @@ def main(argv: list[str] | None = None) -> int:
         env = _compose_env(state_dir, docker_env=docker_env, db_platform=db_platform)
         redactions = _secret_values_from_env(env_vals)
         _validate_rendered_compose(state_dir, args.profile, project_name, env, env_vals)
-        _run(_compose_cmd(state_dir, args.profile, project_name, "build", "canal-control-api"), env=env, redact_values=redactions, operation="compose build")
+        expected_img = _expected_image_tag(project_name)
+        iid_path = state_dir / "canal-image.iid"
         created_infra = True
-        _run(_compose_cmd(state_dir, args.profile, project_name, "up", "-d", "--wait", "postgis", "timescaledb", "redis"), env=env, redact_values=redactions, operation="compose up datastores")
-        mig = _cmd_migrate(state_dir, args.profile, project_name, env, redactions)
-        _run(_compose_cmd(state_dir, args.profile, project_name, "up", "-d", "--no-build", "canal-control-api"), env=env, redact_values=redactions, operation="compose up api")
-        ver = verify_stack(state_dir, profile=args.profile, db_platform=db_platform, docker_env=docker_env)
+        try:
+            _run(
+                [
+                    "docker", "buildx", "build",
+                    "--platform", "linux/amd64",
+                    "--load",
+                    "--iidfile", str(iid_path),
+                    "-t", expected_img,
+                    "-f", str(REPO_ROOT / "services" / "canal-control-api" / "Dockerfile"),
+                    str(REPO_ROOT),
+                ],
+                check=True,
+                env=docker_env,
+                redact_values=redactions,
+                operation="buildx build",
+            )
+            if iid_path.is_symlink() or not iid_path.is_file():
+                raise RuntimeError("missing or invalid buildx iidfile")
+            raw_iid = iid_path.read_text(encoding="utf-8").strip()
+            if _IMAGE_ID_RE.fullmatch(raw_iid) is None:
+                raise RuntimeError("invalid image id written to buildx iidfile")
+            built_image_id = raw_iid
+        finally:
+            if iid_path.exists() or iid_path.is_symlink():
+                iid_path.unlink()
+        runtime_env = {**env, "CANAL_IMAGE": built_image_id}
+        _run(_compose_cmd(state_dir, args.profile, project_name, "up", "-d", "--wait", "postgis", "timescaledb", "redis"), env=runtime_env, redact_values=redactions, operation="compose up datastores")
+        mig = _cmd_migrate(
+            state_dir,
+            args.profile,
+            project_name,
+            runtime_env,
+            redactions,
+            expected_image_id=built_image_id,
+            docker_env=docker_env,
+        )
+        _run(_compose_cmd(state_dir, args.profile, project_name, "up", "-d", "--no-build", "--pull", "never", "canal-control-api"), env=runtime_env, redact_values=redactions, operation="compose up api")
+        ver = verify_stack(
+            state_dir,
+            profile=args.profile,
+            db_platform=db_platform,
+            docker_env=docker_env,
+            expected_image_id=built_image_id,
+        )
         result_payload = {
-            "bootstrap": {"project_name": boot["project_name"], "image_tag": boot["image_tag"], "profile": boot["profile"], "tls_enabled": True},
+            "bootstrap": {
+                "project_name": boot["project_name"],
+                "image_tag": boot["image_tag"],
+                "image_id": built_image_id,
+                "profile": boot["profile"],
+                "tls_enabled": True,
+            },
             "migrations": mig,
             "verify": ver,
         }
@@ -1287,7 +1703,15 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if created_infra:
             try:
-                _cmd_down(state_dir, args.profile, project_name, env, redactions, docker_env=docker_env)
+                _cmd_down(
+                    state_dir,
+                    args.profile,
+                    project_name,
+                    env,
+                    redactions,
+                    docker_env=docker_env,
+                    expected_image_id=built_image_id,
+                )
             except BaseException as exc:
                 down_exc = exc
 

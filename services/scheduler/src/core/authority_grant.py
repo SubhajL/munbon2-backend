@@ -274,13 +274,14 @@ def verify_command_intent_row(row: Any) -> CommandIntent:
     content_hash = getattr(row, "intent_content_hash", None)
     if not isinstance(document_text, str) or not _is_sha256(content_hash):
         raise ValueError("intent row has no canonical document/hash")
+    detached: Exception | None = None
     try:
         document = json.loads(document_text)
         intent = CommandIntent.model_validate(document)
-    except (ValueError, TypeError, ValidationError) as error:
-        raise ValueError(
-            "intent document violates the CommandIntent contract"
-        ) from error
+    except (ValueError, TypeError, ValidationError):
+        detached = ValueError("intent document violates the CommandIntent contract")
+    if detached is not None:
+        raise detached
     canonical_text = canonicalize(intent.model_dump())
     if canonical_text != document_text or sha256_hex(canonical_text) != content_hash:
         raise ValueError("intent document is noncanonical or disagrees with its hash")
@@ -575,6 +576,7 @@ def _validate_approved_artifact(
     approval: Any, stored_snapshot: Mapping[str, Any], record: Any
 ) -> Mapping[str, Any]:
     """Validate the embedded Flow approval and every immutable runtime binding."""
+    detached: Exception | None = None
     try:
         artifact = _strict_approval_object(
             approval, _APPROVAL_KEYS, "commandability approval"
@@ -705,10 +707,12 @@ def _validate_approved_artifact(
             >= envelope["maximum_timestep_seconds"]
         ):
             raise ValueError("approval envelope bounds are invalid")
-    except (KeyError, TypeError, ValueError) as error:
-        raise AuthorityEvidenceCorruptError(
-            f"the stored commandability approval is corrupt: {error}"
-        ) from error
+    except (KeyError, TypeError, ValueError):
+        detached = AuthorityEvidenceCorruptError(
+            "the stored commandability approval is corrupt"
+        )
+    if detached is not None:
+        raise detached
     return artifact
 
 
@@ -719,12 +723,15 @@ def _validate_stored_commandable_release(record: Any) -> Mapping[str, Any]:
     is stored-evidence corruption. A structurally valid snapshot whose explicit
     commandability gates are not all true is an ordinary, bounded refusal.
     """
+    detached: Exception | None = None
     try:
         stored_snapshot = json.loads(record.model_snapshot_document_text)
-    except (ValueError, TypeError, AttributeError) as error:
-        raise AuthorityEvidenceCorruptError(
+    except (ValueError, TypeError, AttributeError):
+        detached = AuthorityEvidenceCorruptError(
             "the stored model snapshot document is unreadable"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     if not isinstance(stored_snapshot, Mapping):
         raise AuthorityEvidenceCorruptError(
             "the stored model snapshot document is not an object"
@@ -861,12 +868,15 @@ def validate_authority_evidence(
             "capability_mismatch",
             "the immutable outbox was compiled under a different capability pair",
         )
+    detached: Exception | None = None
     try:
         scope = parse_scope_document(canonicalize(dict(candidate.scope)))
-    except ValueError as error:
-        raise AuthorityEvidenceError(
-            "evidence_incomplete", f"scope document is malformed: {error}"
-        ) from error
+    except ValueError:
+        detached = AuthorityEvidenceError(
+            "evidence_incomplete", "scope document is malformed"
+        )
+    if detached is not None:
+        raise detached
     for _, gate in scope:
         if gate not in snapshot.capabilities:
             raise AuthorityEvidenceError(
@@ -1029,10 +1039,15 @@ def _verify_execution_authority_for_status(
     now: datetime,
     allowed_statuses: frozenset,
 ):
+    detached: Exception | None = None
     try:
         derived = derive_authority_grant_status(events, now)
-    except AuthorityHistoryCorruptError as error:
-        raise ExecutionAuthorityError("evidence_corrupt", str(error)) from error
+    except AuthorityHistoryCorruptError:
+        detached = ExecutionAuthorityError(
+            "evidence_corrupt", "authority grant history is corrupt"
+        )
+    if detached is not None:
+        raise detached
     if derived.status not in allowed_statuses:
         raise ExecutionAuthorityError(
             "grant_not_active", f"grant status is {derived.status}"
@@ -1065,10 +1080,12 @@ def _verify_execution_authority_for_status(
         )
     try:
         scope = parse_scope_document(grant.scope_document_text)
-    except (ValueError, TypeError) as error:
-        raise ExecutionAuthorityError(
-            "evidence_corrupt", f"stored scope document is corrupt: {error}"
-        ) from error
+    except (ValueError, TypeError):
+        detached = ExecutionAuthorityError(
+            "evidence_corrupt", "stored scope document is corrupt"
+        )
+    if detached is not None:
+        raise detached
     granted_gates = {gate for _, gate in scope}
     intent_rows = tuple(execution_context.intents)
     if not intent_rows:
@@ -1088,14 +1105,20 @@ def _verify_execution_authority_for_status(
             or intent_evidence.get("intent_set_sha256") != grant.intent_set_sha256
         ):
             raise ValueError("grant intent evidence is inconsistent")
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-        raise ExecutionAuthorityError(
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        detached = ExecutionAuthorityError(
             "evidence_corrupt", "the grant intent evidence is corrupt"
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     try:
         intents = tuple(verify_command_intent_row(row) for row in intent_rows)
-    except (AttributeError, TypeError, ValueError) as error:
-        raise ExecutionAuthorityError("intent_evidence_corrupt", str(error)) from error
+    except (AttributeError, TypeError, ValueError):
+        detached = ExecutionAuthorityError(
+            "intent_evidence_corrupt", "stored command intent evidence is corrupt"
+        )
+    if detached is not None:
+        raise detached
     batch_hashes = [row.intent_content_hash for row in intent_rows]
     if intent_set_sha256(batch_hashes) != grant.intent_set_sha256:
         raise ExecutionAuthorityError(

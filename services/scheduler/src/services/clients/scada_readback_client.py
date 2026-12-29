@@ -44,14 +44,15 @@ class ScadaReadbackClient:
         -> ContractViolation."""
         token = self._token_provider()
         url = self._base_url + _READBACK_PATH
+        detached: Exception | None = None
         try:
             response = await self._client.get(
                 url, headers={"Authorization": f"Bearer {token}"}
             )
-        except httpx.RequestError as error:
-            raise ScadaUnavailableError(
-                f"SCADA readback endpoint unreachable: {error}"
-            ) from error
+        except httpx.RequestError:
+            detached = ScadaUnavailableError("SCADA readback endpoint unreachable")
+        if detached is not None:
+            raise detached
 
         code = response.status_code
         if code == 503:
@@ -63,22 +64,24 @@ class ScadaReadbackClient:
 
         try:
             body = response.json()
-        except ValueError as error:
-            raise ScadaContractViolation("SCADA readback response is not valid JSON") from error
+        except ValueError:
+            detached = ScadaContractViolation("SCADA readback response is not valid JSON")
+        if detached is not None:
+            raise detached
         if not isinstance(body, dict) or not isinstance(body.get("gates"), dict):
             raise ScadaContractViolation("SCADA readback response has no gates object")
 
         readings: dict = {}
         for gate_id, gate in body["gates"].items():
             if not isinstance(gate, dict):
-                raise ScadaContractViolation(f"readback for gate {gate_id!r} is not an object")
+                raise ScadaContractViolation("SCADA readback gate entry is not an object")
             observed = gate.get("observed_level")
             quality = gate.get("quality")
             if observed is not None and not isinstance(observed, int):
                 raise ScadaContractViolation(
-                    f"observed_level for gate {gate_id!r} is not an integer or null"
+                    "SCADA readback observed_level is not an integer or null"
                 )
             if not isinstance(quality, str):
-                raise ScadaContractViolation(f"quality for gate {gate_id!r} is not a string")
+                raise ScadaContractViolation("SCADA readback quality is not a string")
             readings[gate_id] = {"observed_level": observed, "quality": quality}
         return readings

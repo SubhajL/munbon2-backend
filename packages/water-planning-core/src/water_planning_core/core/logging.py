@@ -24,6 +24,8 @@ def setup_logging(*, log_level: str = "INFO", environment: str = "production") -
         level=resolved_level,
     )
     logging.getLogger().setLevel(resolved_level)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     if _configured_state == state:
         return

@@ -76,8 +76,8 @@ async def submit_demands(
         )
         
     except Exception as e:
-        logger.error(f"Failed to submit demands: {e}")
-        raise HTTPException(status_code=500, detail=f"Demand submission failed: {str(e)}")
+        logger.error("Failed to submit demands", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Demand submission failed")
 
 
 @router.get("/demands/week/{week}", response_model=AggregatedDemands)
@@ -97,8 +97,8 @@ async def get_weekly_demands(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to get weekly demands: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve demands: {str(e)}")
+        logger.error("Failed to get weekly demands", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve demands")
 
 
 @router.get("/demands/status/{schedule_id}")
@@ -118,8 +118,8 @@ async def get_demand_processing_status(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to get processing status: {e}")
-        raise HTTPException(status_code=500, detail=f"Status check failed: {str(e)}")
+        logger.error("Failed to get processing status", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Status check failed")
 
 
 @router.post("/demands/validate")
@@ -144,8 +144,8 @@ async def validate_demands(
         }
         
     except Exception as e:
-        logger.error(f"Failed to validate demands: {e}")
-        raise HTTPException(status_code=500, detail=f"Validation failed: {str(e)}")
+        logger.error("Failed to validate demands", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Validation failed")
 
 
 @router.put("/demands/{demand_id}/priority")
@@ -178,8 +178,8 @@ async def update_demand_priority(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to update demand priority: {e}")
-        raise HTTPException(status_code=500, detail=f"Priority update failed: {str(e)}")
+        logger.error("Failed to update demand priority", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Priority update failed")
 
 
 @router.get("/demands/conflicts/{week}")
@@ -200,8 +200,8 @@ async def get_demand_conflicts(
         }
         
     except Exception as e:
-        logger.error(f"Failed to analyze conflicts: {e}")
-        raise HTTPException(status_code=500, detail=f"Conflict analysis failed: {str(e)}")
+        logger.error("Failed to analyze conflicts", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Conflict analysis failed")
 
 
 @router.post("/demands/aggregate/{week}")
@@ -223,5 +223,5 @@ async def trigger_demand_aggregation(
         }
         
     except Exception as e:
-        logger.error(f"Failed to aggregate demands: {e}")
-        raise HTTPException(status_code=500, detail=f"Aggregation failed: {str(e)}")
+        logger.error("Failed to aggregate demands", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Aggregation failed")

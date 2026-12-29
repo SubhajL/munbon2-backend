@@ -65,8 +65,8 @@ async def get_field_instructions(
         }
         
     except Exception as e:
-        logger.error(f"Failed to get field instructions: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve instructions: {str(e)}")
+        logger.error("Failed to get field instructions", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve instructions")
 
 
 @router.post("/instructions/download/{team}")
@@ -96,8 +96,8 @@ async def download_offline_instructions(
         }
         
     except Exception as e:
-        logger.error(f"Failed to generate offline package: {e}")
-        raise HTTPException(status_code=500, detail=f"Package generation failed: {str(e)}")
+        logger.error("Failed to generate offline package", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Package generation failed")
 
 
 @router.put("/operations/{operation_id}/report")
@@ -137,8 +137,8 @@ async def submit_operation_report(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to submit operation report: {e}")
-        raise HTTPException(status_code=500, detail=f"Report submission failed: {str(e)}")
+        logger.error("Failed to submit operation report", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Report submission failed")
 
 
 @router.post("/operations/{operation_id}/photo")
@@ -187,8 +187,8 @@ async def upload_operation_photo(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to upload photo: {e}")
-        raise HTTPException(status_code=500, detail=f"Photo upload failed: {str(e)}")
+        logger.error("Failed to upload photo", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Photo upload failed")
 
 
 @router.post("/teams/{team}/location")
@@ -219,8 +219,8 @@ async def update_team_location(
         }
         
     except Exception as e:
-        logger.error(f"Failed to update team location: {e}")
-        raise HTTPException(status_code=500, detail=f"Location update failed: {str(e)}")
+        logger.error("Failed to update team location", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Location update failed")
 
 
 @router.get("/teams/status")
@@ -239,8 +239,8 @@ async def get_all_teams_status(
         }
         
     except Exception as e:
-        logger.error(f"Failed to get teams status: {e}")
-        raise HTTPException(status_code=500, detail=f"Status retrieval failed: {str(e)}")
+        logger.error("Failed to get teams status", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Status retrieval failed")
 
 
 @router.post("/sync")
@@ -279,8 +279,8 @@ async def sync_field_data(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to sync field data: {e}")
-        raise HTTPException(status_code=500, detail=f"Sync failed: {str(e)}")
+        logger.error("Failed to sync field data", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Sync failed")
 
 
 @router.get("/gates/physical-markers")
@@ -301,5 +301,5 @@ async def get_gate_physical_markers(
         }
         
     except Exception as e:
-        logger.error(f"Failed to get gate markers: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve markers: {str(e)}")
+        logger.error("Failed to get gate markers", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve markers")
