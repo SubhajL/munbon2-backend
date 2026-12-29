@@ -1,0 +1,24 @@
+services:
+  canal-control-api:
+    mem_limit: 3072m
+    memswap_limit: 3072m
+    cpus: 2.0
+    pids_limit: 512
+    environment:
+      POOL_PROFILE: "gce-8gb"
+    command:
+      - uvicorn
+      - canal_control_api.main:create_runtime_app
+      - --factory
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+
+  canal-migrate:
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1.0
+    pids_limit: 128

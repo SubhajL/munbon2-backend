@@ -41,9 +41,12 @@
 | `S1e-R3-M1` | `W2-S1e` | `W2-S1g` | `services/scheduler/src/core/config.py` | Reject blank/valueless query tails (`?dsn=`, `?sslmode=`, `?&`, `?#frag`) and `#`/`\`/`@`/invalid bracketed IPv6 in standalone `_validate_scheduler_database_url` | `CLOSED (W2-S1g / PR #263)` |
 | `S1e-R3-L1-tests` | `W2-S1e` | `W2-S1g` | `services/scheduler/tests/` | Add `_env_file=None` + malformed-JSON env test in `test_r3_standalone_settings_hide_input_in_errors` and explicit depth-16/DAG copy-isolation assertions | `CLOSED (W2-S1g / PR #263)` |
 | `S1e-B20` | `W2-S1e` | `W2-S2c` | `services/scheduler/src/` (15 files: `services/clients/{control_flow_client,ros_gis_requirements_client,scada_execution_client,scada_readback_client,scada_validation_client}.py`, `repositories/control_plan_repository.py`, `core/{control_plan_lifecycle,activation_freeze,authority_grant,device_capabilities}.py`, `api/v1/endpoints/{control_plans,authority_grants}.py`, unmounted `api/{demands,field_ops,schedule}.py` incl. `api/schedule.py:46`) | Pre-existing B-20 error-sanitization backlog (`detail=str(error)` and upstream/persistence error strings; mounted 409 `FlowLineageConflictError` closed in `W2-S2a`) | `MITIGATED (W2-S1f mounted 5xx only; mounted 409 FlowLineageConflictError closed in W2-S2a)` |
-| `S1e-RUFF` | `W2-S1e` | `W2-S2a` | `services/scheduler/src/services/demand_aggregator.py` | 4 pre-existing ruff warnings (`F401`/`F841`) | `CLOSED (W2-S2a local commit)` |
+| `S1e-RUFF` | `W2-S1e` | `W2-S2a` | `services/scheduler/src/services/demand_aggregator.py` | 4 pre-existing ruff warnings (`F401`/`F841`) | `CLOSED (W2-S2a / PR #264)` |
 | `S1f-GCE` | `W2-S1a` / `W2-S1f` | `W2-S2d` | GCE Linux x86-64 (`e2-medium` 4 GB / `e2-standard-2` 8 GB; owner selected Option B `munbon-backups-nonprod` / `asia-southeast1-b` after `W2-S2b`) | Certify Linux x86-64 wheels (incl. `ortools==9.7.2996` + `protobuf==7.37.1`), actual RSS & pool ceilings (`<= 24` / `<= 44`), and `asyncpg` `sslmode=verify-ca`/`verify-full` root CA bundle | `OPEN` |
-| `S1f-METRICS` | `W2-S1f` | `W2-S2a` | `services/bff-water-planning/src/runtime.py`, `services/ros-gis-integration/src/runtime.py` | Add production Prometheus collectors via shared `water_planning_core.api.http_metrics` | `CLOSED (W2-S2a local commit)` |
+| `S1f-METRICS` | `W2-S1f` | `W2-S2a` | `services/bff-water-planning/src/runtime.py`, `services/ros-gis-integration/src/runtime.py` | Add production Prometheus collectors via shared `water_planning_core.api.http_metrics` | `CLOSED (W2-S2a / PR #264)` |
+| `W2-S2b-CI` | `W2-S2b` | `W2-S2c` | `.github/workflows/control-plane-hardening-tests.yml` | Wire `ops/canal-monolith-local-rc2/tests/test_local_rc2_artifacts.py` into CI once workflow edits are in scope | `OPEN` |
+| `W2-S2b-IMGID` | `W2-S2b` | `W2-S2c` | `ops/canal-monolith-local-rc2/local_rc2.py:1096-1165,1274-1279` | Capture immutable built image ID (`sha256:...`) and verify `canal-migrate` (`--no-build`) and running `canal-control-api` container match it (`R2-M2` residual) | `OPEN` |
+| `W2-S2b-RMERR` | `W2-S2b` | `W2-S2c` | `ops/canal-monolith-local-rc2/local_rc2.py:1200-1206` | Distinguish confirmed missing image vs daemon/permission error on `docker image inspect` non-zero rc during teardown (`R3-M1` residual) | `OPEN` |
 
 ---
 
@@ -485,7 +488,7 @@ Zero edits to sibling domain packages (`ros-gis-integration`, `bff-water-plannin
 
 ---
 
-## Slice `W2-S2a` Execution Record — **LOCAL COMMIT READY (NO PUSH/PR/MERGE)**
+## Slice `W2-S2a` Execution Record — **MERGED (PR `#264`, `608c11ce`)**
 
 - **DREP:** `munbon2-backend-3B-W2-S2-20261229-r2` (owner approved 4-slice structure `W2-S2a` → `W2-S2b` → `W2-S2c` → `W2-S2d`, disposable OrbStack `LOCAL-RC-2` for `W2-S2b`, Option B `munbon-backups-nonprod` / `asia-southeast1-b` for `W2-S2d` after `W2-S2b`).
 - **Base Commit (`origin/main`):** `38c9b24a4aa263b77d8b6efb17e07da94c6b862a` (PR `#263`, `W2-S1g`).
@@ -525,4 +528,41 @@ Zero edits to sibling domain packages (`ros-gis-integration`, `bff-water-plannin
     - Tier 2 R2 (Cross-family `gpt-6.3-astra` `high`, `EXIT_CODE=0`, `1m3s`, `22` JSONL events, `0` errors, prompt SHA-256 `5af407d5e2f1a5e0f892e07060f78e6b239d02ce8cefe6996295ca6fecf654df`, output SHA-256 `7be619cbbd5375b3d6756173d1d6aaf6c952c8702b7b69b7c74c5aa2eee5508a`, `COMPLETE`): **`0C, 0H, 1M (R2-M1 test-only), 0L`** (all 6 production remediation areas `FIXED`).
   - **Post-R2 Test-Only Polish:** Fixed `R2-M1` (`test_composition_app.py` exact single `_count`/`_sum` + exact label dicts) and Tier 1 R2 `LOW` (`test_http_metrics.py` `caplog`, raising `route.path`, `"200"` status) without touching any production bytes (no R3 loop needed).
 - **Assurance Note:** Cross-family OpenAI `gpt-6.3-astra` at `high` satisfied Draft B and QCHECK Tier 2 (`high` is not equivalent to `xhigh`). Post-R2 test-only polish was verified by `1×` WPC + Canal runs.
-- **Worktree Custody:** Temporary venv `/private/tmp/w2-s2a-canal-venv` removed after final verification; clean committed worktree `/private/tmp/munbon2-backend-w2-s2` retained for owner review (NO push, NO PR, NO merge, NO GCP calls).
+- **Worktree Custody:** Temporary venv `/private/tmp/w2-s2a-canal-venv` removed after final verification; PR `#264` merged to `origin/main` at `608c11cee82fcf1cdac3256926086ab4d1307b7f`, remote/local branch and worktree `/private/tmp/munbon2-backend-w2-s2` removed.
+
+---
+
+## Slice `W2-S2b` Execution Record — **LOCAL COMMIT READY (NO PUSH/PR/MERGE)**
+
+- **DREP:** `munbon2-backend-3B-W2-S2-20261229-r2` (slice 2 of 4: `W2-S2a` [PR `#264`] → **`W2-S2b`** → `W2-S2c` → `W2-S2d`).
+- **Base Commit (`origin/main`):** `608c11cee82fcf1cdac3256926086ab4d1307b7f` (PR `#264`, `W2-S2a`).
+- **Worktree & Branch:** `/private/tmp/munbon2-backend-w2-s2b` on `feat/w2-s2b-canal-monolith-docker-local-rc2`. Dirty primary checkout `/Users/subhajlimanond/dev/munbon2-backend` (`dab16304`) and `.codex/coding-log.current` untouched.
+- **Discovery (`RepoPromptCE`):** Bound Window 17 (`W2-S2b Canal Monolith Docker LOCAL-RC-2`, `/tmp/munbon2-backend-w2-s2b`, verified `git log` `@608c11c`). Read-only tools used: `bind_context`, `git`, `get_file_tree`, `read_file`, `file_search`.
+- **Scope (13 files: 2 modified, 11 created; zero Do-Not-Touch edits):**
+  - `services/canal-control-api/{Dockerfile,Dockerfile.dockerignore,CLAUDE.md}`
+  - `ops/canal-monolith-local-rc2/{docker-compose.yml,docker-compose.gce-4gb.yml,docker-compose.gce-8gb.yml,docker-compose.local-rc2.yml,pg-tls-entrypoint.sh,.env.example,local_rc2.py,README.md,tests/test_local_rc2_artifacts.py}`
+  - Wave 2 Coding Log (`S1e-RUFF`/`S1f-METRICS` → `CLOSED (W2-S2a / PR #264)`, `W2-S2a` header → `MERGED`, `W2-S2b-CI`/`W2-S2b-IMGID`/`W2-S2b-RMERR` logged).
+- **TDD RED Observed:** `test_local_rc2_artifacts.py` failed `7/7` before implementation (missing artifacts + 3 initial dummy URL literals cleaned).
+- **Live Disposable OrbStack `LOCAL-RC-2` (`gce-4gb`, R4 final run `munbon-canal-local-rc2-5a381f379d41`):**
+  - **Status:** **`pass` in `44s`** (active context endpoint pinned: `unix:///Users/subhajlimanond/.orbstack/run/docker.sock`).
+  - **Image (`linux/amd64`):** `646.8 MiB` (`munbon-canal-control-api:munbon-canal-local-rc2-5a381f379d41`, removed & verified absent on teardown).
+  - **Migrations (`2×` idempotent, `first_rc=0`, `second_rc=0`):** `ros_gis: 4`, `bff: 4`, `flow: 3`, `scheduler: 13` (`24/24` total).
+  - **Readiness & Metrics:** All 4 domains `ok`; exact `*_info == 1.0`, `scheduler_metrics_scrape_error == 0.0`, all 5 `canal_control_api_domain_metrics_scrape_error{domain} == 0.0`; `Cache-Control: no-store`; `/flow/metrics` & `/scheduler/metrics` `404`.
+  - **RBAC & Redis DB `4` Isolation:** Unauth `401`, wrong internal token `403`, operator `403` on `/metrics` & `/ros-gis/metrics`, admin `200`, pre-revocation `200`, Redis `SET OK` + DB `2/3/5` absence, post-revocation `401`.
+  - **Live TLS (`sslmode=verify-full` + `PGSSLROOTCERT`, `current_user` filtered, `0` non-SSL):** `postgis_tls_conns: 4`, `timescale_tls_conns: 1`, `total_db_conns: 5 <= 24` (`gce-4gb` ceiling).
+  - **Memory (`docker stats` + real Python `uvicorn` Linux `VmRSS`):** `canal-control-api` container `234.6 MiB / 1.5 GiB` (`0.45%` CPU), `api_process_rss_mib: 279.42 MiB` (zero self-match), `postgis` `65.98 MiB`, `timescaledb` `43.05 MiB`, `redis` `10.97 MiB`.
+  - **Note on local DB platform:** `db_platform: linux/arm64` selected automatically after verifying *both* exact pinned digest refs (`timescaledb-ha:pg15` and `redis:7-alpine`) were cached locally as `arm64`; `canal-control-api`, `canal-migrate`, and `postgis` ran `linux/amd64`.
+- **Verification Gates:**
+  - `ruff check --no-cache`: `All checks passed!`
+  - `ops/canal-monolith-local-rc2/tests` (R4 final bytes): **`8/8 × 3`** (`1.09s`, `0.96s`, `0.87s`).
+  - `services/canal-control-api/tests/unit` (R2 bytes — unchanged in R3/R4, via `python -m pytest`): **`59/59 × 3`** (`26.28s`, `25.38s`, `25.46s`).
+  - `tests/planning`: **`110/110`** (`10.02s`).
+  - `tests/security`: **`1,461/1,461`** (`1,457` + remaining `8/8` `test_ros_lambda_transport.py` after `npm ci` in `infra/pm2`).
+  - Protected baseline: **`71/71 OK`**. `git diff --check`: clean.
+- **`g2-agy-qcheck` Review Provenance (True Cross-Family: Gemini Tier 1 + OpenAI `gpt-6.3-astra` `high` Tier 2):**
+  - **R1 (`w2-s2b-r1.diff`, `1,676` lines, SHA-256 `56dee9a9...`):** Tier 1 (`6a22c370`, `0C, 2H, 5M, 4L`) & Tier 2 (`gpt-6.3-astra` `high`, `EXIT_CODE=0`, `3m30s`, `65` JSONL events, `0C, 5H, 7M, 2L`) → `BLOCK`. Batch-fixed ambient env stripping, unique project name, safe exclusive bootstrap + `ca.key` separation, redacted stderr, Redis stdin `requirepass` + value-less `-e REDISCLI_AUTH`, `timescaledb` `0:0`→`gosu` TLS bridge, `pg-tls-entrypoint.sh`, tight `Dockerfile.dockerignore`, shared `image:`, disabled `canal-migrate` healthcheck, exact `4/4/3/13` migrations, negative RBAC, proxy-free no-redirect HTTP opener, exact Prometheus parser, fail-closed teardown.
+  - **R2 (`w2-s2b-r1-to-r2.diff`, `2,010` lines, SHA-256 `8a8aa1a3...`):** Tier 1 (`845d3580`, `0C, 0H, 3M, 5L`) & Tier 2 (`gpt-6.3-astra` `high`, `EXIT_CODE=0`, `2m8s`, `41` JSONL events, `0C, 1H, 5M, 1L`) → `BLOCK — R2-H1`.
+  - **Recorded Rule #7 Bounded R3 (`w2-s2b-r2-to-r3.diff`, `600` lines, SHA-256 `346d5b45...`):** Tier 1 (`47fe79a5`, `0C, 0H` / `R2-H1`, `R2-M2` partial) & Tier 2 (`gpt-6.3-astra` `high`, `EXIT_CODE=0`, `2m8s`, `43` JSONL events, `0C, 0 new H, 1M, 2L` / `R2-H1`, `R2-M2`, `R3-M1`). Escalated to owner per Rule #7; owner authorized **Option A**.
+  - **Owner-Authorized Targeted R4 Confirm (`w2-s2b-r3-to-r4.diff`, `529` lines, SHA-256 `33f084b1...`):** Tier 1 (`597ffdee`, **`0C, 0H`**, `0` new regressions, `8/9` items `FIXED`, `R2-M2` partial) & Tier 2 (`gpt-6.3-astra` `high`, `EXIT_CODE=0`, `1m48s`, `44` JSONL events, SHA-256 `81e191c7...`, **`0C, 0H, 0 new M, 1L`**, `R2-H1` / `R3-L1..L4` / `R2-L2` / `R2-L5` `FIXED`). Residual `R2-M2` and `R3-M1` explicitly deferred as `W2-S2b-IMGID` and `W2-S2b-RMERR` (`Target: W2-S2c`); `R4-L1` noted non-blocking.
+- **Assurance Note:** Cross-family OpenAI `gpt-6.3-astra` at `high` satisfied QCHECK Tier 2 (`high` is not equivalent to `xhigh`). Live GCP Linux x86-64 VM sizing (`e2-medium` 4 GB / `e2-standard-2` 8 GB) remains `W2-S2d` (`S1f-GCE`).
+- **Worktree Custody:** Temporary venv `/private/tmp/w2-s2b-canal-venv` removed after final verification; clean committed worktree `/private/tmp/munbon2-backend-w2-s2b` retained for owner review (NO push, NO PR, NO merge, NO GCP calls).
