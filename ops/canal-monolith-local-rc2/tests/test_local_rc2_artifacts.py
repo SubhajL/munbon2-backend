@@ -9,6 +9,7 @@ import re
 import stat
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -1380,3 +1381,295 @@ def test_t09_image_id_binding_and_ci_wiring(tmp_path: Path, monkeypatch: pytest.
         "\n  control-plan-local-harness-tests:", 1
     )[0]
     assert "test_local_rc2_artifacts.py" in canal_job
+
+
+def test_migrate_status_cleanup_preserves_base_exception_and_all_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """W2-S2c-RC2-LOW: preserve non-Exception BaseException, collect all oid errors, preserve owned_cid primary."""
+    mod = _load_local_rc2_module()
+    built_id = "sha256:" + "1" * 64
+    d_env = {"DOCKER_HOST": "unix:///var/run/docker.sock", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    state_dir = tmp_path / "rc2-low-state"
+    boot = mod.bootstrap_state(state_dir, profile="gce-4gb", host_port=18124)
+    project_name = boot["project_name"]
+    clean_env = mod._compose_env(state_dir, docker_env=d_env)
+    redact_canary = "REDACT_CANARY_77"
+
+    # Case 1: KeyboardInterrupt & SystemExit primary identity preservation + redacted stderr + empty msg fallback.
+    for primary_exc in (KeyboardInterrupt("ctrl-c"), KeyboardInterrupt(), SystemExit(7)):
+        def _fake_base_primary(cmd: list[str], _p=primary_exc, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if "compose" in cmd and "run" in cmd:
+                raise _p
+            if cmd[:3] == ["docker", "ps", "-aq"]:
+                raise RuntimeError(f"ps boom {redact_canary}")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(mod.subprocess, "run", _fake_base_primary)
+        with pytest.raises(type(primary_exc)) as exc_info:
+            mod._run_migrate_status_verified(
+                state_dir,
+                "gce-4gb",
+                project_name,
+                clean_env,
+                (redact_canary,),
+                docker_env=d_env,
+                target_image_id=built_id,
+                idx=1,
+            )
+        assert exc_info.value is primary_exc
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
+        if isinstance(primary_exc, SystemExit):
+            assert exc_info.value.code == 7
+        err_out = capsys.readouterr().err
+        assert "cleanup also failed" in err_out
+        assert "[REDACTED]" in err_out
+        assert redact_canary not in err_out
+
+    # Case 1b: Failing stderr write()/flush() (BrokenPipeError & closed-stream ValueError) still preserves primary identity.
+    class _BrokenStderr:
+        def __init__(self, *, fail_on: str, exc: Exception) -> None:
+            self._fail_on = fail_on
+            self._exc = exc
+
+        def write(self, _text: str) -> int:
+            if self._fail_on == "write":
+                raise self._exc
+            return len(_text)
+
+        def flush(self) -> None:
+            if self._fail_on == "flush":
+                raise self._exc
+
+    for primary_exc in (KeyboardInterrupt("ctrl-c"), SystemExit(9)):
+        for fail_on, stream_exc in (
+            ("write", BrokenPipeError("broken pipe")),
+            ("flush", BrokenPipeError("broken pipe")),
+            ("write", ValueError("I/O operation on closed file")),
+        ):
+            def _fake_kbi_stderr(cmd: list[str], _p=primary_exc, **kw: Any) -> subprocess.CompletedProcess[str]:
+                if "compose" in cmd and "run" in cmd:
+                    raise _p
+                if cmd[:3] == ["docker", "ps", "-aq"]:
+                    raise RuntimeError("ps boom")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with monkeypatch.context() as mp:
+                mp.setattr(mod.subprocess, "run", _fake_kbi_stderr)
+                mp.setattr(mod.sys, "stderr", _BrokenStderr(fail_on=fail_on, exc=stream_exc))
+                with pytest.raises(type(primary_exc)) as err_info:
+                    mod._run_migrate_status_verified(
+                        state_dir,
+                        "gce-4gb",
+                        project_name,
+                        clean_env,
+                        (redact_canary,),
+                        docker_env=d_env,
+                        target_image_id=built_id,
+                        idx=1,
+                    )
+            assert err_info.value is primary_exc
+            if isinstance(primary_exc, SystemExit):
+                assert err_info.value.code == 9
+
+    # Case 2: 2-oid fallback cleanup attempts BOTH removals, retains BOTH error strings, and redacts summary.
+    oid1 = "aaaabbbb1111"
+    oid2 = "ccccdddd2222"
+    rm_attempted: list[str] = []
+
+    def _fake_two_oid_cleanup_fail(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if "compose" in cmd and "run" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=f"primary boom {redact_canary}")
+        if cmd[:3] == ["docker", "ps", "-aq"] and "--filter" in cmd:
+            flt = cmd[cmd.index("--filter") + 1]
+            if flt.startswith("label="):
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{oid1}\n{oid2}\n", stderr="")
+            if flt == f"id={oid1}":
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{oid1}\n", stderr="")
+            if flt == f"id={oid2}":
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{oid2}\n", stderr="")
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            target = cmd[-1]
+            rm_attempted.append(target)
+            if target == oid1:
+                return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="err_first_oid")
+            if target == oid2:
+                return subprocess.CompletedProcess(cmd, 3, stdout="", stderr="err_second_oid")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_two_oid_cleanup_fail)
+    with pytest.raises(RuntimeError) as two_oid_info:
+        mod._run_migrate_status_verified(
+            state_dir,
+            "gce-4gb",
+            project_name,
+            clean_env,
+            (redact_canary,),
+            docker_env=d_env,
+            target_image_id=built_id,
+            idx=1,
+        )
+    assert rm_attempted == [oid1, oid2]
+    msg = str(two_oid_info.value)
+    assert "rc=1" in msg
+    assert "rc=2" in msg
+    assert "rc=3" in msg
+    assert redact_canary not in msg
+    assert "[REDACTED]" in msg
+    assert isinstance(two_oid_info.value.__cause__, RuntimeError)
+    assert "rc=1" in str(two_oid_info.value.__cause__)
+
+    # Case 2b: Mixed Exception + BaseException cleanup orderings keep BOTH sibling & primary diagnostics redacted.
+    mixed_kbi = KeyboardInterrupt()
+    mixed_exit = SystemExit(7)
+    for first_err, second_err, expected_exc, sibling_hint in (
+        (RuntimeError(f"first {redact_canary}"), mixed_kbi, mixed_kbi, "first [REDACTED]"),
+        (mixed_exit, RuntimeError(f"second {redact_canary}"), mixed_exit, "second [REDACTED]"),
+    ):
+        rm_seen: list[str] = []
+
+        def _fake_mixed_cleanup(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+            if "compose" in cmd and "run" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=f"primary {redact_canary}")
+            if cmd[:3] == ["docker", "ps", "-aq"] and "--filter" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{oid1}\n{oid2}\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def _fake_mixed_rm(cid: str, _f=first_err, _s=second_err, **kw: Any) -> None:
+            rm_seen.append(cid)
+            if cid == oid1:
+                raise _f
+            raise _s
+
+        with monkeypatch.context() as mp:
+            mp.setattr(mod.subprocess, "run", _fake_mixed_cleanup)
+            mp.setattr(mod, "_remove_container_checked", _fake_mixed_rm)
+            with pytest.raises(type(expected_exc)) as mix_info:
+                mod._run_migrate_status_verified(
+                    state_dir,
+                    "gce-4gb",
+                    project_name,
+                    clean_env,
+                    (redact_canary,),
+                    docker_env=d_env,
+                    target_image_id=built_id,
+                    idx=1,
+                )
+        assert mix_info.value is expected_exc
+        assert rm_seen == [oid1, oid2]
+        mix_err = capsys.readouterr().err
+        assert "primary error during" in mix_err
+        assert "cleanup also failed" in mix_err
+        assert sibling_hint in mix_err
+        assert redact_canary not in mix_err
+
+    # Case 2c: Redaction marker crossing _run()'s 160-char truncation boundary is redacted BEFORE truncation across
+    # inspect, wait, fallback docker ps (find owned), and _remove_container_checked (verify absent).
+    boundary_marker = "BOUNDARY_CANARY_MARKER_XYZ987654"
+    boundary_prefix = boundary_marker[:15]
+    padded_stderr = ("x" * 145) + boundary_marker
+    seen_inv = {"val": ""}
+
+    for fail_stage in ("inspect", "wait", "find_owned", "verify_absent"):
+        def _fake_boundary(cmd: list[str], _stage=fail_stage, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if "compose" in cmd and "run" in cmd:
+                if _stage == "find_owned":
+                    raise KeyboardInterrupt("ctrl-c")
+                if _stage == "verify_absent":
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="primary")
+                lbl = cmd[cmd.index("-l") + 1]
+                seen_inv["val"] = lbl.split("=", 1)[1]
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{oid1}\n", stderr="")
+            if cmd[:3] == ["docker", "container", "inspect"]:
+                if _stage == "inspect":
+                    return subprocess.CompletedProcess(cmd, 2, stdout="", stderr=padded_stderr)
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{built_id}\n{seen_inv['val']}\n", stderr="")
+            if cmd[:2] == ["docker", "wait"]:
+                if _stage == "wait":
+                    return subprocess.CompletedProcess(cmd, 3, stdout="", stderr=padded_stderr)
+                return subprocess.CompletedProcess(cmd, 0, stdout="0\n", stderr="")
+            if cmd[:3] == ["docker", "ps", "-aq"] and "--filter" in cmd:
+                flt = cmd[cmd.index("--filter") + 1]
+                if flt.startswith("label="):
+                    if _stage == "find_owned":
+                        return subprocess.CompletedProcess(cmd, 4, stdout="", stderr=padded_stderr)
+                    return subprocess.CompletedProcess(cmd, 0, stdout=f"{oid1}\n", stderr="")
+                if flt == f"id={oid1}":
+                    if _stage == "verify_absent":
+                        return subprocess.CompletedProcess(cmd, 5, stdout="", stderr=padded_stderr)
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:3] == ["docker", "rm", "-f"]:
+                if _stage == "verify_absent":
+                    return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="rm fail")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(mod.subprocess, "run", _fake_boundary)
+        expected_type = KeyboardInterrupt if fail_stage == "find_owned" else RuntimeError
+        with pytest.raises(expected_type) as b_info:
+            mod._run_migrate_status_verified(
+                state_dir,
+                "gce-4gb",
+                project_name,
+                clean_env,
+                (boundary_marker,),
+                docker_env=d_env,
+                target_image_id=built_id,
+                idx=1,
+            )
+        combined = (
+            capsys.readouterr().err
+            + "\n"
+            + str(b_info.value)
+            + "\n"
+            + "".join(
+                traceback.format_exception(
+                    type(b_info.value), b_info.value, b_info.value.__traceback__
+                )
+            )
+        )
+        assert boundary_marker not in combined
+        assert boundary_prefix not in combined
+
+    # Case 3: post-ownership owned_cid removal failure preserves primary wait error and reports cleanup rc=4.
+    owned_cid = "eeeeffff3333"
+    owned_rm: list[str] = []
+    seen_inv = {"val": ""}
+
+    def _fake_owned_cid_cleanup_fail(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if "compose" in cmd and "run" in cmd:
+            lbl = cmd[cmd.index("-l") + 1]
+            seen_inv["val"] = lbl.split("=", 1)[1]
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{owned_cid}\n", stderr="")
+        if cmd[:3] == ["docker", "container", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{built_id}\n{seen_inv['val']}\n", stderr="")
+        if cmd[:2] == ["docker", "wait"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="1\n", stderr="")
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            owned_rm.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 4, stdout="", stderr="rm failed")
+        if cmd[:3] == ["docker", "ps", "-aq"] and f"id={owned_cid}" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{owned_cid}\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_owned_cid_cleanup_fail)
+    with pytest.raises(RuntimeError) as owned_info:
+        mod._run_migrate_status_verified(
+            state_dir,
+            "gce-4gb",
+            project_name,
+            clean_env,
+            (),
+            docker_env=d_env,
+            target_image_id=built_id,
+            idx=1,
+        )
+    assert owned_rm == [owned_cid]
+    owned_msg = str(owned_info.value)
+    assert "exited with status 1" in owned_msg
+    assert "rc=4" in owned_msg
+    assert isinstance(owned_info.value.__cause__, RuntimeError)
+    assert "exited with status 1" in str(owned_info.value.__cause__)

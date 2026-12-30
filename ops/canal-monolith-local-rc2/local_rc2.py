@@ -25,6 +25,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -146,6 +147,7 @@ def _remove_container_checked(
     container_ref: str,
     *,
     docker_env: dict[str, str],
+    redact_values: tuple[str, ...] = (),
     operation: str,
 ) -> None:
     """Force-remove a temporary container by immutable ID, confirming absence via checked query."""
@@ -155,6 +157,7 @@ def _remove_container_checked(
         ["docker", "rm", "-f", container_ref],
         check=False,
         env=docker_env,
+        redact_values=redact_values,
         operation=operation,
     )
     if res.returncode == 0:
@@ -163,10 +166,20 @@ def _remove_container_checked(
         ["docker", "ps", "-aq", "--no-trunc", "--filter", f"id={container_ref}"],
         check=True,
         env=docker_env,
+        redact_values=redact_values,
         operation=f"{operation} verify absent",
     ).stdout.strip()
     if remaining:
         raise RuntimeError(f"{operation} failed (rc={res.returncode})")
+
+
+def _warn_best_effort(message: str) -> None:
+    """Emit a diagnostic warning to stderr without overriding an active exception."""
+    try:
+        sys.stderr.write(message)
+        sys.stderr.flush()
+    except Exception:
+        pass
 
 
 def _verify_api_container_image(
@@ -1365,7 +1378,7 @@ def _run_migrate_status_verified(
     label = f"canal-migrate status {idx}"
     owned_cid = ""
     primary_exc: BaseException | None = None
-    cleanup_exc: BaseException | None = None
+    cleanup_excs: list[BaseException] = []
     try:
         run_proc = _run(
             _compose_cmd(
@@ -1389,6 +1402,7 @@ def _run_migrate_status_verified(
             ],
             check=True,
             env=docker_env,
+            redact_values=redact_values,
             operation=f"{label} inspect image",
         ).stdout.splitlines()
         if len(inspect_lines) != 2:
@@ -1406,6 +1420,7 @@ def _run_migrate_status_verified(
             ["docker", "wait", owned_cid],
             check=True,
             env=docker_env,
+            redact_values=redact_values,
             operation=f"{label} wait",
         ).stdout.strip()
         if wait_rc != "0":
@@ -1424,9 +1439,14 @@ def _run_migrate_status_verified(
     finally:
         if owned_cid:
             try:
-                _remove_container_checked(owned_cid, docker_env=docker_env, operation=f"{label} rm")
+                _remove_container_checked(
+                    owned_cid,
+                    docker_env=docker_env,
+                    redact_values=redact_values,
+                    operation=f"{label} rm",
+                )
             except BaseException as exc:
-                cleanup_exc = exc
+                cleanup_excs.append(exc)
         else:
             try:
                 owned_ids = [
@@ -1438,23 +1458,68 @@ def _run_migrate_status_verified(
                         ],
                         check=True,
                         env=docker_env,
+                        redact_values=redact_values,
                         operation=f"{label} find owned",
                     ).stdout.splitlines()
                     if ln.strip()
                 ]
             except BaseException as exc:
-                cleanup_exc = exc
+                cleanup_excs.append(exc)
             else:
                 for oid in owned_ids:
                     try:
-                        _remove_container_checked(oid, docker_env=docker_env, operation=f"{label} rm")
+                        _remove_container_checked(
+                            oid,
+                            docker_env=docker_env,
+                            redact_values=redact_values,
+                            operation=f"{label} rm",
+                        )
                     except BaseException as exc:
-                        if cleanup_exc is None:
-                            cleanup_exc = exc
-        if cleanup_exc is not None:
+                        cleanup_excs.append(exc)
+        if cleanup_excs:
+            def _fmt_excs(excs: list[BaseException]) -> str:
+                return _redact_text(
+                    "; ".join(str(err) or type(err).__name__ for err in excs),
+                    redact_values,
+                )
+
             if primary_exc is None:
-                raise cleanup_exc
-            raise RuntimeError(f"{primary_exc}; cleanup also failed: {cleanup_exc}") from primary_exc
+                if len(cleanup_excs) == 1:
+                    raise cleanup_excs[0]
+                non_exc = next(
+                    (err for err in cleanup_excs if not isinstance(err, Exception)),
+                    None,
+                )
+                if non_exc is not None:
+                    others = [err for err in cleanup_excs if err is not non_exc]
+                    if others:
+                        _warn_best_effort(
+                            f"[local_rc2] warning: cleanup failed during {label}: {_fmt_excs(others)}\n"
+                        )
+                    raise non_exc
+                raise RuntimeError(
+                    f"cleanup failed during {label}: {_fmt_excs(cleanup_excs)}"
+                ) from cleanup_excs[0]
+            if not isinstance(primary_exc, Exception):
+                _warn_best_effort(
+                    f"[local_rc2] warning: cleanup also failed during {label}: {_fmt_excs(cleanup_excs)}\n"
+                )
+            else:
+                redacted_primary = _fmt_excs([primary_exc])
+                non_exc = next(
+                    (err for err in cleanup_excs if not isinstance(err, Exception)),
+                    None,
+                )
+                if non_exc is not None:
+                    others = [err for err in cleanup_excs if err is not non_exc]
+                    detail = f"primary error during {label}: {redacted_primary}"
+                    if others:
+                        detail += f"; cleanup also failed: {_fmt_excs(others)}"
+                    _warn_best_effort(f"[local_rc2] warning: {detail}\n")
+                    raise non_exc
+                raise RuntimeError(
+                    f"{redacted_primary}; cleanup also failed: {_fmt_excs(cleanup_excs)}"
+                ) from primary_exc
 
 
 def _cmd_migrate(

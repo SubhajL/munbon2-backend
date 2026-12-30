@@ -40,12 +40,13 @@ class ScadaOperatorClient:
 
     async def is_healthy(self) -> bool:
         response = await self._get(_HEALTH_PATH)
+        detached: Optional[ScadaOperatorContractError] = None
         try:
             body = response.json()
-        except ValueError as error:
-            raise ScadaOperatorContractError(
-                "SCADA health response is not JSON"
-            ) from error
+        except ValueError:
+            detached = ScadaOperatorContractError("SCADA health response is not JSON")
+        if detached is not None:
+            raise detached
         if body != {"status": "healthy", "service": "scada-gate-control"}:
             raise ScadaOperatorContractError("SCADA health response is not healthy")
         return True
@@ -59,23 +60,37 @@ class ScadaOperatorClient:
             _CAPABILITIES_PATH,
             headers={"Authorization": f"Bearer {access_token}"},
         )
+        detached: Optional[ScadaOperatorContractError] = None
         try:
             body = response.json()
-            return validate_device_capability_snapshot(body)
-        except ValueError as error:
-            raise ScadaOperatorContractError(
+        except ValueError:
+            detached = ScadaOperatorContractError(
                 "SCADA capability response is not JSON"
-            ) from error
-        except DeviceCapabilityConfigError as error:
-            raise ScadaOperatorContractError(str(error)) from error
+            )
+        if detached is not None:
+            raise detached
+        snapshot: Optional[DeviceCapabilitySnapshot] = None
+        try:
+            snapshot = validate_device_capability_snapshot(body)
+        except DeviceCapabilityConfigError:
+            detached = ScadaOperatorContractError(
+                "SCADA capability snapshot is invalid"
+            )
+        if detached is not None:
+            raise detached
+        assert snapshot is not None
+        return snapshot
 
     async def _get(self, path: str, headers: Optional[dict] = None) -> httpx.Response:
+        detached: Optional[ScadaOperatorUnavailableError] = None
         try:
             response = await self._client.get(self._base_url + path, headers=headers)
-        except httpx.RequestError as error:
-            raise ScadaOperatorUnavailableError(
+        except httpx.RequestError:
+            detached = ScadaOperatorUnavailableError(
                 "SCADA operator read is unavailable"
-            ) from error
+            )
+        if detached is not None:
+            raise detached
         if response.status_code == 503 or response.status_code >= 500:
             raise ScadaOperatorUnavailableError("SCADA operator read is unavailable")
         if response.status_code != 200:

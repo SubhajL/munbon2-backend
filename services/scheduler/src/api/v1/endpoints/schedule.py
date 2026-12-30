@@ -259,6 +259,7 @@ async def approve_schedule(
         settings=active_settings,
     )
 
+    detached: Optional[HTTPException] = None
     try:
         schedule = await optimizer.approve_schedule(
             schedule_id,
@@ -268,21 +269,24 @@ async def approve_schedule(
         return ScheduleResponse.from_orm(schedule)
 
     except ValueError as e:
-        raise HTTPException(
+        logger.warning("Invalid schedule approval request: {}", type(e).__name__)
+        detached = HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
+            detail="Invalid schedule approval request",
         )
     except Exception as e:
         logger.error("Failed to approve schedule: {}", type(e).__name__)
-        raise HTTPException(
+        detached = HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to approve schedule"
+            detail="Failed to approve schedule",
         )
     finally:
         await ros_client.close()
         await gis_client.close()
         await flow_client.close()
         await weather_client.close()
+    if detached is not None:
+        raise detached
 
 
 @router.post(

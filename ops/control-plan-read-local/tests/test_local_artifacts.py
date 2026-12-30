@@ -54,7 +54,7 @@ def test_scheduler_bare_pytest_job_provides_required_postgres_url():
     )
 
     assert _workflow_step_env(pytest_step)["POSTGRES_URL"] == (
-        "postgresql://ci-dummy:ci-dummy@ci-dummy:5432/ci_dummy"
+        "postgresql://ci-dummy@ci-dummy:5432/ci_dummy"
     )
 
 
