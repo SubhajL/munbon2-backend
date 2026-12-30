@@ -50,7 +50,7 @@ python -m canal_control_api.migrations provision-timescale
 - **Pre-strip ASCII control checks** apply to all Redis URLs, PostgreSQL URLs (required and optional), `FLOW_MONITORING_INTERNAL_TOKEN`, `LOG_LEVEL`, JWT claims, and optional external URLs.
 - **4-domain PG/TS DSN query policy:** allow only single-valued non-empty `sslmode`, `application_name`, and `options`.
 - **Redis logical DB isolation is mandatory**: `bff=2`, `flow=3`, `scheduler=4` (revocation store), `ros_gis=5`. Never share Scheduler DB `4` with any other domain.
-- **GCE pool budgets** (`gce-4gb` `<= 24` connections, `gce-8gb` `<= 44`) are initial engineering ceilings; actual memory/load adequacy on GCE Linux x86-64 remains a `W2-S2d` cloud qualification gate.
+- **GCE pool budgets** (`gce-4gb` `<= 24` connections, `gce-8gb` `<= 44`): `gce-4gb` is certified on GCE Linux x86-64 (`e2-medium` 4 GB RAM, 0 swap, `W2-S2d` — steady-state `canal-control-api` `211.3 MiB` container / `245.32 MiB` Linux `VmRSS`, `5 <= 24` TLS DB connections, 0 OOM kills); `gce-8gb` (`e2-standard-2`) was skipped by owner decision given wide 4 GB headroom and remains an unexercised ceiling for higher load.
 - **Dark-by-default**: `GATES_API_ENABLED=false`, `CONTROL_EXECUTION_MODE=disabled`, `CONTROL_READBACK_RECONCILIATION_MODE=off`, `DAILY_REQUIREMENT_*=false`, `ROS_LEGACY_SYNC_ENABLED=false`, `BFF_LEGACY_SYNC_ENABLED=false`, `HYDRAULIC_COMMANDABILITY_APPROVAL_PATH` unset.
 - **Disambiguated external ROS**: `ROS_UPSTREAM_URL` defaults to `""` and is distinct from internal `http://ros-gis.internal` routing.
 
