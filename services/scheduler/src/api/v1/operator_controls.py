@@ -32,6 +32,13 @@ from ...services.clients.scada_operator_client import (
 
 _STEP_UP_REPLAY_TTL_SECONDS = 120
 _OPERATOR_UPSTREAM_TIMEOUT_SECONDS = 5.0
+_SAFE_CONFIRMATION_DETAILS = frozenset(
+    {
+        "a plan action requires plan id and version",
+        "a grant action requires only a grant id",
+        "operator confirmation does not match the action",
+    }
+)
 
 
 async def get_auth_step_up_client(
@@ -40,13 +47,16 @@ async def get_auth_step_up_client(
     active_settings = resolve_active_settings(connection)
     runtime = resolve_runtime(connection)
     borrowed = runtime.http_clients.auth if runtime is not None else None
+    detached: Optional[HTTPException] = None
     try:
         client = AuthStepUpClient(active_settings.auth_service_url, client=borrowed)
-    except ValueError as error:
-        raise HTTPException(
+    except ValueError:
+        detached = HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Auth step-up configuration is invalid",
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     try:
         yield client
     finally:
@@ -62,15 +72,18 @@ async def get_scada_operator_client(
         return
     runtime = resolve_runtime(connection)
     borrowed = runtime.http_clients.scada if runtime is not None else None
+    detached: Optional[HTTPException] = None
     try:
         client = ScadaOperatorClient(
             active_settings.scheduler_scada_base_url, client=borrowed
         )
-    except ValueError as error:
-        raise HTTPException(
+    except ValueError:
+        detached = HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="live SCADA configuration is invalid",
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     try:
         yield client
     finally:
@@ -83,13 +96,22 @@ def require_operator_confirmation(
     identity: str,
     version: Optional[int] = None,
 ) -> None:
+    detached: Optional[HTTPException] = None
     try:
         require_exact_confirmation(presented, action, identity, version)
     except OperatorConfirmationError as error:
-        raise HTTPException(
+        raw_detail = str(error)
+        safe_detail = (
+            raw_detail
+            if raw_detail in _SAFE_CONFIRMATION_DETAILS
+            else "operator confirmation does not match the action"
+        )
+        detached = HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(error),
-        ) from error
+            detail=safe_detail,
+        )
+    if detached is not None:
+        raise detached
 
 
 def _access_token(request: Request) -> str:
@@ -112,18 +134,21 @@ async def require_operator_step_up(
     request: Request, presented_code: Optional[str], client: AuthStepUpClient
 ) -> str:
     access_token = _access_token(request)
+    detached: Optional[HTTPException] = None
     try:
         await client.verify_step_up(access_token, presented_code or "")
-    except StepUpRejectedError as error:
-        raise HTTPException(
+    except StepUpRejectedError:
+        detached = HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="operator step-up was rejected",
-        ) from error
-    except (StepUpUnavailableError, StepUpContractError) as error:
-        raise HTTPException(
+        )
+    except (StepUpUnavailableError, StepUpContractError):
+        detached = HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="operator step-up is unavailable",
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     return access_token
 
 
@@ -144,17 +169,20 @@ async def consume_operator_step_up(
         f"{actor_subject}\0{presented_code}".encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
+    detached: Optional[HTTPException] = None
     try:
         consumed = await replay_store.set_if_absent(
             f"operator-step-up-used:{digest}",
             "1",
             expire=_STEP_UP_REPLAY_TTL_SECONDS,
         )
-    except Exception as error:
-        raise HTTPException(
+    except Exception:
+        detached = HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="operator step-up replay protection is unavailable",
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     if not consumed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -172,6 +200,7 @@ async def require_live_scada_capability(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="live SCADA capability evidence is unavailable",
         )
+    detached: Optional[HTTPException] = None
     try:
         async with asyncio.timeout(_OPERATOR_UPSTREAM_TIMEOUT_SECONDS):
             _, live = await asyncio.gather(
@@ -182,11 +211,13 @@ async def require_live_scada_capability(
         TimeoutError,
         ScadaOperatorUnavailableError,
         ScadaOperatorContractError,
-    ) as error:
-        raise HTTPException(
+    ):
+        detached = HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="live SCADA capability evidence is unavailable",
-        ) from error
+        )
+    if detached is not None:
+        raise detached
     pinned = getattr(request.app.state, "device_capability_snapshot", None)
     if pinned is None:
         pinned = empty_device_capability_snapshot()
