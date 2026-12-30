@@ -1,6 +1,6 @@
-# Track C1 Offline Archive & 59/59 Reconstruction (`W1-S4e-1`)
+# Track C1 Archive & 59/59 Reconstruction (`W1-S4e-1` / `W1-S4e-2`)
 
-This runbook covers the offline/hermetic Track C1 preservation and isolated reconstruction CLI (`tools/dev/w1_s4/c1_archive.py`). It preserves all **59** held assets (**25,657,354** bytes) pinned to commit `37700d521f841693e420cc3416ab788293053f95` byte-for-byte **without redaction or execution**. The **archive and deletion hold remains active** until separate `W1-S4e-2` and deletion gates are explicitly authorized and completed.
+This runbook covers the Track C1 preservation and isolated reconstruction CLI (`tools/dev/w1_s4/c1_archive.py`). It preserves all **59** held assets (**25,657,354** bytes) pinned to commit `37700d521f841693e420cc3416ab788293053f95` byte-for-byte **without redaction or execution**. Non-production live GCS qualification (`W1-S4e-2`) is documented in Section 5 using **disposable qualification artifacts**; the **Track C1 repository deletion hold remains active** until durable preservation and explicit deletion authorization (Section 4) are completed.
 
 ## 1. Prerequisites
 
@@ -54,10 +54,48 @@ SRC=37700d521f841693e420cc3416ab788293053f95
 W1_S4E_RUN_REAL_C1_REPLAY=1 "$PY313" -m pytest -q tests/dev/test_w1_s4e_c1_archive.py -k test_s4e_real_59_file_replay
 ```
 
-## 4. Deferred `W1-S4e-2` & Separate C1 Deletion Gates
+## 4. `W1-S4e-2` Status & Separate Track C1 Deletion Gate
 
-- **`W1-S4e-2` (Live Restricted GCS Archive Upload):** Blocked until:
-  1. Written security and data-owner disposition of all **59** held members, including all **15** triage flags across 13 files (confirming exact non-redacted archival).
-  2. Separate authorization to provision a dedicated restricted immutable GCS archive bucket (separate from backups and exports), with CMEK, object retention, UBLA, PAP `enforced`, and separated archive-writer vs archive-verifier service accounts (zero static JSON keys).
-  3. Live 59/59 upload and isolated reconstruction drill verified against that bucket.
-- **Track C1 Repository Deletion (Separate Later PR):** Requires verified `W1-S4e-2` preservation proof, updated reference audit (`47` candidate refs / `25` `services/ros/scripts/` refs), tested replacement or explicit retirement of ROS workbook consumers, explicit removal authority, and updating `tests/planning/test_repo_hygiene_manifest.py` (`L1134-L1164`) while preserving strict root-set equality and proving exact absence of the retired path set.
+- **`W1-S4e-2` (Live Restricted Non-Prod GCS Archive Qualification):** **Completed** for non-production live transport, IAM separation, governance, and 59/59 reconstruction qualification (see Section 5 below). Written owner disposition `SEC-DISP-2026-12-30-APPROVED` authorizes non-redacted OpenPGP + CMEK restricted archival of all **59** held members (**25,657,354** bytes pinned at `37700d521f841693e420cc3416ab788293053f95`), including all **15** triage flags across 13 files. **Qualification runs use ephemeral OpenPGP and Ed25519 keys destroyed at teardown; retained objects under `qualification/w1-s4e2/` are disposable qualification artifacts, NOT a durable preservation copy.**
+- **Track C1 Repository Deletion (Separate Later PR — Still Blocked):** Requires ALL of:
+  1. Owner-approved **durable preservation archive** with durable offline recovery-key custody and independent signing/verification key retention (never ephemeral drill keys).
+  2. Recorded retained archive ID and receipt generation with verified **independent** 59/59 reconstruction **after the uploader session** has ended.
+  3. Updated reference audit (`47` candidate refs / `25` `services/ros/scripts/` refs), tested replacement or explicit retirement of ROS workbook consumers, explicit removal authority, and updating `tests/planning/test_repo_hygiene_manifest.py` (`L1134-L1164`) while preserving strict root-set equality and proving exact absence of the retired path set.
+
+## 5. `W1-S4e-2` · Live Restricted Non-Prod GCS Archive Qualification
+
+> **Boundary notice:** This section records **non-production** restricted Track C1 archive qualification (`gs://munbon-c1-archive-nonprod-29216315896`). Qualification drills generate **ephemeral** OpenPGP and Ed25519 keys destroyed at teardown, so objects under `qualification/w1-s4e2/` are **disposable qualification artifacts** (not a durable preservation copy). This qualification does **not** remove any Track C1 asset from Git, does **not** grant repository deletion authority, and does **not** touch production GCP projects, DB backups, or sanitized Parquet exports.
+
+| Component | Verified Non-Prod Value |
+| :--- | :--- |
+| **GCP Project** | `munbon-backups-nonprod` (`29216315896`, `asia-southeast1`) |
+| **Restricted Archive Bucket** | `gs://munbon-c1-archive-nonprod-29216315896` (`ASIA-SOUTHEAST1`, `STANDARD`, UBLA enabled, Public Access Prevention `enforced`, unlocked `2592000s` / 30-day retention, `604800s` / 7-day soft delete) |
+| **Bucket Lock Policy** | **DISABLED (no Bucket Lock)** — irreversible Bucket Lock is explicitly excluded. |
+| **Cloud KMS CMEK** | Reused `projects/munbon-backups-nonprod/locations/asia-southeast1/keyRings/munbon-backups-kr/cryptoKeys/gcs-backups-cmek` (no KMS mutations) |
+| **Archive Writer SA** | `munbon-c1-archive-writer` (among 10 queried IAM permissions: `storage.objects.create`, `storage.objects.get`, `storage.objects.list` granted; `delete`, `update`, `restore`, `overrideUnlockedRetention`, and `buckets.{setIamPolicy,update,delete}` absent) |
+| **Archive Verifier SA** | `munbon-c1-archive-verifier` (among 10 queried IAM permissions: `storage.objects.get`, `storage.objects.list` granted; all 8 tested write/delete/admin permissions absent) |
+| **Local Qualification Auth** | `<operator-principal>` holds `roles/iam.serviceAccountTokenCreator` on both SAs for short-lived `gcloud` impersonation (zero static JSON key files). |
+| **Owner Disposition Ref** | `SEC-DISP-2026-12-30-APPROVED` (all **59** files / **25,657,354** bytes, including **13** flagged files / **15** triage flags, non-redacted OpenPGP + CMEK archival) |
+| **Qualification Prefix** | `qualification/w1-s4e2` (disposable qualification artifacts; strictly isolated from DB backup and export buckets) |
+
+### Running the Opt-In Live Non-Prod Archive Drill
+
+Default offline `pytest` never contacts Google Cloud and reports `0` skipped tests. To re-run the live non-prod archive and 59/59 isolated reconstruction drill (requires active `gcloud` auth, `gpg`, `gpgconf`, `openssl`, `git`, and local commit `37700d521f841693e420cc3416ab788293053f95`):
+
+```sh
+PY313=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3
+
+# Offline guardrail & sanitization tests (0 skipped, safe in shallow CI)
+"$PY313" -m pytest -q tests/dev/test_w1_s4e2_live_gcs_lab.py
+
+# Opt-in live non-prod restricted GCS archive + 59/59 reconstruction drill (0 skipped required)
+W1_S4E2_RUN_LIVE_GCS_LAB=1 "$PY313" -m pytest -q tests/dev/test_w1_s4e2_live_gcs_lab.py
+```
+
+The live drill verifies:
+1. Effective IAM separation via `testIamPermissions` (10 queried permissions: writer grants exactly `create`/`get`/`list`; verifier grants exactly `get`/`list`; unexpected returned permissions rejected) plus live HTTP `403` on verifier upload, writer `DELETE`, and writer overwrite `POST`.
+2. Double-generated and cross-verified private manifests via `tools/dev/c1_inventory.py` outside Git, with schema/stderr redaction validation and fail-closed `0o700` teardown.
+3. Live CLI `archive` subprocess using `gcloud_impersonation` (`munbon-c1-archive-writer`), emitting redacted single-line `C1_ARCHIVED` JSON (`59` files, `25,657,354` bytes, `hold: true`).
+4. Duplicate `archive_id` rejection (`rc=4`, `ARCHIVE_CONFLICT`) and direct `ifGenerationMatch=0` HTTP `412` (`ObjectAlreadyExistsError`).
+5. Remote `receipt.json` redaction (zero plaintext Track C1 paths, nested basenames, or member digests), exact pinned `disposition_ref == SEC-DISP-2026-12-30-APPROVED`, positive-integer CMEK `cryptoKeyVersions/[1-9][0-9]*` and `2592000s` retention enforcement, plus live negative reader governance rejections (`GOVERNANCE_VIOLATION`) for wrong KMS prefix and stricter `min_retention_seconds`.
+6. Wrong `expected_receipt_generation` rejection (`rc=4`, `OBJECT_MISSING` via GCS HTTP `404`, empty `out_dir`) followed by live CLI `reconstruct` subprocess using `gcloud_impersonation` (`munbon-c1-archive-verifier`) pinned to `expected_receipt_generation`, asserting returned generation equality and descriptor-relative non-executing **59/59 byte-exact reconstruction** (`25,657,354` bytes) with `0o700`/`0o600` owner-only permissions, `st_nlink == 1`, zero execution, unchanged `git status`, and fail-closed removal of all private temporary directories.
