@@ -14,6 +14,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tools.dev.w1_s4 import (  # noqa: E402
+    ALLOWED_METADATA_KEYS,
+    DAILY_WATER_LEVEL_COLUMNS,
     EXPORT_SCHEMA,
     PARQUET_CREATED_BY,
     DailyWaterLevelRow,
@@ -47,6 +49,7 @@ def test_s4d_pyarrow_interop() -> None:
     assert pf.metadata.created_by == PARQUET_CREATED_BY
     table = pf.read()
     assert table.num_rows == 2
+    assert [field.name for field in table.schema] == list(DAILY_WATER_LEVEL_COLUMNS)
     assert table.schema.field("utc_day").type == pa.date32()
     assert table.schema.field("reading_count").type == pa.int64()
     assert table.schema.field("distinct_sensor_count").type == pa.int64()
@@ -56,7 +59,15 @@ def test_s4d_pyarrow_interop() -> None:
     for field in table.schema:
         assert field.nullable is False
     got_meta = {k.decode("utf-8"): v.decode("utf-8") for k, v in (table.schema.metadata or {}).items()}
+    assert set(got_meta.keys()) == set(ALLOWED_METADATA_KEYS)
     assert got_meta == metadata
+    for forbidden in ("sensor_id", "location_lat", "location_lng"):
+        assert forbidden not in table.schema.names
+        assert all(forbidden not in k and forbidden not in v for k, v in got_meta.items())
+        assert forbidden.encode("ascii") not in blob
     assert table.column("utc_day").to_pylist() == [date(2026, 12, 1), date(2026, 12, 2)]
     assert table.column("reading_count").to_pylist() == [12, 15]
+    assert table.column("distinct_sensor_count").to_pylist() == [5, 6]
     assert table.column("level_cm_mean").to_pylist() == [123.45, 130.10]
+    assert table.column("level_cm_stddev").to_pylist() == [4.56, 3.21]
+    assert table.column("level_cm_p50").to_pylist() == [122.00, 130.00]

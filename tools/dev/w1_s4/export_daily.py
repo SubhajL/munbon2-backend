@@ -201,6 +201,9 @@ _GCS_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
         "upload_chunk_bytes",
         "timeout_seconds",
         "expected_store_id",
+        "expected_kms_key_prefix",
+        "require_object_retention",
+        "min_retention_seconds",
         "tok" + "en_env",
         "auth",
     }
@@ -1864,6 +1867,24 @@ def _opt_bool(d: Mapping[str, Any], key: str, default: bool) -> bool:
     return bool(d[key])
 
 
+def _opt_nullable_str(d: Mapping[str, Any], key: str) -> str | None:
+    if key not in d or d[key] is None:
+        return None
+    val = d[key]
+    if type(val) is not str or not val:
+        raise ExportError(ExportErrorCode.INVALID_CONFIG)
+    return val
+
+
+def _opt_nullable_int(d: Mapping[str, Any], key: str) -> int | None:
+    if key not in d or d[key] is None:
+        return None
+    val = d[key]
+    if type(val) is not int:
+        raise ExportError(ExportErrorCode.INVALID_CONFIG)
+    return int(val)
+
+
 def _opt_pos_float(d: Mapping[str, Any], key: str, default: float) -> float:
     if key not in d:
         return default
@@ -1953,6 +1974,9 @@ def _build_export_store(gcs_raw: Any) -> tuple[GcsObjectStore, str]:
             allow_insecure_loopback_http=_opt_bool(gcs, "allow_insecure_loopback_http", False),
             upload_chunk_bytes=_opt_int(gcs, "upload_chunk_bytes", 262_144),
             timeout_seconds=_opt_pos_float(gcs, "timeout_seconds", 30.0),
+            expected_kms_key_prefix=_opt_nullable_str(gcs, "expected_kms_key_prefix"),
+            require_object_retention=_opt_bool(gcs, "require_object_retention", False),
+            min_retention_seconds=_opt_nullable_int(gcs, "min_retention_seconds"),
         )
         validate_export_store_id(cfg.store_id, expected_store_id=expected_store_id)
         provider = _build_token_provider(gcs)
