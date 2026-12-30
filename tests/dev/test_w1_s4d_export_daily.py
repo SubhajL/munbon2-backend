@@ -1695,6 +1695,7 @@ def test_s4d_runbook_and_hygiene() -> None:
         REPO_ROOT / "tests/dev/test_w1_s4d_export_daily.py",
         REPO_ROOT / "tests/dev/test_w1_s4d_disposable_lab.py",
         REPO_ROOT / "tests/dev/test_w1_s4d_pyarrow_interop.py",
+        REPO_ROOT / "tests/dev/test_w1_s4d2_live_gcs_lab.py",
         runbook,
     ]
     total = 0
@@ -1703,3 +1704,93 @@ def test_s4d_runbook_and_hygiene() -> None:
         total += len(findings)
     assert total == 0
     assert ALLOWED_METADATA_KEYS == frozenset(VALID_METADATA.keys())
+    import re
+
+    assert "before any `W1-S4d-2` run" not in text
+    assert "before any W1-S4d-2 run" not in text
+    email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+    ipv4_re = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+    has_runbook_email = bool(email_re.search(text))
+    has_runbook_ip = bool(ipv4_re.search(text))
+    assert not has_runbook_email, "email literal found in W1_S4D_SANITIZED_EXPORT.md"
+    assert not has_runbook_ip, "IPv4 literal found in W1_S4D_SANITIZED_EXPORT.md"
+
+    coding_log = REPO_ROOT / "coding-logs/2026-12-24-08-45-00 Coding Log (phase-3b-w1-s4-backup-export-archive).md"
+    log_text = coding_log.read_text(encoding="utf-8")
+    marker = "## Implementation & Verification (2026-12-30 +0700) - W1-S4d-2"
+    assert marker in log_text
+    s4d2_section = log_text.split(marker, 1)[1].split("\n## ", 1)[0]
+    has_log_email = bool(email_re.search(s4d2_section))
+    has_log_ip = bool(ipv4_re.search(s4d2_section))
+    assert not has_log_email, "email literal found in W1-S4d-2 Coding Log section"
+    assert not has_log_ip, "IPv4 literal found in W1-S4d-2 Coding Log section"
+
+
+def test_s4d2_export_store_governance_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.dev.w1_s4.export_daily import _build_export_store
+
+    monkeypatch.setenv("W1_S4D2_UNIT_TOK", "unit-bearer-value")
+    kms_prefix = (
+        "projects/munbon-backups-nonprod/locations/asia-southeast1"
+        "/keyRings/munbon-backups-kr/cryptoKeys/gcs-backups-cmek"
+    )
+    base_gcs: dict[str, Any] = {
+        "bucket": "munbon-exports-nonprod-29216315896",
+        "prefix": "qualification/w1-s4d2",
+        "expected_store_id": "gs://munbon-exports-nonprod-29216315896/qualification/w1-s4d2",
+        "tok" + "en_env": "W1_S4D2_UNIT_TOK",
+    }
+
+    store, expected_store_id = _build_export_store(
+        {
+            **base_gcs,
+            "expected_kms_key_prefix": kms_prefix,
+            "require_object_retention": True,
+            "min_retention_seconds": 2_592_000,
+        }
+    )
+    assert expected_store_id == base_gcs["expected_store_id"]
+    assert store._config.expected_kms_key_prefix == kms_prefix
+    assert store._config.require_object_retention is True
+    assert store._config.min_retention_seconds == 2_592_000
+
+    # Absent governance fields keep existing defaults.
+    default_store, _ = _build_export_store(base_gcs)
+    assert default_store._config.expected_kms_key_prefix is None
+    assert default_store._config.require_object_retention is False
+    assert default_store._config.min_retention_seconds is None
+
+    # Explicit null disables optional nullable governance fields.
+    null_store, _ = _build_export_store(
+        {
+            **base_gcs,
+            "expected_kms_key_prefix": None,
+            "require_object_retention": False,
+            "min_retention_seconds": None,
+        }
+    )
+    assert null_store._config.expected_kms_key_prefix is None
+    assert null_store._config.require_object_retention is False
+    assert null_store._config.min_retention_seconds is None
+
+    invalid_cases: list[dict[str, Any]] = [
+        {"expected_kms_key_prefix": ""},
+        {"expected_kms_key_prefix": "   "},
+        {"expected_kms_key_prefix": 123},
+        {"expected_kms_key_prefix": "projects/bad"},
+        {"expected_kms_key_prefix": kms_prefix + "/cryptoKeyVersions/1"},
+        {"require_object_retention": "true"},
+        {"require_object_retention": 1},
+        {"require_object_retention": None},
+        {"require_object_retention": True, "min_retention_seconds": True},
+        {"require_object_retention": True, "min_retention_seconds": 0},
+        {"require_object_retention": True, "min_retention_seconds": -60},
+        {"require_object_retention": True, "min_retention_seconds": 1.5},
+        {"require_object_retention": True, "min_retention_seconds": "2592000"},
+        {"require_object_retention": False, "min_retention_seconds": 2_592_000},
+        {"min_retention_seconds": 2_592_000},
+    ]
+    for override in invalid_cases:
+        with pytest.raises(ExportError) as exc:
+            _build_export_store({**base_gcs, **override})
+        assert exc.value.code is ExportErrorCode.INVALID_CONFIG

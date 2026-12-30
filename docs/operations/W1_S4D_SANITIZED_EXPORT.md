@@ -1,6 +1,6 @@
 # W1-S4d · Sanitized Daily Water-Level Parquet Export
 
-> **Boundary notice:** `W1-S4d` qualifies **offline/hermetic** and **disposable PostgreSQL 15 Docker lab** sanitized daily water-level Parquet export, create-only publication with `day_claims`, and read-only consumer verification. It **does not** provision live GCP/GCS export buckets, query production databases, schedule cron jobs, or certify live `pyarrow`/Google Colab runtime interoperability (which remains open under `W1_S4D_VERIFY_PYARROW=1` / `W1-S4d-2`).
+> **Boundary notice:** `W1-S4d` + `W1-S4d-2` qualify **offline/hermetic**, **disposable PostgreSQL 15 Docker lab**, **live non-prod GCS** (`gs://munbon-exports-nonprod-29216315896`), and **`pyarrow` `27.0.0` Parquet v1 deserialization** for sanitized daily water-level exports, create-only publication with `day_claims`, CMEK/retention governance, IAM separation, and read-only consumer verification. This **does not** grant production DB access, certify production schema/units sign-off, enable Bucket Lock, schedule live cron jobs, or certify Track C1 archival (`W1-S4e-2`).
 
 ## 1. Approved Source Schema Contracts (Read-Only Projection Only)
 
@@ -11,7 +11,7 @@
 | `lab_timestamptz_float8_v1` | `tools/dev/fixtures/smartfarm_sensor_lab_schema.sql` | `time TIMESTAMPTZ`, `sensor_id TEXT`, `level_cm DOUBLE PRECISION`, `location_lat`, `location_lng` | `false` |
 | `sensor_service_naive_utc_numeric52_v1` | `services/sensor-data/src/repository/timescale.repository.ts` | `time TIMESTAMP`, `sensor_id VARCHAR(255)`, `location_lat`, `location_lng`, `level_cm NUMERIC(5,2)`, `voltage`, `rssi`, `temperature`, `quality_score` | `true` (written via `toUTCTimestamp`) |
 
-Neither contract grants production release authority; data-owner sign-off on the live production schema and units is required before any `W1-S4d-2` run.
+Neither contract grants production release authority; data-owner sign-off on the live production schema and units is required before any production export run.
 
 ## 2. Privacy, Aggregation & Differencing Policy
 
@@ -61,8 +61,29 @@ W1_S4D_RUN_DOCKER_LAB=1 "$PY313" -m pytest -q tests/dev/test_w1_s4d_disposable_l
 W1_S4D_VERIFY_PYARROW=1 "$PY313" -m pytest -q tests/dev/test_w1_s4d_pyarrow_interop.py
 ```
 
-## 5. Deferred `W1-S4d-2` Prerequisites (Out of Scope Here)
+## 5. `W1-S4d-2` Live Non-Prod GCS Qualification
 
-1. Data-owner sign-off on live production `public.water_level_readings` schema, units, and suppression thresholds.
-2. Dedicated non-prod GCS export bucket (e.g. `gs://munbon-exports-nonprod-...`) separate from `gs://munbon-backups-nonprod-db-29216315896`, with separate `munbon-export-writer` and `munbon-colab-reader` identities.
-3. Execution of `W1_S4D_VERIFY_PYARROW=1 pytest -q tests/dev/test_w1_s4d_pyarrow_interop.py` inside a `pyarrow`-equipped environment / Google Colab before any live release.
+| Component | Verified Non-Prod Value |
+| :--- | :--- |
+| **GCP Project** | `munbon-backups-nonprod` (`29216315896`, `asia-southeast1`) |
+| **Export Bucket** | `gs://munbon-exports-nonprod-29216315896` (`ASIA-SOUTHEAST1`, `STANDARD`, UBLA enabled, PAP `enforced`, CMEK default key, **unlocked** `2592000` seconds / 30-day retention, 7-day soft delete; strictly isolated from `gs://munbon-backups-nonprod-db-29216315896`) |
+| **Bucket Lock Policy** | **DISABLED (no Bucket Lock)** |
+| **Cloud KMS CMEK** | `projects/munbon-backups-nonprod/locations/asia-southeast1/keyRings/munbon-backups-kr/cryptoKeys/gcs-backups-cmek` (reused existing non-prod key) |
+| **Export Writer SA** | `munbon-export-writer` in project `munbon-backups-nonprod` (`roles/storage.objectCreator` + `roles/storage.objectViewer` on export bucket only — no delete/overwrite) |
+| **Export Reader SA** | `munbon-export-reader` in project `munbon-backups-nonprod` (`roles/storage.objectViewer` on export bucket only — strictly read-only) |
+| **Local Qualification Auth** | `<operator-principal>` holds `roles/iam.serviceAccountTokenCreator` on both SAs for short-lived `gcloud` impersonation (zero static JSON key files) |
+
+`tools/dev/w1_s4/export_daily.py` (`_build_export_store`) accepts the optional GCS governance config keys `expected_kms_key_prefix`, `require_object_retention`, and `min_retention_seconds` and forwards them to `GcsStoreConfig`, matching `backup_job.py`.
+
+```sh
+# Opt-in live non-prod GCS + disposable PG 15 + pyarrow qualification (both flags required, 0 skipped)
+W1_S4D_RUN_LIVE_GCS_LAB=1 W1_S4D_VERIFY_PYARROW=1 /path/to/pyarrow-venv/bin/python \
+  -m pytest -q tests/dev/test_w1_s4d2_live_gcs_lab.py tests/dev/test_w1_s4d_pyarrow_interop.py
+```
+
+The live drill verifies create-only upload of `data.parquet`, `day_claims/{YYYY-MM-DD}.json`, and Ed25519 `receipt.json` with CMEK & `>= 2592000s` retention; sequential Step 1 pre-flight rejection of overlapping UTC days (`DIFFERENCING_RISK`) and duplicate `release_id` (`RUN_CONFLICT`) inside `publish_export()` plus independent server-side `ifGenerationMatch=0` HTTP `412` (`ObjectAlreadyExistsError`) enforcement via direct `create_object()` calls; effective IAM separation via GCS `testIamPermissions` (writer has `create`/`get` and lacks `delete`/`update`; reader has `get` and lacks `create`/`delete`/`update`) alongside live HTTP `403` probes (reader upload, writer `DELETE`, writer unguarded overwrite); negative reader governance mismatch rejections; raw-byte forbidden-content/canary scans and real `pyarrow` `27.0.0` deserialization of BOTH API-published and CLI-published GCS-downloaded Parquet v1 bytes (6 `REQUIRED` columns, exact types/values, 5 allowlisted metadata keys, zero forbidden strings); CLI `export` / `verify` roundtrip via `gcloud_impersonation`; and strict fail-closed Docker container & temp directory teardown.
+
+### Remaining Pre-Production Gates (Out of Scope Here)
+
+1. Data-owner sign-off on live production `public.water_level_readings` schema, units, and suppression thresholds before querying any production database.
+2. Separate Google Colab runtime check if a different `pyarrow` version or notebook environment is used downstream.
