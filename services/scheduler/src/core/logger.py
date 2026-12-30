@@ -54,6 +54,8 @@ def setup_logging(settings: Optional[Settings] = None) -> None:
     logging.getLogger("sqlalchemy.engine").setLevel(
         logging.INFO if active_settings.environment == "development" else logging.WARNING
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> Any:

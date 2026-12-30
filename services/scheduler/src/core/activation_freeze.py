@@ -95,12 +95,15 @@ def verify_activation_freeze(
     request_id: str,
 ) -> None:
     """Recompute the freeze from immutable rows + the snapshot; require equality."""
+    detached: Exception | None = None
     try:
         stored = json.loads(document_text)
-    except ValueError as error:
-        raise ActivationFreezeMismatchError(
-            f"activation document is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = ActivationFreezeMismatchError(
+            "activation document is not valid JSON"
+        )
+    if detached is not None:
+        raise detached
     stored_freeze = (
         stored["activation_freeze"]
         if isinstance(stored, Mapping) and "activation_freeze" in stored

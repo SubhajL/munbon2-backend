@@ -644,12 +644,20 @@ def test_t07_harness_safety_guards_redaction_metrics_and_teardown(tmp_path: Path
     with pytest.raises(RuntimeError, match="leftover resources"):
         mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
 
-    # _cmd_down propagates docker image rm -f failure (R3-M1).
+    # _cmd_down propagates docker image rm failure without -f (R3-M1 / W2-S2b-RMERR + M1 residual).
+    import json as _json
+
+    img_a = "sha256:" + "a" * 64
+    expected_tag = mod._expected_image_tag(project_name)
+
     def _fake_rm_fail(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        if cmd[:3] == ["docker", "image", "inspect"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="sha256:abc\n", stderr="")
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            assert cmd[-1] == expected_tag
+            return subprocess.CompletedProcess(cmd, 0, stdout=img_a + "\n", stderr="")
+        if cmd[:5] == ["docker", "image", "inspect", "--format", "{{json .RepoTags}}"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_json.dumps([expected_tag]), stderr="")
         if cmd[:3] == ["docker", "image", "rm"]:
-            assert cmd[-1] == mod._expected_image_tag(project_name)
+            assert cmd == ["docker", "image", "rm", img_a]
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="rm failed")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
@@ -657,32 +665,222 @@ def test_t07_harness_safety_guards_redaction_metrics_and_teardown(tmp_path: Path
     with pytest.raises(RuntimeError, match="remove ephemeral image"):
         mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
 
-    # _cmd_down succeeds when image is already absent (R3-M1).
+    # _cmd_down succeeds when image is confirmed absent (rc=0, empty stdout) (W2-S2b-RMERR).
     def _fake_absent_img(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        if cmd[:3] == ["docker", "image", "inspect"]:
-            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            assert cmd[-1] == mod._expected_image_tag(project_name)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(mod.subprocess, "run", _fake_absent_img)
     mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
 
-    # _validate_rendered_compose rejects empty/arbitrary image and duplicate sslmode (R2-M2 / R2-L3).
-    import json as _json
+    # _cmd_down fails closed when docker images check errors (daemon/permission failure) (W2-S2b-RMERR).
+    def _fake_images_err(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="permission denied")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    for bad_img, bad_dsn in (
-        ("", clean_env["POSTGRES_URL"]),
-        ("other-repo:tag", clean_env["POSTGRES_URL"]),
-        (mod._expected_image_tag(project_name), clean_env["POSTGRES_URL"] + "&sslmode=disable"),
+    monkeypatch.setattr(mod.subprocess, "run", _fake_images_err)
+    with pytest.raises(RuntimeError, match="rc=1"):
+        mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
+
+    # _cmd_down fails closed on malformed or ambiguous image listings without calling rm (M1).
+    for bad_out in ("not-a-digest\n", "sha256:short\n", "sha256:" + "a" * 64 + "\nsha256:" + "b" * 64 + "\n"):
+        rm_called = {"n": 0}
+
+        def _fake_bad_listing(cmd: list[str], _o=bad_out, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=_o, stderr="")
+            if cmd[:3] == ["docker", "image", "rm"]:
+                rm_called["n"] += 1
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(mod.subprocess, "run", _fake_bad_listing)
+        with pytest.raises(RuntimeError, match="malformed or ambiguous"):
+            mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
+        assert rm_called["n"] == 0
+
+    # _cmd_down refuses removal when tag points to unexpected image id (M1).
+    rm_mismatch = {"n": 0}
+
+    def _fake_mismatch_owner(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="sha256:" + "b" * 64 + "\n", stderr="")
+        if cmd[:3] == ["docker", "image", "rm"]:
+            rm_mismatch["n"] += 1
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_mismatch_owner)
+    with pytest.raises(RuntimeError, match="unexpected image id"):
+        mod._cmd_down(
+            state_dir, "gce-4gb", project_name, clean_env, (),
+            docker_env=d_env, expected_image_id="sha256:" + "a" * 64,
+        )
+    assert rm_mismatch["n"] == 0
+
+    # _cmd_down fails closed when image remains present after rm or post-rm check errors (W2-S2b-RMERR + M1 residual).
+    img_b = "sha256:" + "b" * 64
+    seen_rm: list[str] = []
+
+    def _fake_still_present(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=img_a + "\n", stderr="")
+        if cmd[:5] == ["docker", "image", "inspect", "--format", "{{json .RepoTags}}"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_json.dumps([expected_tag]), stderr="")
+        if cmd[:3] == ["docker", "image", "rm"]:
+            assert cmd == ["docker", "image", "rm", img_a]
+            seen_rm.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_still_present)
+    with pytest.raises(RuntimeError, match="still present"):
+        mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
+    assert seen_rm == [img_a]
+
+    # M1 residual: tag swapped to B right before rm -> rm targets ONLY immutable img_a (no -f), post-rm sees B and fails closed.
+    swap_calls = {"list": 0}
+    swap_rm: list[str] = []
+
+    def _fake_tag_swap(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            swap_calls["list"] += 1
+            return subprocess.CompletedProcess(cmd, 0, stdout=(img_a if swap_calls["list"] == 1 else img_b) + "\n", stderr="")
+        if cmd[:5] == ["docker", "image", "inspect", "--format", "{{json .RepoTags}}"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_json.dumps([expected_tag]), stderr="")
+        if cmd[:3] == ["docker", "image", "rm"]:
+            assert cmd == ["docker", "image", "rm", img_a]
+            swap_rm.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_tag_swap)
+    with pytest.raises(RuntimeError, match="still present"):
+        mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env, expected_image_id=img_a)
+    assert swap_rm == [img_a]
+
+    # R3-M1: concurrent tag added after RepoTags inspect -> docker image rm (no -f) conflicts and fails closed.
+    conflict_rm_cmds: list[list[str]] = []
+
+    def _fake_concurrent_tag_conflict(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=img_a + "\n", stderr="")
+        if cmd[:5] == ["docker", "image", "inspect", "--format", "{{json .RepoTags}}"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_json.dumps([expected_tag]), stderr="")
+        if cmd[:3] == ["docker", "image", "rm"]:
+            conflict_rm_cmds.append(list(cmd))
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="conflict: image is referenced in multiple repositories"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_concurrent_tag_conflict)
+    with pytest.raises(RuntimeError, match="remove ephemeral image"):
+        mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env, expected_image_id=img_a)
+    assert conflict_rm_cmds == [["docker", "image", "rm", img_a]]
+
+    # M1 residual + LOW-1: shared or malformed RepoTags -> refuses removal completely.
+    for bad_tags_out, expected_err in (
+        (_json.dumps([expected_tag, "other/repo:latest"]), "unexpected tags"),
+        (_json.dumps([""]), "unexpected tags"),
+        ("not-json", "malformed RepoTags"),
+        ("{}", "malformed RepoTags"),
+        ("[1]", "malformed RepoTags"),
     ):
+        bad_tags_rm = {"n": 0}
+
+        def _fake_bad_tags(cmd: list[str], _out=bad_tags_out, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=img_a + "\n", stderr="")
+            if cmd[:5] == ["docker", "image", "inspect", "--format", "{{json .RepoTags}}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=_out, stderr="")
+            if cmd[:3] == ["docker", "image", "rm"]:
+                bad_tags_rm["n"] += 1
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(mod.subprocess, "run", _fake_bad_tags)
+        with pytest.raises(RuntimeError, match=expected_err):
+            mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env, expected_image_id=img_a)
+        assert bad_tags_rm["n"] == 0
+
+    post_check_calls = {"n": 0}
+
+    def _fake_post_rm_err(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:4] == ["docker", "images", "-q", "--no-trunc"]:
+            post_check_calls["n"] += 1
+            if post_check_calls["n"] == 1:
+                return subprocess.CompletedProcess(cmd, 0, stdout=img_a + "\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="daemon unavailable")
+        if cmd[:5] == ["docker", "image", "inspect", "--format", "{{json .RepoTags}}"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_json.dumps([expected_tag]), stderr="")
+        if cmd[:3] == ["docker", "image", "rm"]:
+            assert cmd == ["docker", "image", "rm", img_a]
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_post_rm_err)
+    with pytest.raises(RuntimeError, match="rc=2"):
+        mod._cmd_down(state_dir, "gce-4gb", project_name, clean_env, (), docker_env=d_env)
+
+    # R2-M2: _remove_container_checked validates ID and confirms absence via checked docker ps -aq query.
+    valid_cid = "a1b2c3d4e5f6"
+    with pytest.raises(RuntimeError, match="invalid container id"):
+        mod._remove_container_checked("not-a-hex-cid", docker_env=d_env, operation="rm test")
+
+    def _fake_rm_stderr_spoof(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="No such container: other")
+        if cmd[:3] == ["docker", "ps", "-aq"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=valid_cid + "\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_rm_stderr_spoof)
+    with pytest.raises(RuntimeError, match="rc=1"):
+        mod._remove_container_checked(valid_cid, docker_env=d_env, operation="rm test")
+
+    def _fake_rm_ps_err(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="No such container")
+        if cmd[:3] == ["docker", "ps", "-aq"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="permission denied")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_rm_ps_err)
+    with pytest.raises(RuntimeError, match="rc=1"):
+        mod._remove_container_checked(valid_cid, docker_env=d_env, operation="rm test")
+
+    def _fake_rm_confirmed_absent(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="No such container")
+        if cmd[:3] == ["docker", "ps", "-aq"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_rm_confirmed_absent)
+    mod._remove_container_checked(valid_cid, docker_env=d_env, operation="rm test")
+
+    # _validate_rendered_compose rejects empty/arbitrary CANAL_IMAGE and duplicate sslmode with specific matches (R4-L1).
+
+    base_env_vals = mod._read_env_file(state_dir / ".env")
+    for bad_img, bad_dsn, expected_match in (
+        ("", base_env_vals["POSTGRES_URL"], "share the exact project-specific image reference"),
+        ("other-repo:tag", base_env_vals["POSTGRES_URL"], "share the exact project-specific image reference"),
+        (
+            mod._expected_image_tag(project_name),
+            base_env_vals["POSTGRES_URL"] + "&sslmode=disable",
+            "violates verify-full/host contract",
+        ),
+    ):
+        case_env_vals = {**base_env_vals, "CANAL_IMAGE": bad_img, "POSTGRES_URL": bad_dsn}
         bad_rendered = _json.dumps({
             "services": {
-                "canal-control-api": {"image": bad_img, "mem_limit": int(1536 * 1024 * 1024), "environment": {"POSTGRES_URL": bad_dsn, "TIMESCALE_URL": clean_env["TIMESCALE_URL"], "PGSSLROOTCERT": "/run/secrets/pg-ca.crt", "POOL_PROFILE": "gce-4gb"}},
-                "canal-migrate": {"image": bad_img, "environment": {"POSTGRES_URL": bad_dsn, "TIMESCALE_URL": clean_env["TIMESCALE_URL"], "PGSSLROOTCERT": "/run/secrets/pg-ca.crt"}},
+                "canal-control-api": {"image": bad_img, "mem_limit": int(1536 * 1024 * 1024), "environment": {"POSTGRES_URL": bad_dsn, "TIMESCALE_URL": case_env_vals["TIMESCALE_URL"], "PGSSLROOTCERT": "/run/secrets/pg-ca.crt", "POOL_PROFILE": "gce-4gb"}},
+                "canal-migrate": {"image": bad_img, "environment": {"POSTGRES_URL": bad_dsn, "TIMESCALE_URL": case_env_vals["TIMESCALE_URL"], "PGSSLROOTCERT": "/run/secrets/pg-ca.crt"}},
             }
         })
         monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=bad_rendered, stderr=""))
-        with pytest.raises(RuntimeError):
-            mod._validate_rendered_compose(state_dir, "gce-4gb", project_name, clean_env, mod._read_env_file(state_dir / ".env"))
+        with pytest.raises(RuntimeError, match=expected_match):
+            mod._validate_rendered_compose(state_dir, "gce-4gb", project_name, clean_env, case_env_vals)
 
     # _RSS_PROBE_SCRIPT ignores self-match, cat /tmp/uvicorn, and counts only real python uvicorn (R2-M1 / R3-L3).
     fake_proc = tmp_path / "fake_proc"
@@ -794,3 +992,391 @@ def test_t08_ops_and_service_files_pass_secret_scanner_and_legacy_checks():
             if finding.status == "blocked":
                 blocked.append(f"{rel}:{finding.rule}")
     assert blocked == [], f"blocked secret-scan findings: {blocked}"
+
+
+def test_t09_image_id_binding_and_ci_wiring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """W2-S2b-IMGID & W2-S2b-CI: immutable image ID verification and CI workflow wiring."""
+    mod = _load_local_rc2_module()
+    built_id = "sha256:" + "1" * 64
+    other_id = "sha256:" + "2" * 64
+    d_env = {"DOCKER_HOST": "unix:///var/run/docker.sock", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    state_dir = tmp_path / "imgid-state"
+    boot = mod.bootstrap_state(state_dir, profile="gce-4gb", host_port=18123)
+    project_name = boot["project_name"]
+    clean_env = mod._compose_env(state_dir, docker_env=d_env)
+
+    # _inspect_image_id accepts exact sha256 digest and rejects malformed values.
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=built_id + "\n", stderr=""),
+    )
+    assert mod._inspect_image_id("img:tag", docker_env=d_env, operation="test") == built_id
+    for bad_out in ("", "sha256:short", "not-a-digest"):
+        monkeypatch.setattr(
+            mod.subprocess,
+            "run",
+            lambda cmd, _o=bad_out, **kw: subprocess.CompletedProcess(cmd, 0, stdout=_o, stderr=""),
+        )
+        with pytest.raises(RuntimeError, match="image id"):
+            mod._inspect_image_id("img:tag", docker_env=d_env, operation="test")
+
+    # _cmd_migrate creates/verifies container .Image BEFORE docker start, uses detached invocation-nonce status, and cleans up (H3 + R2-M1).
+    status_out = "ros_gis: 4 applied\nbff: 4 applied\nflow: 3 applied\nscheduler: 13 applied\n"
+    apply_cid = "a1b2c3d4e5f6"
+    status_cids = ["b2c3d4e5f601", "c3d4e5f60102"]
+    mig_container_img = {"val": built_id}
+    status_state = {"idx": 0, "inv": {}, "img": built_id}
+    events: list[str] = []
+
+    def _fake_mig_ok(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        assert "--build" not in cmd and ("--no-build" not in cmd or "create" in cmd)
+        if "compose" in cmd and "create" in cmd:
+            assert kw["env"]["CANAL_IMAGE"] == built_id
+            assert "--no-build" in cmd and "--pull" in cmd and "never" in cmd
+            events.append("create")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if "compose" in cmd and "ps" in cmd and "-aq" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=apply_cid + "\n", stderr="")
+        if cmd[:3] == ["docker", "container", "inspect"]:
+            target = cmd[-1]
+            events.append(f"inspect:{target}")
+            if target in status_state["inv"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=f"{status_state['img']}\n{status_state['inv'][target]}\n", stderr=""
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout=mig_container_img["val"] + "\n", stderr="")
+        if cmd[:3] == ["docker", "start", "-a"]:
+            events.append("start")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if "compose" in cmd and "run" in cmd:
+            assert kw["env"]["CANAL_IMAGE"] == built_id
+            assert "--name" not in cmd and "-T" in cmd and "-d" in cmd and "-l" in cmd
+            lbl = cmd[cmd.index("-l") + 1]
+            assert lbl.startswith("munbon.rc2.invocation=")
+            nonce = lbl.split("=", 1)[1]
+            scid = status_cids[status_state["idx"]]
+            status_state["idx"] += 1
+            status_state["inv"][scid] = nonce
+            events.append(f"status_run:{scid}")
+            return subprocess.CompletedProcess(cmd, 0, stdout=scid + "\n", stderr="")
+        if cmd[:2] == ["docker", "wait"]:
+            events.append(f"wait:{cmd[-1]}")
+            return subprocess.CompletedProcess(cmd, 0, stdout="0\n", stderr="")
+        if cmd[:2] == ["docker", "logs"]:
+            events.append(f"logs:{cmd[-1]}")
+            return subprocess.CompletedProcess(cmd, 0, stdout=status_out, stderr="")
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            events.append(f"rm:{cmd[-1]}")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_mig_ok)
+    mig_res = mod._cmd_migrate(
+        state_dir, "gce-4gb", project_name, clean_env, (), expected_image_id=built_id, docker_env=d_env
+    )
+    assert mig_res["image_id"] == built_id
+    assert events.index(f"inspect:{apply_cid}") < events.index("start")
+    assert events.count(f"rm:{apply_cid}") == 2
+    assert f"rm:{status_cids[0]}" in events and f"rm:{status_cids[1]}" in events
+
+    # _cmd_migrate rejects wrong container .Image BEFORE docker start (H3).
+    mig_container_img["val"] = other_id
+    events.clear()
+    with pytest.raises(RuntimeError, match="image id"):
+        mod._cmd_migrate(
+            state_dir, "gce-4gb", project_name, clean_env, (), expected_image_id=built_id, docker_env=d_env
+        )
+    assert "start" not in events
+    assert f"rm:{apply_cid}" in events
+
+    # _cmd_migrate rejects status container whose .Image != target_image_id BEFORE wait/logs (H3).
+    mig_container_img["val"] = built_id
+    status_state.update(idx=0, inv={}, img=other_id)
+    events.clear()
+    with pytest.raises(RuntimeError, match="status 1.*image id"):
+        mod._cmd_migrate(
+            state_dir, "gce-4gb", project_name, clean_env, (), expected_image_id=built_id, docker_env=d_env
+        )
+    assert not any(e.startswith("wait:") or e.startswith("logs:") for e in events)
+    assert f"rm:{status_cids[0]}" in events
+
+    # R2-M1: failed status compose run removes ZERO pre-existing containers when invocation filter is empty.
+    conflict_rm = {"n": 0}
+
+    def _fake_status_create_fail(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if "compose" in cmd and "run" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="container creation failed")
+        if cmd[:3] == ["docker", "ps", "-aq"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            conflict_rm["n"] += 1
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_status_create_fail)
+    with pytest.raises(RuntimeError, match="rc=1"):
+        mod._run_migrate_status_verified(
+            state_dir, "gce-4gb", project_name, clean_env, (),
+            docker_env=d_env, target_image_id=built_id, idx=1,
+        )
+    assert conflict_rm["n"] == 0
+
+    # R2-M1 residual: foreign candidate CID on nonce mismatch (same/wrong img), malformed inspect (1 or 3 lines),
+    # or inspect failure (rc=1) must NEVER be force-removed.
+    foreign_cid = "deadbeef1234"
+    for inspect_rc, inspect_stdout, expected_err in (
+        (0, f"{built_id}\nwrong-nonce\n", "ownership label mismatch"),
+        (0, f"{other_id}\nwrong-nonce\n", "ownership label mismatch"),
+        (0, f"{built_id}\n", "malformed container inspect"),
+        (0, f"{built_id}\nwrong-nonce\nextra\n", "malformed container inspect"),
+        (1, "", "rc=1"),
+    ):
+        foreign_rm: list[str] = []
+
+        def _fake_foreign_status(
+            cmd: list[str], _rc=inspect_rc, _out=inspect_stdout, **kw: Any
+        ) -> subprocess.CompletedProcess[str]:
+            if "compose" in cmd and "run" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=foreign_cid + "\n", stderr="")
+            if cmd[:3] == ["docker", "container", "inspect"]:
+                return subprocess.CompletedProcess(cmd, _rc, stdout=_out, stderr="inspect failed" if _rc else "")
+            if cmd[:3] == ["docker", "ps", "-aq"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:3] == ["docker", "rm", "-f"]:
+                foreign_rm.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(mod.subprocess, "run", _fake_foreign_status)
+        with pytest.raises(RuntimeError, match=expected_err):
+            mod._run_migrate_status_verified(
+                state_dir, "gce-4gb", project_name, clean_env, (),
+                docker_env=d_env, target_image_id=built_id, idx=1,
+            )
+        assert foreign_rm == []
+
+    # LOW-2: failed status create + cleanup ps failure preserves primary error and reports cleanup failure.
+    def _fake_primary_plus_cleanup_err(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if "compose" in cmd and "run" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="primary boom")
+        if cmd[:3] == ["docker", "ps", "-aq"]:
+            return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="daemon lost")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_primary_plus_cleanup_err)
+    with pytest.raises(RuntimeError, match=r"rc=1.*cleanup also failed.*rc=2"):
+        mod._run_migrate_status_verified(
+            state_dir, "gce-4gb", project_name, clean_env, (),
+            docker_env=d_env, target_image_id=built_id, idx=1,
+        )
+
+    # _cmd_migrate rejects invalid expected_image_id.
+    with pytest.raises(RuntimeError, match="image id"):
+        mod._cmd_migrate(
+            state_dir, "gce-4gb", project_name, clean_env, (), expected_image_id="not-a-digest", docker_env=d_env
+        )
+
+    # Real verify_stack() tests (M4 + H3 early check before HTTP/RBAC/Redis!).
+    valid_metrics = (
+        "canal_control_api_info 1.0\n"
+        "bff_water_planning_service_info 1.0\n"
+        "ros_gis_integration_service_info 1.0\n"
+        "flow_monitoring_service_info 1.0\n"
+        "scheduler_metrics_scrape_error 0.0\n"
+        'canal_control_api_domain_metrics_scrape_error{domain="host"} 0.0\n'
+        'canal_control_api_domain_metrics_scrape_error{domain="flow"} 0.0\n'
+        'canal_control_api_domain_metrics_scrape_error{domain="ros_gis"} 0.0\n'
+        'canal_control_api_domain_metrics_scrape_error{domain="bff"} 0.0\n'
+        'canal_control_api_domain_metrics_scrape_error{domain="scheduler"} 0.0\n'
+    )
+    probe_calls = {"http": 0, "redis": 0}
+
+    def _decode_jwt_roles(auth_hdr: str) -> list[str]:
+        import base64 as _b64
+        import json as _json
+        tok = auth_hdr.split(" ", 1)[1]
+        payload_b64 = tok.split(".")[1]
+        payload_b64 += "=" * (-len(payload_b64) % 4)
+        return list(_json.loads(_b64.urlsafe_b64decode(payload_b64)).get("roles", []))
+
+    def _fake_http(method: str, url: str, **kw: Any) -> tuple[int, dict[str, str], str]:
+        probe_calls["http"] += 1
+        hdrs = kw.get("headers") or {}
+        if url.endswith("/metrics") and not url.endswith("/ros-gis/metrics") and not url.endswith("/flow/metrics") and not url.endswith("/scheduler/metrics"):
+            if not hdrs:
+                return 401, {}, ""
+            if "X-Munbon-Internal-Token" in hdrs:
+                tok = hdrs["X-Munbon-Internal-Token"]
+                return (200, {"cache-control": "no-store"}, valid_metrics) if not tok.startswith("wrong-") else (403, {}, "")
+            if "Authorization" in hdrs:
+                roles = _decode_jwt_roles(hdrs["Authorization"])
+                return (200, {"cache-control": "no-store"}, valid_metrics) if "admin" in roles else (403, {}, "")
+        if url.endswith("/flow/metrics") or url.endswith("/scheduler/metrics"):
+            return 404, {}, ""
+        if url.endswith("/ros-gis/metrics"):
+            if "Authorization" not in hdrs:
+                return 401, {}, ""
+            roles = _decode_jwt_roles(hdrs["Authorization"])
+            return (200, {"cache-control": "no-store"}, "ros_gis_integration_service_info 1.0\n") if "admin" in roles else (403, {}, "")
+        if url.endswith("/bff/graphql"):
+            if "Authorization" not in hdrs:
+                return 401, {}, ""
+            # Revoked JWT returns 401 after Redis SET
+            return (401, {}, "") if probe_calls["redis"] > 0 else (200, {}, '{"data":{"__typename":"Query"}}')
+        return 404, {}, ""
+
+    def _fake_redis(*a: Any, **kw: Any) -> str:
+        if "SET" in a:
+            probe_calls["redis"] += 1
+            return "OK"
+        return ""
+
+    monkeypatch.setattr(mod, "_wait_for_health", lambda _u: None)
+    monkeypatch.setattr(
+        mod,
+        "_wait_for_ready",
+        lambda _u: {"status": "ready", "checks": {"flow": "ok", "scheduler": "ok", "ros_gis": "ok", "bff": "ok"}},
+    )
+    monkeypatch.setattr(mod, "_http_request", _fake_http)
+    monkeypatch.setattr(mod, "_redis_exec", _fake_redis)
+    monkeypatch.setattr(mod, "_psql_scalar", lambda *a, **kw: "1" if "ssl = true" in a[-1] else "0")
+    monkeypatch.setattr(mod, "_measure_api_process_rss_mib", lambda *a, **kw: 200.0)
+
+    api_cid_1 = "111122223333"
+    api_cid_2 = "444455556666"
+    img_state = {"cid": api_cid_1, "container": other_id, "tag": other_id}
+
+    def _fake_verify_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if "ps" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=img_state["cid"] + "\n", stderr="")
+        if cmd[:3] == ["docker", "stats", "--no-stream"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout='{"Name":"canal-control-api","MemUsage":"200MiB / 1.5GiB","CPUPerc":"0.5%"}\n', stderr=""
+            )
+        if cmd[:3] == ["docker", "container", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=img_state["container"] + "\n", stderr="")
+        if cmd[:4] == ["docker", "image", "inspect", "--format"] and cmd[4] == "{{.Id}}":
+            return subprocess.CompletedProcess(cmd, 0, stdout=img_state["tag"] + "\n", stderr="")
+        if cmd[:4] == ["docker", "image", "inspect", "--format"] and cmd[4] == "{{.Size}}":
+            return subprocess.CompletedProcess(cmd, 0, stdout=str(100 * 1024 * 1024) + "\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_verify_run)
+
+    # Case 1: Container B, tag B, expected A -> reject BEFORE HTTP/Redis probes!
+    img_state.update(cid=api_cid_1, container=other_id, tag=other_id)
+    probe_calls.update(http=0, redis=0)
+    with pytest.raises(RuntimeError, match="built image"):
+        mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env, expected_image_id=built_id)
+    assert probe_calls == {"http": 0, "redis": 0}
+
+    # Case 2: Container B, tag A, expected A -> reject BEFORE HTTP/Redis probes!
+    img_state.update(cid=api_cid_1, container=other_id, tag=built_id)
+    with pytest.raises(RuntimeError, match="does not match tag"):
+        mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env, expected_image_id=built_id)
+    assert probe_calls == {"http": 0, "redis": 0}
+
+    # Case 3: Missing / malformed container image -> reject!
+    for bad_c in ("", "sha256:bad"):
+        img_state.update(cid=api_cid_1, container=bad_c, tag=built_id)
+        with pytest.raises(RuntimeError, match="image id"):
+            mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env, expected_image_id=built_id)
+
+    # Case 4: Container A, tag A, expected A -> accept & return image_id!
+    img_state.update(cid=api_cid_1, container=built_id, tag=built_id)
+    probe_calls.update(http=0, redis=0)
+    ver_res = mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env, expected_image_id=built_id)
+    assert ver_res["image_id"] == built_id
+    assert probe_calls["http"] > 0 and probe_calls["redis"] == 1
+
+    # Case 5: Standalone verify (expected_image_id=None) enforces tag equality.
+    img_state.update(cid=api_cid_1, container=built_id, tag=other_id)
+    with pytest.raises(RuntimeError, match="does not match tag"):
+        mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env)
+
+    # H3 residual: container replaced during _wait_for_health() (different image OR same image new CID) -> rejected BEFORE probes!
+    for swap_img in (other_id, built_id):
+        img_state.update(cid=api_cid_1, container=built_id, tag=built_id)
+        probe_calls.update(http=0, redis=0)
+        monkeypatch.setattr(
+            mod,
+            "_wait_for_health",
+            lambda _u, _img=swap_img: img_state.update(cid=api_cid_2, container=_img),
+        )
+        with pytest.raises(RuntimeError, match="replaced during verification"):
+            mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env, expected_image_id=built_id)
+        assert probe_calls == {"http": 0, "redis": 0}
+    monkeypatch.setattr(mod, "_wait_for_health", lambda _u: None)
+
+    # H3 residual: container replaced during _measure_api_process_rss_mib() -> rejected by final check!
+    img_state.update(cid=api_cid_1, container=built_id, tag=built_id)
+    monkeypatch.setattr(
+        mod,
+        "_measure_api_process_rss_mib",
+        lambda *a, **kw: (img_state.update(cid=api_cid_2, container=other_id), 200.0)[1],
+    )
+    with pytest.raises(RuntimeError, match="replaced during verification"):
+        mod.verify_stack(state_dir, profile="gce-4gb", docker_env=d_env, expected_image_id=built_id)
+    monkeypatch.setattr(mod, "_measure_api_process_rss_mib", lambda *a, **kw: 200.0)
+
+    # main(["run-all", ...]) builds via buildx --iidfile, threads built_image_id, and tears down on iid failure!
+    captured: dict[str, Any] = {}
+    down_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(mod, "bootstrap_state", lambda sd, **kw: {"project_name": project_name, "image_tag": mod._expected_image_tag(project_name), "profile": "gce-4gb"})
+    monkeypatch.setattr(mod, "_verify_owner_and_project", lambda sd: (project_name, mod._read_env_file(state_dir / ".env")))
+    monkeypatch.setattr(mod, "_docker_base_env", lambda: d_env)
+    monkeypatch.setattr(mod, "_detect_local_db_platform", lambda _e: "linux/amd64")
+    monkeypatch.setattr(mod, "_validate_rendered_compose", lambda *a, **kw: None)
+
+    def _fake_mig_call(*a: Any, **kw: Any) -> dict[str, Any]:
+        captured["migrate_expected_image_id"] = kw.get("expected_image_id")
+        return {"first_rc": 0, "second_rc": 0, "counts": mod.EXPECTED_MIGRATION_COUNTS, "total_applied": 24, "image_id": built_id}
+
+    def _fake_ver_call(*a: Any, **kw: Any) -> dict[str, Any]:
+        captured["verify_expected_image_id"] = kw.get("expected_image_id")
+        return {"status": "pass", "image_id": built_id}
+
+    monkeypatch.setattr(mod, "_cmd_migrate", _fake_mig_call)
+    monkeypatch.setattr(mod, "verify_stack", _fake_ver_call)
+    monkeypatch.setattr(mod, "_cmd_down", lambda *a, **kw: down_calls.append(kw))
+
+    def _fake_buildx_ok(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["docker", "buildx", "build"]:
+            iid_file = Path(cmd[cmd.index("--iidfile") + 1])
+            iid_file.write_text(built_id + "\n", encoding="utf-8")
+        if "up" in cmd and "canal-control-api" in cmd:
+            assert kw["env"]["CANAL_IMAGE"] == built_id
+            assert "--no-build" in cmd and "--pull" in cmd and "never" in cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_buildx_ok)
+    assert mod.main(["run-all", "--state-dir", str(state_dir), "--profile", "gce-4gb"]) == 0
+    assert captured == {
+        "migrate_expected_image_id": built_id,
+        "verify_expected_image_id": built_id,
+    }
+    assert down_calls[-1].get("expected_image_id") == built_id
+    assert not (state_dir / "canal-image.iid").exists()
+
+    # Case 6: Build succeeds but iidfile is missing/corrupt -> teardown executes & iidfile absent!
+    down_calls.clear()
+
+    def _fake_buildx_bad_iid(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["docker", "buildx", "build"]:
+            iid_file = Path(cmd[cmd.index("--iidfile") + 1])
+            iid_file.write_text("bad-id\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_buildx_bad_iid)
+    with pytest.raises(RuntimeError, match="iidfile"):
+        mod.main(["run-all", "--state-dir", str(state_dir), "--profile", "gce-4gb"])
+    assert len(down_calls) == 1
+    assert not (state_dir / "canal-image.iid").exists()
+
+    # W2-S2b-CI: workflow watches ops/canal-monolith-local-rc2/** and runs test_local_rc2_artifacts.py.
+    workflow = (REPO_ROOT / ".github/workflows/control-plane-hardening-tests.yml").read_text(encoding="utf-8")
+    assert workflow.count('- "ops/canal-monolith-local-rc2/**"') == 2
+    assert "python -m pytest -q ops/canal-monolith-local-rc2/tests/test_local_rc2_artifacts.py" in workflow
+    canal_job = workflow.split("  canal-control-api-tests:", 1)[1].split(
+        "\n  control-plan-local-harness-tests:", 1
+    )[0]
+    assert "test_local_rc2_artifacts.py" in canal_job

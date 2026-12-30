@@ -80,12 +80,15 @@ def validate_device_capability_snapshot(data: object) -> DeviceCapabilitySnapsho
         raise DeviceCapabilityConfigError(
             "device-capability snapshot must be an object"
         )
+    detached: Exception | None = None
     try:
         snapshot = DeviceCapabilitySnapshot.model_validate(data)
-    except (ValidationError, TypeError) as error:
-        raise DeviceCapabilityConfigError(
-            f"device-capability snapshot violates the v1 contract: {error}"
-        ) from error
+    except (ValidationError, TypeError):
+        detached = DeviceCapabilityConfigError(
+            "device-capability snapshot violates the v1 contract"
+        )
+    if detached is not None:
+        raise detached
     expected = _content_hash(
         snapshot.schema_version,
         snapshot.capability_release_id,
@@ -104,21 +107,27 @@ def load_device_capability_snapshot(env) -> DeviceCapabilitySnapshot:
     if not path:
         return empty_device_capability_snapshot()
 
+    detached: Exception | None = None
     try:
-        raw = open(path, "r", encoding="utf-8").read()
-    except (OSError, UnicodeDecodeError) as error:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+    except (OSError, UnicodeDecodeError):
         # UnicodeDecodeError (a ValueError, not OSError) is how a non-UTF-8/binary
         # file surfaces; both are fail-closed config errors, never a raw traceback.
-        raise DeviceCapabilityConfigError(
-            f"{_ENV_PATH_KEY} is set but the snapshot cannot be read: {error}"
-        ) from error
+        detached = DeviceCapabilityConfigError(
+            f"{_ENV_PATH_KEY} is set but the snapshot cannot be read"
+        )
+    if detached is not None:
+        raise detached
 
     try:
         data = json.loads(raw)
-    except ValueError as error:
-        raise DeviceCapabilityConfigError(
-            f"device-capability snapshot is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = DeviceCapabilityConfigError(
+            "device-capability snapshot is not valid JSON"
+        )
+    if detached is not None:
+        raise detached
     return validate_device_capability_snapshot(data)
 
 

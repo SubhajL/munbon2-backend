@@ -67,16 +67,17 @@ class ScadaValidationClient:
         service token, and return the durable ValidationReceipt (or raise a typed error)."""
         token = self._token_provider()
         url = self._base_url + _VALIDATE_PATH
+        detached: Exception | None = None
         try:
             response = await self._client.post(
                 url,
                 json=intent_document,
                 headers={"Authorization": f"Bearer {token}"},
             )
-        except httpx.RequestError as error:
-            raise ScadaUnavailableError(
-                f"SCADA validate endpoint unreachable: {error}"
-            ) from error
+        except httpx.RequestError:
+            detached = ScadaUnavailableError("SCADA validate endpoint unreachable")
+        if detached is not None:
+            raise detached
 
         code = response.status_code
         if code == 503:
@@ -92,16 +93,20 @@ class ScadaValidationClient:
 
         try:
             body = response.json()
-        except ValueError as error:
-            raise ScadaContractViolation("SCADA response is not valid JSON") from error
+        except ValueError:
+            detached = ScadaContractViolation("SCADA response is not valid JSON")
+        if detached is not None:
+            raise detached
         if not isinstance(body, dict):
             raise ScadaContractViolation("SCADA response is not a JSON object")
         try:
             receipt = ValidationReceipt.model_validate(body)
-        except ValidationError as error:
-            raise ScadaContractViolation(
-                f"SCADA receipt violates the validation-receipt contract: {error}"
-            ) from error
+        except ValidationError:
+            detached = ScadaContractViolation(
+                "SCADA receipt violates the validation-receipt contract"
+            )
+        if detached is not None:
+            raise detached
 
         # Echoed-field re-verification: a mis-routed or store-contaminated receipt filed
         # against the wrong intent must never be persisted.

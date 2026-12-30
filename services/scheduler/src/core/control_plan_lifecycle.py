@@ -231,18 +231,23 @@ def validate_shadow_approval_coverage(record: Any) -> None:
         raise ApprovalCoverageError("the draft carries no persisted prediction")
     # Re-derive completion from the persisted RESPONSE rather than trusting the
     # stored summary column: this ties approval to the actual prediction bytes.
+    detached: Exception | None = None
     try:
         response = json.loads(record.prediction_response_document_text)
-    except ValueError as error:
-        raise ApprovalCoverageError(
-            f"stored prediction response is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = ApprovalCoverageError(
+            "stored prediction response is not valid JSON"
+        )
+    if detached is not None:
+        raise detached
     try:
         derived_status = summarize_prediction_status(response)
-    except Exception as error:  # UpstreamContractError etc.
-        raise ApprovalCoverageError(
-            f"stored prediction response is malformed: {error}"
-        ) from error
+    except Exception:  # UpstreamContractError etc.
+        detached = ApprovalCoverageError(
+            "stored prediction response is malformed"
+        )
+    if detached is not None:
+        raise detached
     if derived_status != "completed" or record.prediction_status != "completed":
         raise ApprovalCoverageError(
             "shadow approval requires a completed three-member prediction"
@@ -273,12 +278,15 @@ def validate_shadow_approval_coverage_v2(record: Any) -> None:
             "the v2 draft carries no complete artifact reference"
         )
     # Prove three-member completion from the hashed member summaries alone.
+    detached: Exception | None = None
     try:
         summaries = json.loads(record.prediction_member_summaries)
-    except ValueError as error:
-        raise ApprovalCoverageError(
-            f"stored member summaries are not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = ApprovalCoverageError(
+            "stored member summaries are not valid JSON"
+        )
+    if detached is not None:
+        raise detached
     if not isinstance(summaries, list) or len(summaries) != 3:
         raise ApprovalCoverageError(
             "shadow approval requires exactly three member summaries"
@@ -305,10 +313,12 @@ def validate_shadow_approval_coverage_v2(record: Any) -> None:
         )
     try:
         coverage = json.loads(record.coverage_summary_document_text)
-    except ValueError as error:
-        raise ApprovalCoverageError(
-            f"stored coverage summary is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = ApprovalCoverageError(
+            "stored coverage summary is not valid JSON"
+        )
+    if detached is not None:
+        raise detached
     if not isinstance(coverage, dict) or (
         coverage.get("prediction_run_id") != record.prediction_run_id
     ):
@@ -337,12 +347,15 @@ def _validate_scheduled_and_ledger(
         raise ApprovalCoverageError("the draft has no scheduled requirement")
     scheduled_ids = set()
     for requirement in scheduled:
+        detached: Exception | None = None
         try:
             path = json.loads(requirement.path_reach_ids_document_text or "null")
-        except ValueError as error:
-            raise ApprovalCoverageError(
+        except ValueError:
+            detached = ApprovalCoverageError(
                 f"requirement {requirement.requirement_id} has a malformed path"
-            ) from error
+            )
+        if detached is not None:
+            raise detached
         if (
             not isinstance(path, list)
             or not path
@@ -515,12 +528,13 @@ def verify_shadow_approval_freeze(
     (evidence is intentionally not recomputed); a legacy v1 document that IS the
     bare freeze compares whole.
     """
+    detached: Exception | None = None
     try:
         stored = json.loads(document_text)
-    except ValueError as error:
-        raise ApprovalFreezeMismatchError(
-            f"approval document is not valid JSON: {error}"
-        ) from error
+    except ValueError:
+        detached = ApprovalFreezeMismatchError("approval document is not valid JSON")
+    if detached is not None:
+        raise detached
     stored_lineage = (
         stored["lineage_freeze"]
         if isinstance(stored, Mapping) and "lineage_freeze" in stored

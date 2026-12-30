@@ -43,10 +43,19 @@ _SAFE_SCHEDULER_5XX_DETAILS = frozenset(
     {
         "Internal server error",
         "draft store is unavailable",
+        "control-plan store is unavailable",
+        "authority grant evidence is unavailable",
+        "stored control-plan document is corrupt",
+        "device capability configuration is unavailable",
+        "model snapshot is incomplete",
+        "token revocation store is unavailable",
         "scheduler_principal_unavailable",
         "Service unavailable",
         "Database unavailable",
         "Redis unavailable",
+        "Upstream service unavailable",
+        "Upstream service contract error",
+        "draft composition failed on an internal invariant",
     }
 )
 _STATIC_SCHEDULER_5XX_DETAILS: dict[int, str] = {
@@ -146,15 +155,20 @@ class _SchedulerErrorSanitizerMiddleware:
                 route_path == "/ready"
                 and isinstance(parsed, dict)
                 and set(parsed.keys()) == {"status", "checks"}
-                and isinstance(parsed.get("status"), str)
-                and parsed["status"] in {"not ready", "unhealthy", "degraded", "ready"}
-                and isinstance(parsed.get("checks"), dict)
-                and all(
-                    isinstance(k, str)
-                    and k in _SAFE_SCHEDULER_READY_KEYS
-                    and isinstance(v, str)
-                    and v in _SAFE_SCHEDULER_READY_VALUES
-                    for k, v in parsed["checks"].items()
+                and (
+                    parsed == {"status": "not ready", "checks": {"runtime": "not_started"}}
+                    or (
+                        isinstance(parsed.get("status"), str)
+                        and parsed["status"] in {"not ready", "unhealthy", "degraded", "ready"}
+                        and isinstance(parsed.get("checks"), dict)
+                        and all(
+                            isinstance(k, str)
+                            and k in _SAFE_SCHEDULER_READY_KEYS
+                            and isinstance(v, str)
+                            and v in _SAFE_SCHEDULER_READY_VALUES
+                            for k, v in parsed["checks"].items()
+                        )
+                    )
                 )
             ):
                 safe_payload = json.dumps(

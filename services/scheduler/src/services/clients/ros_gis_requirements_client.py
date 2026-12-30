@@ -120,16 +120,12 @@ class RosGisRequirementsClient:
             # response (502), never plan against the wrong zone/date.
             if payload.service_date != service_date or payload.zone != zone:
                 raise UpstreamContractViolation(
-                    "ros-gis daily response scope "
-                    f"({payload.service_date}, zone {payload.zone}) does not "
-                    f"match the requested ({service_date}, zone {zone})"
+                    "ros-gis daily response scope does not match the requested scope"
                 )
             for item in payload.requirements:
                 if item.service_date != service_date or item.zone != zone:
                     raise UpstreamContractViolation(
-                        f"requirement {item.requirement_id} scope "
-                        f"({item.service_date}, zone {item.zone}) does not "
-                        f"match the requested ({service_date}, zone {zone})"
+                        "ros-gis requirement scope does not match the requested scope"
                     )
                 if item.data_status != "published":
                     raise RequirementStateError(
@@ -166,15 +162,13 @@ class RosGisRequirementsClient:
                 key = (item.service_date, item.section_id)
                 if key in seen_keys:
                     raise UpstreamContractViolation(
-                        "ros-gis returned two requirements for section "
-                        f"{item.section_id} on {item.service_date}"
+                        "ros-gis returned duplicate requirements for a section on the same service date"
                     )
                 seen_keys.add(key)
                 requirement_id = str(item.requirement_id)
                 if requirement_id in seen_requirement_ids:
                     raise UpstreamContractViolation(
-                        f"ros-gis returned duplicate requirement id "
-                        f"{requirement_id}"
+                        "ros-gis returned duplicate requirement id"
                     )
                 seen_requirement_ids.add(requirement_id)
                 items.append(
@@ -200,6 +194,7 @@ class RosGisRequirementsClient:
         self, service_date: date, zone: int
     ) -> _DailyResponseMirror:
         url = f"{self._base_url}/api/v1/water-requirements/daily"
+        detached: Exception | None = None
         try:
             response = await self._client.get(
                 url,
@@ -208,10 +203,10 @@ class RosGisRequirementsClient:
                     "zone": zone,
                 },
             )
-        except httpx.RequestError as error:
-            raise UpstreamUnavailableError(
-                f"ros-gis-integration is unreachable: {error}"
-            ) from error
+        except httpx.RequestError:
+            detached = UpstreamUnavailableError("ros-gis-integration is unreachable")
+        if detached is not None:
+            raise detached
         if response.status_code >= 500:
             raise UpstreamUnavailableError(
                 f"ros-gis-integration answered {response.status_code}"
@@ -219,11 +214,12 @@ class RosGisRequirementsClient:
         if response.status_code != 200:
             raise UpstreamContractViolation(
                 "ros-gis-integration rejected a daily-requirements read "
-                f"({response.status_code}): {response.text[:500]}"
+                f"({response.status_code})"
             )
         try:
             return _DailyResponseMirror.model_validate(response.json())
-        except (ValueError, ValidationError) as error:
-            raise UpstreamContractViolation(
-                f"ros-gis daily response violates its contract: {error}"
-            ) from error
+        except (ValueError, ValidationError):
+            detached = UpstreamContractViolation(
+                "ros-gis daily response violates its contract"
+            )
+        raise detached

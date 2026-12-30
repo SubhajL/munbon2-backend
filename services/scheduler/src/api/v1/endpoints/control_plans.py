@@ -201,12 +201,12 @@ class StoredDocumentError(Exception):
 
 
 def _parse_stored_json(text):
+    detached: StoredDocumentError | None = None
     try:
         return json.loads(text)
-    except ValueError as error:
-        raise StoredDocumentError(
-            "a stored control-plan document is corrupt"
-        ) from error
+    except ValueError:
+        detached = StoredDocumentError("a stored control-plan document is corrupt")
+    raise detached
 
 
 def _build_or_503(builder, record):
@@ -215,8 +215,10 @@ def _build_or_503(builder, record):
     try:
         return builder(record)
     except StoredDocumentError as error:
+        logger.error("stored control-plan document error: {}", type(error).__name__)
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="stored control-plan document is corrupt",
         )
 
 
@@ -343,37 +345,93 @@ async def post_draft_control_plan(
     actor = _actor_subject(current_user)
     try:
         record, replayed = await service.create_draft(db, request_body, actor)
-    except UnknownCampaignError as error:
+    except UnknownCampaignError:
         # A present campaign_id that references no existing campaign: fail closed
         # (never auto-create a campaign under a caller-chosen id).
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="campaign does not exist"
+        )
     except DraftInputError as error:
+        detail = (
+            "invalid control plan section binding"
+            if getattr(error, "category", None) == "section_binding"
+            else "invalid control plan draft input"
+        )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(error),
+            detail=detail,
         )
     except RequirementStateError as error:
+        safe_reasons = frozenset(
+            {
+                "requirement is not in the published state",
+                "the published requirement run drifted from the pinned run/version",
+            }
+        )
+        safe_str_keys = frozenset(
+            {
+                "requirement_id",
+                "data_status",
+                "pinned_run_id",
+                "served_run_id",
+                "service_date",
+            }
+        )
+        safe_int_keys = frozenset({"pinned_version", "served_version", "zone"})
+        projected: dict[str, str | int] = {}
+        raw_detail = error.detail if isinstance(error.detail, dict) else {}
+        for key, value in raw_detail.items():
+            if key in safe_str_keys and isinstance(value, str):
+                projected[key] = value
+            elif key in safe_int_keys and isinstance(value, int) and not isinstance(value, bool):
+                projected[key] = value
+        projected["reason"] = (
+            error.reason
+            if error.reason in safe_reasons
+            else "requirement state conflict"
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"reason": error.reason, **error.detail},
+            detail=projected,
         )
-    except (PlanContentConflictError, FlowLineageConflictError) as error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
-    except (
-        UpstreamUnavailableError,
-        ModelIncompleteError,
-        DraftStoreCorruptError,
-    ) as error:
+    except PlanContentConflictError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="control plan content conflict",
+        )
+    except FlowLineageConflictError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="flow-monitoring rejected the prediction pins",
+        )
+    except UpstreamUnavailableError as error:
+        logger.error("draft upstream unavailable: {}", type(error).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(error),
+            detail="Upstream service unavailable",
+        )
+    except ModelIncompleteError as error:
+        logger.error("draft model incomplete: {}", type(error).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="model snapshot is incomplete",
+        )
+    except DraftStoreCorruptError as error:
+        logger.error("draft store corrupt: {}", type(error).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="draft store is unavailable",
         )
     except (
         UpstreamContractViolation,
         UpstreamContractError,
         LedgerProjectionError,
     ) as error:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error))
+        logger.error("draft upstream contract error: {}", type(error).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Upstream service contract error",
+        )
     except SQLAlchemyError as error:
         logger.error("draft persistence failed: {}", type(error).__name__)
         raise HTTPException(
@@ -440,24 +498,27 @@ async def list_control_plans(
             prediction_run_id=prediction_run_id,
             prediction_content_sha256=prediction_content_sha256,
         )
-    except ValidationError as error:
+    except ValidationError:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"invalid list filter: {error.errors()[0]['msg']}",
+            detail="invalid list filter",
         )
     try:
         return await repository.list_plan_summaries(
             db, filters=filters, cursor=cursor, limit=limit
         )
-    except CursorError as error:
+    except CursorError:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="invalid pagination cursor",
         )
     except LifecycleHistoryCorruptError as error:
         # A corrupt derived history is fail-closed corruption (503), matching the
         # detail/lifecycle read paths — never an opaque 500.
+        logger.error("control-plan list history corrupt: {}", type(error).__name__)
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="control-plan store is unavailable",
         )
     except SQLAlchemyError as error:
         logger.error("control-plan list failed: {}", type(error).__name__)
@@ -482,12 +543,15 @@ async def get_control_plan_version(
     _actor_subject(current_user)
     try:
         record = await service.get_draft(db, plan_id, plan_version)
-    except PlanNotFoundError as error:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    except PlanNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="control plan not found"
+        )
     except DraftStoreCorruptError as error:
+        logger.error("draft load corrupt: {}", type(error).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(error),
+            detail="draft store is unavailable",
         )
     except SQLAlchemyError as error:
         logger.error("draft load failed: {}", type(error).__name__)
@@ -515,8 +579,10 @@ def _map_projection_errors(error: Exception, action: str) -> HTTPException:
     paths; a store outage is also a 503. Never an opaque 500, never a partial
     projection."""
     if isinstance(error, (ProjectionCorruptError, LifecycleHistoryCorruptError)):
+        logger.error("{} corruption: {}", action, type(error).__name__)
         return HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="control-plan store is unavailable",
         )
     if isinstance(error, SQLAlchemyError):
         # loguru positional (an `error=` kwarg with no {error} placeholder is silently dropped).
@@ -686,41 +752,49 @@ async def get_control_plan_execution_state(
 
 def _map_lifecycle_errors(error: Exception) -> HTTPException:
     if isinstance(error, LifecyclePlanNotFoundError):
-        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(error))
-    if isinstance(
-        error,
-        (
-            IllegalTransitionError,
-            TransitionConflictError,
-            ApprovalCoverageError,
-            SupersedeScopeError,
-            ApprovalFreezeMismatchError,
-            # PR 4.3c-1 activation conflicts (all fail-closed 409, never 500):
-            ActivationNotAllowedError,
-            ScopeConflictError,
-            CapabilityMembershipError,
-            NonActivatablePlanError,
-            # PR 4.3c-2 graceful supersede: an unsafe handover is a 409.
-            HandoverUnsafeError,
-        ),
-    ):
-        return HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail="control plan not found")
+    lifecycle_conflicts = (
+        (IllegalTransitionError, "illegal lifecycle transition"),
+        (TransitionConflictError, "concurrent lifecycle transition conflict"),
+        (ApprovalCoverageError, "shadow approval coverage requirements not met"),
+        (SupersedeScopeError, "supersede scope mismatch"),
+        (ApprovalFreezeMismatchError, "approval freeze verification failed"),
+        # PR 4.3c-1 activation conflicts (all fail-closed 409, never 500):
+        (ActivationNotAllowedError, "activation not allowed"),
+        (ScopeConflictError, "active plan scope conflict"),
+        (CapabilityMembershipError, "gate capability membership check failed"),
+        (NonActivatablePlanError, "control plan is not activatable"),
+        # PR 4.3c-2 graceful supersede: an unsafe handover is a 409.
+        (HandoverUnsafeError, "safe handover requirements not met"),
+    )
+    for exc_cls, detail in lifecycle_conflicts:
+        if isinstance(error, exc_cls):
+            return HTTPException(status.HTTP_409_CONFLICT, detail=detail)
     # Corruption of stored evidence (bad hash, malformed history/document) or a
     # broken device-capability config is a fail-closed 503 — never an opaque 500.
+    if isinstance(error, DeviceCapabilityConfigError):
+        logger.error("lifecycle device capability config error: {}", type(error).__name__)
+        return HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="device capability configuration is unavailable",
+        )
     if isinstance(
         error,
         (
             LifecycleHistoryCorruptError,
             DraftStoreCorruptError,
             StoredDocumentError,
-            DeviceCapabilityConfigError,
             # A corrupt stored projection reached the safe-handover builder during a
             # supersede-of-active: fail closed with a 503 like the ledger route, not
             # an opaque 500.
             ProjectionCorruptError,
         ),
     ):
-        return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
+        logger.error("lifecycle store corruption: {}", type(error).__name__)
+        return HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="control-plan store is unavailable",
+        )
     if isinstance(error, SQLAlchemyError):
         # loguru positional (the `error=` kwarg was silently dropped — no cause was logged).
         logger.error("lifecycle store failed: {}", type(error).__name__)
@@ -977,12 +1051,19 @@ async def hold_control_plan(
     actor = _actor_subject(current_user)
     try:
         await service.hold_control_plan(db, plan_id, plan_version, actor, body.reason)
-    except OpenLoopPlanNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(error))
-    except HoldNotAllowedError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+    except OpenLoopPlanNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="control plan not found")
+    except HoldNotAllowedError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="hold not allowed for current plan state",
+        )
     except LifecycleHistoryCorruptError as error:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
+        logger.error("hold store corruption: {}", type(error).__name__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="control-plan store is unavailable",
+        )
     except SQLAlchemyError as error:
         logger.error("hold store failed: {}", type(error).__name__)
         raise HTTPException(
@@ -1032,12 +1113,19 @@ async def resume_control_plan(
     actor = _actor_subject(current_user)
     try:
         await service.resume_control_plan(db, plan_id, plan_version, actor, body.reason)
-    except OpenLoopPlanNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(error))
-    except HoldNotAllowedError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+    except OpenLoopPlanNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="control plan not found")
+    except HoldNotAllowedError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="resume not allowed for current plan state",
+        )
     except LifecycleHistoryCorruptError as error:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
+        logger.error("resume store corruption: {}", type(error).__name__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="control-plan store is unavailable",
+        )
     except SQLAlchemyError as error:
         logger.error("resume store failed: {}", type(error).__name__)
         raise HTTPException(
@@ -1067,18 +1155,28 @@ async def advance_control_plan_execution(
         result = await service.advance_open_loop_execution(
             db, plan_id, plan_version, worker_id=actor
         )
-    except OpenLoopPlanNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(error))
-    except ExecutionModeNotEnabledError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
-    except TransitionConflictError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+    except OpenLoopPlanNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="control plan not found")
+    except ExecutionModeNotEnabledError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="control execution mode is not enabled",
+        )
+    except TransitionConflictError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="concurrent lifecycle transition conflict",
+        )
     except (LifecycleHistoryCorruptError, IntentExecutionCorruptError) as error:
         # A corrupt derived transition history, or a shadow_active plan missing its
         # authority row / a contradictory per-intent history, is fail-closed
         # corruption — a 503 that alarms the dispatcher and triggers recovery, never
         # an opaque 500 (or a 404 that would drop a still-live campaign).
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
+        logger.error("advance store corruption: {}", type(error).__name__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="control-plan store is unavailable",
+        )
     except SQLAlchemyError as error:
         logger.error("advance store failed: {}", type(error).__name__)
         raise HTTPException(

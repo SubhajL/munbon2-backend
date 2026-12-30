@@ -45,16 +45,17 @@ class ScadaExecutionClient:
         original_intent_content_hash: str,
         execution_intent_content_hash: str,
     ) -> ExecutionDispatchResult:
+        detached: Exception | None = None
         try:
             response = await self._client.post(
                 self._base_url + _EXECUTE_PATH,
                 json=request_document,
                 headers={"Authorization": f"Bearer {token}"},
             )
-        except httpx.RequestError as error:
-            raise ScadaUnavailableError(
-                f"SCADA execute endpoint unreachable: {error}"
-            ) from error
+        except httpx.RequestError:
+            detached = ScadaUnavailableError("SCADA execute endpoint unreachable")
+        if detached is not None:
+            raise detached
         if response.status_code == 503:
             raise ScadaUnavailableError(
                 "SCADA execute endpoint is dark or unavailable (503)"
@@ -67,10 +68,12 @@ class ScadaExecutionClient:
             )
         try:
             receipt = ExecutionReceipt.model_validate(response.json())
-        except (ValueError, ValidationError) as error:
-            raise ScadaContractViolation(
+        except (ValueError, ValidationError):
+            detached = ScadaContractViolation(
                 "SCADA execution receipt violates its contract"
-            ) from error
+            )
+        if detached is not None:
+            raise detached
         if (
             receipt.intent_id != str(intent_id)
             or receipt.idempotency_key != idempotency_key

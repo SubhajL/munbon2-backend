@@ -892,6 +892,22 @@ async def test_r1_scheduler_5xx_sanitizer_metrics_timeout_collision_t2_m8_lifecy
     async def safe_503() -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": "draft store is unavailable"})
 
+    @fake_sched.get("/api/v1/control-plans/safe-5xx-detail/{case}")
+    async def safe_5xx_detail(case: str) -> JSONResponse:
+        details = {
+            "store": (503, "control-plan store is unavailable"),
+            "authority": (503, "authority grant evidence is unavailable"),
+            "doc": (503, "stored control-plan document is corrupt"),
+            "caps": (503, "device capability configuration is unavailable"),
+            "model": (503, "model snapshot is incomplete"),
+            "revocation": (503, "token revocation store is unavailable"),
+            "upstream_unavail": (503, "Upstream service unavailable"),
+            "upstream_contract": (502, "Upstream service contract error"),
+            "invariant": (500, "draft composition failed on an internal invariant"),
+        }
+        code, detail = details[case]
+        return JSONResponse(status_code=code, content={"detail": detail})
+
     @fake_sched.get("/ready")
     async def sched_ready() -> JSONResponse:
         return JSONResponse(
@@ -929,6 +945,23 @@ async def test_r1_scheduler_5xx_sanitizer_metrics_timeout_collision_t2_m8_lifecy
         r_safe = await client.get("/scheduler/api/v1/control-plans/safe-503")
         assert r_safe.status_code == 503
         assert r_safe.json() == {"detail": "draft store is unavailable"}
+
+        # W2-S2c: newly standardized Scheduler static 5xx details pass through cleanly.
+        for case, expected_code, expected_detail in (
+            ("store", 503, "control-plan store is unavailable"),
+            ("authority", 503, "authority grant evidence is unavailable"),
+            ("doc", 503, "stored control-plan document is corrupt"),
+            ("caps", 503, "device capability configuration is unavailable"),
+            ("model", 503, "model snapshot is incomplete"),
+            ("revocation", 503, "token revocation store is unavailable"),
+            ("upstream_unavail", 503, "Upstream service unavailable"),
+            ("upstream_contract", 502, "Upstream service contract error"),
+            ("invariant", 500, "draft composition failed on an internal invariant"),
+        ):
+            r_case = await client.get(f"/scheduler/api/v1/control-plans/safe-5xx-detail/{case}")
+            assert r_case.status_code == expected_code
+            assert r_case.json() == {"detail": expected_detail}
+            assert r_case.headers["cache-control"] == "no-store"
 
         r_ready_sched = await client.get("/scheduler/ready")
         assert r_ready_sched.status_code == 503
@@ -1229,6 +1262,24 @@ async def test_r2_regressions_metrics_collision_scheduler_error_lifecycle_and_sa
             "status": "not ready",
             "checks": {"database": "unreachable"},
         }
+
+        # W2-S2c M5: exact pre-startup Scheduler readiness passes through; canary variant neutralized.
+        ready_payload.clear()
+        ready_payload.update({"status": "not ready", "checks": {"runtime": "not_started"}})
+        r_startup = await client.get("/scheduler/ready")
+        assert r_startup.status_code == 503
+        assert r_startup.json() == {
+            "status": "not ready",
+            "checks": {"runtime": "not_started"},
+        }
+        ready_payload.clear()
+        ready_payload.update(
+            {"status": "not ready", "checks": {"runtime": "not_started", "leak": canary}}
+        )
+        r_startup_bad = await client.get("/scheduler/ready")
+        assert r_startup_bad.status_code == 503
+        assert r_startup_bad.json() == {"detail": "Upstream service unavailable"}
+        assert canary not in r_startup_bad.text
 
         # R2-L1 + LOW-3 + LOW-4: duplicate keys, overflow, multi-chunk, 504, non-JSON, raw HEAD.
         for path, expected_status, expected_detail in (

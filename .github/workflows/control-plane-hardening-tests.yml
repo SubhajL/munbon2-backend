@@ -47,6 +47,7 @@ on:
       - "packages/water-planning-core/**"
       - "ops/control-plan-read-local/**"
       - "ops/control-plan-read-runtime/**"
+      - "ops/canal-monolith-local-rc2/**"
       - ".dockerignore"
       - "docs/operations/control-plan-campaign-ledger.jsonl"
       - "docs/operations/CONTROL_PLAN_ALL_STAGES_LOCAL_ACCEPTANCE.md"
@@ -76,6 +77,7 @@ on:
       - "packages/water-planning-core/**"
       - "ops/control-plan-read-local/**"
       - "ops/control-plan-read-runtime/**"
+      - "ops/canal-monolith-local-rc2/**"
       - ".dockerignore"
       - "docs/operations/control-plan-campaign-ledger.jsonl"
       - "docs/operations/CONTROL_PLAN_ALL_STAGES_LOCAL_ACCEPTANCE.md"
@@ -224,6 +226,9 @@ jobs:
           env -i PATH="$(dirname "$PY"):/usr/bin:/bin" "$PY" -I -c "import os, logging, prometheus_client, canal_control_api, canal_control_api.main as m; from water_planning_core.core import logging as wl; assert 'POSTGRES_URL' not in os.environ; assert 'app' not in m.__all__; assert wl._configured_state is None; assert logging.getLogger().handlers == []"
       - name: Canal Control API unit tests
         run: python -m pytest -q tests/unit
+      - name: Canal Monolith LOCAL-RC-2 artifact and harness tests
+        working-directory: .
+        run: python -m pytest -q ops/canal-monolith-local-rc2/tests/test_local_rc2_artifacts.py
       - name: ROS-GIS unit tests (converged monolith pins)
         working-directory: services/ros-gis-integration
         run: python -m pytest -q tests/unit

@@ -96,12 +96,14 @@ def _require_header(headers: httpx.Headers, name: str) -> str:
 
 def _require_int_header(headers: httpx.Headers, name: str) -> int:
     raw = _require_header(headers, name)
+    detached: Exception | None = None
     try:
         return int(raw)
-    except ValueError as error:
-        raise UpstreamContractViolation(
-            f"prediction response {name} header {raw!r} is not an integer"
-        ) from error
+    except ValueError:
+        detached = UpstreamContractViolation(
+            f"prediction response {name} header is not an integer"
+        )
+    raise detached
 
 
 def _require_sha256_header(headers: httpx.Headers, name: str) -> str:
@@ -278,37 +280,42 @@ class ControlFlowClient:
     async def create_model_snapshot(self) -> tuple[str, dict[str, Any]]:
         """Return (exact response text, validated mirror dump)."""
         url = f"{self._base_url}/api/v1/control/model-snapshots"
+        detached: Exception | None = None
         try:
             response = await self._client.post(url, headers=self._request_headers())
         except httpx.RequestError as error:
-            raise UpstreamUnavailableError(
-                f"flow-monitoring is unreachable: {error}"
-            ) from error
+            logger.warning("flow-monitoring snapshot unreachable: {}", type(error).__name__)
+            detached = UpstreamUnavailableError("flow-monitoring is unreachable")
+        if detached is not None:
+            raise detached
         if response.status_code == 503:
+            logger.warning("flow-monitoring model snapshot unavailable: status={}", response.status_code)
             raise UpstreamUnavailableError(
-                f"flow-monitoring model snapshot unavailable: " f"{response.text[:500]}"
+                "flow-monitoring model snapshot unavailable"
             )
         if response.status_code != 200:
+            logger.warning("flow-monitoring model snapshot unexpected status: {}", response.status_code)
             raise UpstreamContractViolation(
-                f"model-snapshot route answered {response.status_code}: "
-                f"{response.text[:500]}"
+                f"model-snapshot route answered {response.status_code}"
             )
         try:
             body = response.json()
-        except ValueError as error:
-            raise UpstreamContractViolation(
-                f"model-snapshot response is not JSON: {error}"
-            ) from error
+        except ValueError:
+            detached = UpstreamContractViolation("model-snapshot response is not JSON")
+        if detached is not None:
+            raise detached
         if not isinstance(body, dict):
             raise UpstreamContractViolation(
                 "model-snapshot response is not the bare snapshot model"
             )
         try:
             mirror = _SnapshotMirror.model_validate(body)
-        except ValidationError as error:
-            raise UpstreamContractViolation(
-                f"model-snapshot response violates its contract: {error}"
-            ) from error
+        except ValidationError:
+            detached = UpstreamContractViolation(
+                "model-snapshot response violates its contract"
+            )
+        if detached is not None:
+            raise detached
         if mirror.schema_version not in (
             SNAPSHOT_SCHEMA_VERSION_V3,
             SNAPSHOT_SCHEMA_VERSION_V4,
@@ -380,14 +387,16 @@ class ControlFlowClient:
         to equal the headers. Any missing/mismatched header or engine field is a
         fail-closed contract violation — never a silently-trusted reference."""
         url = f"{self._base_url}/api/v1/control/predictions"
+        detached: Exception | None = None
         try:
             response = await self._client.post(
                 url, json=request_document, headers=self._request_headers()
             )
         except httpx.RequestError as error:
-            raise UpstreamUnavailableError(
-                f"flow-monitoring is unreachable: {error}"
-            ) from error
+            logger.warning("flow-monitoring prediction unreachable: {}", type(error).__name__)
+            detached = UpstreamUnavailableError("flow-monitoring is unreachable")
+        if detached is not None:
+            raise detached
         if response.status_code == 409:
             logger.warning(
                 "flow-monitoring rejected prediction pins with status {}",
@@ -397,25 +406,27 @@ class ControlFlowClient:
                 "flow-monitoring rejected the prediction pins"
             )
         if response.status_code == 503:
+            logger.warning("flow-monitoring prediction unavailable: status={}", response.status_code)
             raise UpstreamUnavailableError(
-                f"flow-monitoring prediction unavailable: {response.text[:500]}"
+                "flow-monitoring prediction unavailable"
             )
         if response.status_code in (400, 422):
+            logger.warning("flow-monitoring rejected prediction request: status={}", response.status_code)
             raise PredictionRequestRejectedError(
                 f"flow-monitoring rejected the composed prediction request "
-                f"({response.status_code}): {response.text[:1000]}"
+                f"({response.status_code})"
             )
         if response.status_code != 200:
+            logger.warning("flow-monitoring prediction unexpected status: {}", response.status_code)
             raise UpstreamContractViolation(
-                f"prediction route answered {response.status_code}: "
-                f"{response.text[:500]}"
+                f"prediction route answered {response.status_code}"
             )
         try:
             parsed = response.json()
-        except ValueError as error:
-            raise UpstreamContractViolation(
-                f"prediction response is not JSON: {error}"
-            ) from error
+        except ValueError:
+            detached = UpstreamContractViolation("prediction response is not JSON")
+        if detached is not None:
+            raise detached
         if not isinstance(parsed, dict):
             raise UpstreamContractViolation(
                 "prediction response is not the bare prediction model"
@@ -507,18 +518,16 @@ def _validate_prediction_members(members: Any) -> None:
             raise UpstreamContractViolation("prediction member is not an object")
         label = member.get("member")
         status = member.get("status")
-        if label not in _PREDICTION_MEMBERS:
+        if not isinstance(label, str) or label not in _PREDICTION_MEMBERS:
             raise UpstreamContractViolation(
-                f"prediction member label {label!r} is not one of "
-                f"{sorted(_PREDICTION_MEMBERS)}"
+                "prediction member label is not one of lower, nominal, upper"
             )
-        if status not in _PREDICTION_STATUSES:
+        if not isinstance(status, str) or status not in _PREDICTION_STATUSES:
             raise UpstreamContractViolation(
-                f"prediction member {label!r} carries unknown status {status!r}"
+                "prediction member carries unknown status"
             )
         labels.append(label)
     if set(labels) != _PREDICTION_MEMBERS:
         raise UpstreamContractViolation(
-            "prediction response must carry each of lower, nominal, upper "
-            f"exactly once; got {labels}"
+            "prediction response must carry each of lower, nominal, upper exactly once"
         )

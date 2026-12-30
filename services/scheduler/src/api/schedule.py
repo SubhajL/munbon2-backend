@@ -42,8 +42,8 @@ async def get_weekly_schedule(
             week_num = int(week_num)
             if week_num < 1 or week_num > 53:
                 raise ValueError("Week number must be between 1 and 53")
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=f"Invalid week format: {e}")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid week format")
         
         # Get schedule
         schedule = await service.get_weekly_schedule(week)
@@ -58,8 +58,8 @@ async def get_weekly_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to get weekly schedule: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve schedule: {str(e)}")
+        logger.error("Failed to get weekly schedule", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve schedule")
 
 
 @router.post("/week/{week}/generate")
@@ -106,8 +106,8 @@ async def generate_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to generate schedule: {e}")
-        raise HTTPException(status_code=500, detail=f"Schedule generation failed: {str(e)}")
+        logger.error("Failed to generate schedule", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Schedule generation failed")
 
 
 @router.put("/week/{week}/status")
@@ -139,8 +139,8 @@ async def update_schedule_status(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to update schedule status: {e}")
-        raise HTTPException(status_code=500, detail=f"Status update failed: {str(e)}")
+        logger.error("Failed to update schedule status", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Status update failed")
 
 
 @router.get("/current")
@@ -180,8 +180,8 @@ async def get_current_schedule(
         }
         
     except Exception as e:
-        logger.error(f"Failed to get current schedule: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve current schedule: {str(e)}")
+        logger.error("Failed to get current schedule", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve current schedule")
 
 
 @router.get("/history")
@@ -215,8 +215,8 @@ async def get_schedule_history(
         }
         
     except Exception as e:
-        logger.error(f"Failed to get schedule history: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve history: {str(e)}")
+        logger.error("Failed to get schedule history", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to retrieve history")
 
 
 @router.post("/operation/{operation_id}/complete")
@@ -246,8 +246,8 @@ async def mark_operation_complete(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to mark operation complete: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to update operation: {str(e)}")
+        logger.error("Failed to mark operation complete", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to update operation")
 
 
 @router.get("/conflicts/{week}")
@@ -267,5 +267,5 @@ async def check_schedule_conflicts(
         }
         
     except Exception as e:
-        logger.error(f"Failed to check conflicts: {e}")
-        raise HTTPException(status_code=500, detail=f"Conflict check failed: {str(e)}")
+        logger.error("Failed to check conflicts", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Conflict check failed")
