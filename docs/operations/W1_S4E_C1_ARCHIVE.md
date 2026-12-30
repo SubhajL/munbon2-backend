@@ -99,3 +99,34 @@ The live drill verifies:
 4. Duplicate `archive_id` rejection (`rc=4`, `ARCHIVE_CONFLICT`) and direct `ifGenerationMatch=0` HTTP `412` (`ObjectAlreadyExistsError`).
 5. Remote `receipt.json` redaction (zero plaintext Track C1 paths, nested basenames, or member digests), exact pinned `disposition_ref == SEC-DISP-2026-12-30-APPROVED`, positive-integer CMEK `cryptoKeyVersions/[1-9][0-9]*` and `2592000s` retention enforcement, plus live negative reader governance rejections (`GOVERNANCE_VIOLATION`) for wrong KMS prefix and stricter `min_retention_seconds`.
 6. Wrong `expected_receipt_generation` rejection (`rc=4`, `OBJECT_MISSING` via GCS HTTP `404`, empty `out_dir`) followed by live CLI `reconstruct` subprocess using `gcloud_impersonation` (`munbon-c1-archive-verifier`) pinned to `expected_receipt_generation`, asserting returned generation equality and descriptor-relative non-executing **59/59 byte-exact reconstruction** (`25,657,354` bytes) with `0o700`/`0o600` owner-only permissions, `st_nlink == 1`, zero execution, unchanged `git status`, and fail-closed removal of all private temporary directories.
+
+## 6. Durable Track C1 Preservation Release (Gate 1)
+
+> **Boundary notice:** This section records the **durable, non-qualification Track C1 preservation release** (`releases/c1`) completed on `2026-12-30` under written owner approval (`SEC-DISP-2026-12-30-APPROVED`). It satisfies the durable archival and independent post-session reconstruction prerequisites for the future deletion gate (**pending operator encrypted offline vault backup under Gate 2 precondition 1 below**), **without** deleting any Track C1 asset from Git, **without** enabling Bucket Lock, and **without** touching production GCP projects, DB backups, sanitized Parquet exports, or `qualification/w1-s4e2/`. Track C1 repository deletion remains a separate owner-gated PR (Gate 2).
+
+| Field | Verified Durable Release Value |
+| :--- | :--- |
+| **GCP Project** | `munbon-backups-nonprod` (`29216315896`, `asia-southeast1`) |
+| **Restricted Archive Bucket** | `gs://munbon-c1-archive-nonprod-29216315896` (`ASIA-SOUTHEAST1`, `STANDARD`, UBLA `true`, PAP `enforced`) |
+| **Non-Qualification Prefix** | `releases/c1` (isolated from `qualification/w1-s4e2/`, DB backup bucket, and export bucket) |
+| **Expected Store ID** | `gs://munbon-c1-archive-nonprod-29216315896/releases/c1` |
+| **Canonical `archive_id`** | `c1-arch-20261230-0001` |
+| **Pinned `receipt_generation`** | `1798642084520043` |
+| **Object Set Confirmed** | `bundle.c1ar.gpg`, `manifest.json.gpg`, `receipt.json` under `releases/c1/archives/c1/c1-arch-20261230-0001/` |
+| **Owner Disposition Ref** | `SEC-DISP-2026-12-30-APPROVED` |
+| **Pinned Source Commit** | `37700d521f841693e420cc3416ab788293053f95` |
+| **Inventory & Hold State** | `59` files, `25,657,354` bytes, `hold: true` (non-redacted byte-exact preservation) |
+| **Retention & Bucket Lock** | Unlocked `2592000s` (`P30D`) retention, `604800s` (7d) soft delete, **no Bucket Lock** |
+| **Cloud KMS CMEK Prefix** | `projects/munbon-backups-nonprod/locations/asia-southeast1/keyRings/munbon-backups-kr/cryptoKeys/gcs-backups-cmek` |
+| **Ed25519 Verification `key_id`** | `c1-release-20261230-ed25519` (public verification key stored in a separate `0o700` verifier subdir from the `0o600` signer private key; distinct verifier config only passed post-session) |
+| **Key Custody Boundary** | Local durable non-cloud custody directory (`0o700`, zero symlinks) outside Git and outside `/tmp` holding a non-expiring OpenPGP recovery homedir (`0o700`, non-passphrase-protected for `--batch --no-tty` compatibility) and the Ed25519 signing/verification subdirs; operator encrypted offline vault backup is still **pending** and required before Gate 2 deletion |
+| **Uploader Session** | `munbon-c1-archive-writer` via `gcloud_impersonation`, recipient public key only (no recovery homedir); returned `C1_ARCHIVED` (`59` files, `25,657,354` bytes, `hold: true`, `receipt_generation: 1798642084520043`); uploader config and double-verified private manifests removed at session end |
+| **Post-Session Reconstruction** | Separate shell process via `munbon-c1-archive-verifier` pinned to `--expected-receipt-generation 1798642084520043` using only the separately retained local durable recovery homedir and Ed25519 public key; returned `C1_RECONSTRUCTED` (`59` files, `25,657,354` bytes, `hold: true`, exact generation match); independent read-only parity check against `git cat-file` at `37700d521f841693e420cc3416ab788293053f95` passed (`59` files, `25,657,354` bytes, `8` dirs at `0o700`, `1` script at `0o700`, `58` regular files at `0o600`, `st_nlink == 1`, zero execution); reconstruction and verifier temp dirs removed cleanly |
+
+### Gate 2 Preconditions Still Active
+
+Before deleting any Track C1 file from Git in Gate 2, **ALL** of Section 4's deletion requirements remain active:
+
+1. Operator confirms encrypted offline vault backup of the local durable custody directory (OpenPGP recovery homedir + Ed25519 keypair).
+2. Updated reference audit (`47` candidate refs / `25` `services/ros/scripts/` refs), owner disposition for legacy `services/ros/scripts/*`, and **tested replacement or explicit retirement of ROS workbook consumers** (per Section 4 item 3).
+3. Explicit owner removal authority for all `59` Track C1 assets, updating `tests/planning/test_repo_hygiene_manifest.py` (`L1134-L1164`) while **preserving strict root-set equality and proving exact absence of the retired path set**, and keeping `tools/dev/c1_inventory.py` pinned to `_SOURCE = "37700d521f841693e420cc3416ab788293053f95"` (enforced dynamically via `c1_inventory._SOURCE` in `tools/dev/w1_s4/c1_archive.py`).
