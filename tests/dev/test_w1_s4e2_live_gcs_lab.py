@@ -1837,7 +1837,7 @@ def test_s4e2_manifest_receipt_and_audit_helpers(tmp_path: Path) -> None:
 
 
 def test_s4e2_runbook_and_log_sanitization() -> None:
-    """Verify W1-S4e-2 runbook & Coding Log sanitization, H3 preservation gate, and 0 scanner hits across all 3 files."""
+    """Verify runbook (S4-S7), Coding Log (W1-S4e-2/3/4), ROS retirement README, and test sanitization."""
     if not RUNBOOK_PATH.is_file():
         raise AssertionError("missing docs/operations/W1_S4E_C1_ARCHIVE.md")
     if not CODING_LOG_PATH.is_file():
@@ -1848,8 +1848,27 @@ def test_s4e2_runbook_and_log_sanitization() -> None:
         raise AssertionError("stale W1-S4e-2 banner in runbook intro")
     runbook_s4_box = _extract_markdown_section(runbook_box, "## 4. ")
     runbook_s5_box = _extract_markdown_section(runbook_box, "## 5. ")
+    runbook_s6_box = _extract_markdown_section(runbook_box, "## 6. ")
+    runbook_s7_box = _extract_markdown_section(runbook_box, "## 7. ")
     log_box = _Redacted(CODING_LOG_PATH.read_text(encoding="utf-8"))
     log_s4e2_box = _extract_markdown_section(log_box, "## W1-S4e-2 ")
+    log_s4e3_box = _extract_markdown_section(log_box, "## W1-S4e-3 ")
+    log_s4e4_box = _extract_markdown_section(log_box, "## W1-S4e-4 ")
+    ros_readme_path = REPO_ROOT / "services/ros/scripts/README.md"
+    if not ros_readme_path.is_file():
+        raise AssertionError("missing services/ros/scripts/README.md")
+    ros_readme_box = _Redacted(ros_readme_path.read_text(encoding="utf-8"))
+
+    for required in ("c1-arch-20261230-0001", "1798642084520043", "releases/c1"):
+        if required not in runbook_s6_box.unwrap():
+            raise AssertionError(f"missing {required} in Gate 1 runbook Section 6")
+        if required not in log_s4e3_box.unwrap():
+            raise AssertionError(f"missing {required} in W1-S4e-3 Coding Log section")
+    for required in ("59", "25,657,354", "services/ros/scripts/README.md"):
+        if required not in runbook_s7_box.unwrap():
+            raise AssertionError(f"missing {required} in Gate 2 runbook Section 7")
+        if required not in log_s4e4_box.unwrap():
+            raise AssertionError(f"missing {required} in W1-S4e-4 Coding Log section")
 
     for required in (
         "W1-S4e-2",
@@ -1953,7 +1972,12 @@ def test_s4e2_runbook_and_log_sanitization() -> None:
 
     _check_text_sanitization(runbook_s4_box, expected_map=expected_map, label="runbook Section 4")
     _check_text_sanitization(runbook_s5_box, expected_map=expected_map, label="runbook Section 5")
+    _check_text_sanitization(runbook_s6_box, expected_map=expected_map, label="runbook Section 6")
+    _check_text_sanitization(runbook_s7_box, expected_map=expected_map, label="runbook Section 7")
     _check_text_sanitization(log_s4e2_box, expected_map=expected_map, label="W1-S4e-2 Coding Log section")
+    _check_text_sanitization(log_s4e3_box, expected_map=expected_map, label="W1-S4e-3 Coding Log section")
+    _check_text_sanitization(log_s4e4_box, expected_map=expected_map, label="W1-S4e-4 Coding Log section")
+    _check_text_sanitization(ros_readme_box, expected_map=expected_map, label="services/ros/scripts/README.md")
     if _EMAIL_RE.search(runbook_box.unwrap()) is not None:
         raise AssertionError("email literal found in W1_S4E_C1_ARCHIVE.md")
     if _IPV4_STRICT_RE.search(runbook_box.unwrap()) is not None:
@@ -1963,7 +1987,7 @@ def test_s4e2_runbook_and_log_sanitization() -> None:
         [
             (str(Path(__file__).resolve().relative_to(REPO_ROOT)), Path(__file__).resolve().read_bytes()),
             (str(RUNBOOK_PATH.relative_to(REPO_ROOT)), RUNBOOK_PATH.read_bytes()),
-            (str(CODING_LOG_PATH.relative_to(REPO_ROOT)), log_s4e2_box.unwrap().encode("utf-8")),
+            (str(ros_readme_path.relative_to(REPO_ROOT)), ros_readme_path.read_bytes()),
             (str(CODING_LOG_PATH.relative_to(REPO_ROOT)), CODING_LOG_PATH.read_bytes()),
         ]
     )
