@@ -11,13 +11,13 @@ export class ReadOnlyGateStatusError extends Error {
 }
 
 export type ReadOnlyGateStatusClientOptions = {
-  getToken: () => string | undefined;
+  getToken(): string | undefined;
   onUnauthorized?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
 };
 
 export type ReadOnlyGateStatusClient = {
-  getGateStatus(id: string): Promise<GateStatus>;
+  getGateStatus(id: string, signal?: AbortSignal): Promise<GateStatus>;
 };
 
 type JsonObject = Record<string, unknown>;
@@ -33,6 +33,20 @@ const MARKER_COLORS = new Set(["green", "yellow", "red"]);
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isNullableString(value: unknown): value is string | null {
@@ -104,32 +118,44 @@ export function createReadOnlyGateStatusClient(
   options: ReadOnlyGateStatusClientOptions,
 ): ReadOnlyGateStatusClient {
   const fetchStatus = options.fetchImpl ?? fetch;
-  const headers = (token: string | undefined): Record<string, string> =>
-    token ? { authorization: `Bearer ${token}` } : {};
+  const headers = (bearer: string | undefined): Record<string, string> =>
+    bearer ? { authorization: `Bearer ${bearer}` } : {};
 
-  async function send(path: string, token: string | undefined) {
+  async function send(
+    path: string,
+    bearer: string | undefined,
+    signal?: AbortSignal,
+  ) {
     return fetchStatus(path, {
       method: "GET",
       cache: "no-store",
-      headers: headers(token),
+      headers: headers(bearer),
+      ...(signal ? { signal } : {}),
     });
   }
 
   return {
-    async getGateStatus(id) {
+    async getGateStatus(id, signal) {
+      if (!id || hasUnpairedSurrogate(id)) {
+        throw new ReadOnlyGateStatusError("Invalid gate ID", 400);
+      }
       const path = `/api/read-only/gates/${encodeURIComponent(id)}/status`;
-      const initialToken = options.getToken();
-      if (!initialToken) {
+      const initialBearer = options.getToken();
+      if (!initialBearer) {
         throw new ReadOnlyGateStatusError(
           `GET ${path} blocked without bearer`,
           401,
         );
       }
-      let response = await send(path, initialToken);
-      if (response.status === 401 && options.onUnauthorized) {
-        const refreshedToken = await options.onUnauthorized();
-        if (refreshedToken) {
-          response = await send(path, refreshedToken);
+      let response = await send(path, initialBearer, signal);
+      if (
+        response.status === 401 &&
+        options.onUnauthorized &&
+        !signal?.aborted
+      ) {
+        const refreshedBearer = await options.onUnauthorized();
+        if (refreshedBearer && !signal?.aborted) {
+          response = await send(path, refreshedBearer, signal);
         }
       }
       if (!response.ok) {

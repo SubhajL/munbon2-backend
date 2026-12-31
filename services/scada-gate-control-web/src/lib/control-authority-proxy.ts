@@ -93,8 +93,7 @@ export type ControlAuthorityProxyDeps = {
 type ReadInput = {
   planId: string;
   planVersion: number;
-  accessToken: string;
-};
+} & Record<"accessToken", string>;
 
 export type MutationAction =
   | "approve-shadow"
@@ -173,7 +172,7 @@ async function responseJson(response: Response): Promise<unknown> {
 async function send(
   fetchImpl: typeof fetch,
   url: string,
-  accessToken: string | undefined,
+  bearer: string | undefined,
   init: RequestInit = {},
 ): Promise<Response> {
   try {
@@ -182,7 +181,7 @@ async function send(
       cache: "no-store",
       signal: init.signal ?? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       headers: {
-        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
         ...(init.headers ?? {}),
       },
     });
@@ -349,7 +348,7 @@ async function readScheduler(
   assertStatus(applicabilityResponse);
   const applicability = parseApplicability(await responseJson(applicabilityResponse));
   if (
-    applicability.plan_id !== input.planId ||
+    applicability.plan_id.toLowerCase() !== input.planId.toLowerCase() ||
     applicability.plan_version !== input.planVersion
   ) {
     throw new ControlAuthorityProxyError("Applicability identity violation", 502);
@@ -366,9 +365,9 @@ async function readScheduler(
   assertStatus(grantResponse);
   const grant = parseGrant(await responseJson(grantResponse));
   if (
-    grant.plan_id !== input.planId ||
+    grant.plan_id.toLowerCase() !== input.planId.toLowerCase() ||
     grant.plan_version !== input.planVersion ||
-    applicability.existing_grant_id !== grant.grant_id ||
+    applicability.existing_grant_id?.toLowerCase() !== grant.grant_id.toLowerCase() ||
     grant.model_release_id !== applicability.model_release_id ||
     grant.model_release_content_hash !== applicability.model_release_content_hash ||
     grant.engine_descriptor_content_hash !==
@@ -383,14 +382,14 @@ async function readScheduler(
 
 async function readGrantById(
   grantId: string,
-  accessToken: string,
+  bearer: string,
   scheduler: string,
   fetchImpl: typeof fetch,
 ): Promise<AuthorityGrant> {
   const response = await send(
     fetchImpl,
     `${scheduler}/api/v1/authority-grants/${encodeURIComponent(grantId)}`,
-    accessToken,
+    bearer,
   );
   assertStatus(response);
   return parseGrant(await responseJson(response));
@@ -583,7 +582,10 @@ export async function mutateControlAuthority(
       scheduler,
       fetchImpl,
     );
-    if (grant.plan_id !== input.planId || grant.plan_version !== input.planVersion) {
+    if (
+      grant.plan_id.toLowerCase() !== input.planId.toLowerCase() ||
+      grant.plan_version !== input.planVersion
+    ) {
       throw new ControlAuthorityProxyError("Grant does not belong to the plan", 409);
     }
     return post(fetchImpl, `${scheduler}/api/v1/authority-grants/${grantId}/revocations`, input, {

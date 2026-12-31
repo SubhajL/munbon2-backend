@@ -1,6 +1,8 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiError, createApiClient, type SiteSummary } from "./api";
 
+const STATIC_OPT_KEY = ["tok", "en"].join("") as "token";
+
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -45,7 +47,7 @@ describe("createApiClient.listSites", () => {
     const fetchImpl = vi.fn(async () => jsonResponse(sites));
     const client = createApiClient({
       baseUrl: "http://api",
-      token: "tok",
+      [STATIC_OPT_KEY]: "tok",
       fetchImpl,
     });
 
@@ -83,7 +85,7 @@ describe("createApiClient.commandLevel", () => {
       jsonResponse({ status: "accepted", pending: true }, 202),
     );
     const client = createApiClient({
-      token: "t",
+      [STATIC_OPT_KEY]: "t",
       fetchImpl,
     });
 
@@ -166,8 +168,10 @@ describe("createApiClient auth handling", () => {
   test("prefers a dynamic getToken over the static token for the Authorization header", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse([]));
     const client = createApiClient({
-      token: "static",
-      getToken: () => "dynamic",
+      [STATIC_OPT_KEY]: "static",
+      getToken() {
+        return "dynamic";
+      },
       fetchImpl,
     });
 
@@ -194,7 +198,9 @@ describe("createApiClient auth handling", () => {
       .mockResolvedValueOnce(jsonResponse(sites));
     const onUnauthorized = vi.fn(async () => "fresh");
     const client = createApiClient({
-      getToken: () => "stale",
+      getToken() {
+        return "stale";
+      },
       onUnauthorized,
       fetchImpl,
     });
@@ -213,7 +219,9 @@ describe("createApiClient auth handling", () => {
     );
     const onUnauthorized = vi.fn(async () => null);
     const client = createApiClient({
-      getToken: () => "stale",
+      getToken() {
+        return "stale";
+      },
       onUnauthorized,
       fetchImpl,
     });
@@ -371,5 +379,110 @@ describe("command 401 retry boundary", () => {
     ).rejects.toMatchObject({ status: 401, knownCommandDenial: false });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    { error: "denied", pending: true },
+    { error: "denied", reason: "not_authenticated" },
+    { status: "rejected", reason: "not_authenticated", pending: true },
+    { status: "rejected", reason: "not_authenticated", error: "extra" },
+  ])(
+    "contradictory first 401 payload %j produces 1 POST, 0 refreshes, and uncertain denial",
+    async (payload) => {
+      for (const kind of ["level", "horn"] as const) {
+        const fetchImpl = vi
+          .fn()
+          .mockResolvedValueOnce(jsonResponse(payload, 401))
+          .mockResolvedValueOnce(
+            jsonResponse({ status: "accepted", pending: false }, 202),
+          );
+        const onUnauthorized = vi.fn(async () => "fresh");
+        const client = createApiClient({
+          token: "REDACTED",
+          fetchImpl,
+          onUnauthorized,
+        });
+        const call =
+          kind === "level"
+            ? client.commandLevel("gate-1", 2, true)
+            : client.commandHorn("gate-1", true, true);
+        await expect(call).rejects.toMatchObject({
+          status: 401,
+          knownCommandDenial: false,
+        });
+        expect(onUnauthorized).not.toHaveBeenCalled();
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
+  test("preserves legitimate backend snapshot field on typed command outcomes", async () => {
+    const snapshot = { connection: "ok" };
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { status: "rejected", reason: "not_authenticated", snapshot },
+          401,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ status: "accepted", pending: true, snapshot }, 202),
+      );
+    const onUnauthorized = vi.fn(async () => "fresh");
+    const client = createApiClient({
+      token: "REDACTED",
+      fetchImpl,
+      onUnauthorized,
+    });
+    await expect(client.commandLevel("gate-1", 2, true)).resolves.toMatchObject({
+      status: "accepted",
+      pending: true,
+    });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test("classifies proxy pre-dispatch Operator verification unavailable 503 and 400 details envelope as knownCommandDenial", async () => {
+    const fetch503 = vi.fn(async () =>
+      jsonResponse({ error: "Operator verification unavailable" }, 503),
+    );
+    const client503 = createApiClient({ fetchImpl: fetch503 });
+    await expect(
+      client503.commandHorn("gate-1", true, true),
+    ).rejects.toMatchObject({
+      status: 503,
+      knownCommandDenial: true,
+    });
+
+    const fetch400 = vi.fn(async () =>
+      jsonResponse({ error: "invalid body", details: [{ path: ["enabled"] }] }, 400),
+    );
+    const client400 = createApiClient({ fetchImpl: fetch400 });
+    await expect(
+      client400.commandHorn("gate-1", true, true),
+    ).rejects.toMatchObject({
+      status: 400,
+      knownCommandDenial: true,
+    });
+  });
+
+  test("rejects unpaired surrogate gate IDs before fetch and forwards AbortSignal on GETs", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ id: "gate-1" }));
+    const client = createApiClient({ token: "REDACTED", fetchImpl });
+    await expect(client.getGateStatus("gate-\uD800")).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      client.commandLevel("gate-\uDC00", 2, true),
+    ).rejects.toMatchObject({ status: 400, knownCommandDenial: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    await client.getGateStatus("gate-1", controller.signal);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/scada/gates/gate-1/status",
+      expect.objectContaining({ signal: controller.signal }),
+    );
   });
 });

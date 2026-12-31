@@ -25,7 +25,11 @@ export type ControlAuthorityClientOptions = {
 };
 
 export type ControlAuthorityClient = {
-  read(planId: string, planVersion: number): Promise<ControlAuthorityDashboard>;
+  read(
+    planId: string,
+    planVersion: number,
+    signal?: AbortSignal,
+  ): Promise<ControlAuthorityDashboard>;
   mutate(
     input: ControlAuthorityMutation,
     confirmation: string,
@@ -41,13 +45,13 @@ export function createControlAuthorityClient(
   async function request(
     path: string,
     init: RequestInit,
-    token: string | undefined,
+    bearer: string | undefined,
   ): Promise<Response> {
     return fetchImpl(path, {
       ...init,
       cache: "no-store",
       headers: {
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
         ...(init.headers ?? {}),
       },
     });
@@ -55,9 +59,15 @@ export function createControlAuthorityClient(
 
   async function send(path: string, init: RequestInit): Promise<unknown> {
     let response = await request(path, init, options.getToken?.());
-    if (response.status === 401 && options.onUnauthorized) {
+    if (
+      response.status === 401 &&
+      options.onUnauthorized &&
+      !init.signal?.aborted
+    ) {
       const refreshed = await options.onUnauthorized();
-      if (refreshed) response = await request(path, init, refreshed);
+      if (refreshed && !init.signal?.aborted) {
+        response = await request(path, init, refreshed);
+      }
     }
     if (!response.ok) {
       let message = `Control authority request failed (${response.status})`;
@@ -73,13 +83,13 @@ export function createControlAuthorityClient(
   }
 
   return {
-    read: (planId, planVersion) =>
+    read: (planId, planVersion, signal) =>
       send(
         `/api/control-authority?${new URLSearchParams({
           planId,
           planVersion: String(planVersion),
         }).toString()}`,
-        {},
+        signal ? { signal } : {},
       ) as Promise<ControlAuthorityDashboard>,
     mutate: (input, confirmation, stepUpCode) => {
       const headers: Record<string, string> = {

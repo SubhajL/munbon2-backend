@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, createApiClient } from "@/lib/api";
 import { usePolling } from "@/hooks/usePolling";
-import { siteCoordinates } from "@/lib/gates";
+import { hasUnpairedSurrogate, siteCoordinates } from "@/lib/gates";
 import { summarizeConnections } from "@/lib/status";
 import { useAuth } from "@/components/AuthProvider";
 import { RequireAuth } from "@/components/RequireAuth";
@@ -45,11 +45,11 @@ function HomeContent() {
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const sitesPoll = usePolling(() => client.listSites(), POLL_MS);
+  const sitesPoll = usePolling((signal) => client.listSites(signal), POLL_MS);
   const statusPoll = usePolling(
-    () => client.getGateStatus(selectedId ?? ""),
+    (signal) => client.getGateStatus(selectedId ?? "", signal),
     POLL_MS,
-    selectedId !== null,
+    selectedId !== null && !hasUnpairedSurrogate(selectedId),
     selectedId,
   );
 
@@ -69,9 +69,11 @@ function HomeContent() {
             status={statusPoll.data?.id === site.id ? statusPoll.data : null}
             siteName={site.name}
             loading={statusPoll.loading}
-            onDetail={() =>
-              router.push(`/gates/${encodeURIComponent(site.id)}`)
-            }
+            onDetail={() => {
+              if (!hasUnpairedSurrogate(site.id)) {
+                router.push(`/gates/${encodeURIComponent(site.id)}`);
+              }
+            }}
           />
         )}
       />
@@ -93,9 +95,11 @@ function HomeContent() {
                 }
                 siteName={selected.name}
                 loading={statusPoll.loading}
-                onDetail={() =>
-                  router.push(`/gates/${encodeURIComponent(selected.id)}`)
-                }
+                onDetail={() => {
+                  if (!hasUnpairedSurrogate(selected.id)) {
+                    router.push(`/gates/${encodeURIComponent(selected.id)}`);
+                  }
+                }}
               />
             </div>
           ) : null}

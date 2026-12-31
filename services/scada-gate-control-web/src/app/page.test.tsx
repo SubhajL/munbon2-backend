@@ -48,3 +48,18 @@ test("selecting a valid prototype-named unmapped site displays the docked gate c
     screen.getByRole("heading", { name: "Unmapped Gate" }),
   ).toBeInTheDocument();
 });
+
+test("unmounting HomePage aborts in-flight /api/scada/sites poll", () => {
+  let sitesSignal: AbortSignal | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/scada/sites") sitesSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }),
+  );
+  const { unmount } = render(<HomePage />);
+  expect(sitesSignal?.aborted).toBe(false);
+  unmount();
+  expect(sitesSignal?.aborted).toBe(true);
+});

@@ -7,6 +7,11 @@ const UPSTREAM_TIMEOUT_MS = 5_000;
 const MAX_REQUEST_BYTES = 2_048;
 const REQUEST_READ_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 262_144;
+const SHA256_HEX = /^[0-9a-f]{64}$/i;
+const PROXY_ONLY_503_ERRORS = new Set([
+  "Operator commands are disabled",
+  "Operator verification unavailable",
+]);
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
@@ -29,6 +34,10 @@ function hasControlChar(value: string): boolean {
 
 function noStoreJson(body: unknown, status: number): NextResponse {
   return NextResponse.json(body, { status, headers: SECURITY_HEADERS });
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function accessToken(request: NextRequest): string | null {
@@ -152,23 +161,113 @@ async function readBoundedBytes(
   return { ok: true, bytes: merged };
 }
 
+async function readBoundedJson(response: Response): Promise<unknown | null> {
+  if (
+    mediaTypeEssence(response.headers.get("content-type")) !==
+    "application/json"
+  ) {
+    if (response.body) void response.body.cancel().catch(() => undefined);
+    return null;
+  }
+  const read = await readBoundedBytes(response, MAX_RESPONSE_BYTES);
+  if (!read.ok) return null;
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+      read.bytes,
+    );
+    return JSON.parse(decoded) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function isValidCapabilityEnvelope(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  return (
+    value.schema_version === 1 &&
+    typeof value.capability_release_id === "string" &&
+    value.capability_release_id.trim().length > 0 &&
+    typeof value.capability_hash === "string" &&
+    SHA256_HEX.test(value.capability_hash) &&
+    isPlainObject(value.capabilities)
+  );
+}
+
+/**
+ * Cryptographically verify the caller's Bearer identity and operator/admin role
+ * via SCADA's read-only `/internal/v1/device-capabilities` endpoint before
+ * revealing whether `SCADA_WEB_ALLOW_OPERATOR_COMMANDS` is enabled or disabled.
+ * Deployment prerequisite: revoked-token rejection requires `scada-gate-control`
+ * to run with its Redis revocation store configured (otherwise backend readiness
+ * reports `revocation_store: "not_configured"`).
+ * Returns `null` when verified, or an immediate fail-closed `NextResponse`.
+ */
+async function verifyOperatorIdentity(
+  bearer: string,
+): Promise<NextResponse | null> {
+  try {
+    const baseUrl = scadaBaseUrl();
+    const response = await fetch(`${baseUrl}/internal/v1/device-capabilities`, {
+      method: "GET",
+      cache: "no-store",
+      redirect: "error",
+      headers: { authorization: `Bearer ${bearer}` },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+
+    if (response.status === 401) {
+      if (response.body) void response.body.cancel().catch(() => undefined);
+      return noStoreJson({ error: "Authentication failed" }, 401);
+    }
+    if (response.status === 403) {
+      if (response.body) void response.body.cancel().catch(() => undefined);
+      return noStoreJson({ error: "Operator role required" }, 403);
+    }
+    if (response.status === 503) {
+      const data = await readBoundedJson(response);
+      if (
+        isPlainObject(data) &&
+        Object.keys(data).length === 1 &&
+        data.error === "token revocation store is unavailable"
+      ) {
+        return noStoreJson(
+          { error: "token revocation store is unavailable" },
+          503,
+        );
+      }
+      return noStoreJson({ error: "Operator verification unavailable" }, 503);
+    }
+    if (response.status !== 200) {
+      if (response.body) void response.body.cancel().catch(() => undefined);
+      return noStoreJson({ error: "Operator verification unavailable" }, 503);
+    }
+
+    const data = await readBoundedJson(response);
+    if (!isValidCapabilityEnvelope(data)) {
+      return noStoreJson({ error: "Operator verification unavailable" }, 503);
+    }
+    return null;
+  } catch {
+    return noStoreJson({ error: "Operator verification unavailable" }, 503);
+  }
+}
+
 function parseExactKeys(
   raw: unknown,
   expected: readonly string[],
 ): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isPlainObject(raw)) {
     return null;
   }
   if (Object.prototype.hasOwnProperty.call(raw, "__proto__")) {
     return null;
   }
-  const obj = raw as Record<string, unknown>;
-  const keys = Object.keys(obj);
+  const keys = Object.keys(raw);
   if (keys.length !== expected.length) return null;
   for (const key of expected) {
-    if (!Object.prototype.hasOwnProperty.call(obj, key)) return null;
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) return null;
   }
-  return obj;
+  return raw;
 }
 
 function parseCommandLevelBody(
@@ -228,6 +327,7 @@ async function forwardJson(
       mediaTypeEssence(response.headers.get("content-type")) !==
         "application/json"
     ) {
+      if (response.body) void response.body.cancel().catch(() => undefined);
       return noStoreJson({ error: "SCADA service is unavailable" }, 503);
     }
 
@@ -240,6 +340,18 @@ async function forwardJson(
       read.bytes,
     );
     const data: unknown = JSON.parse(decoded);
+
+    // Prevent an upstream POST 503 from spoofing proxy-only pre-dispatch sentinels.
+    if (
+      method === "POST" &&
+      response.status === 503 &&
+      isPlainObject(data) &&
+      typeof data.error === "string" &&
+      PROXY_ONLY_503_ERRORS.has(data.error)
+    ) {
+      return noStoreJson({ error: "SCADA service is unavailable" }, 503);
+    }
+
     return noStoreJson(data, response.status);
   } catch {
     return noStoreJson({ error: "SCADA service is unavailable" }, 503);
@@ -252,27 +364,32 @@ async function proxyCommand<T>(
   endpointSuffix: "command-level" | "horn",
   parseBody: (raw: unknown) => T | null,
 ): Promise<NextResponse> {
-  // 1. Require a syntactically valid Bearer header before the switch check.
+  // 1. Require a syntactically valid Bearer header before any upstream call.
   const bearer = accessToken(request);
   if (!bearer) return noStoreJson({ error: "Bearer token is required" }, 401);
 
-  // 2. Validate gate ID before kill switch or upstream URL construction.
+  // 2. Validate gate ID (including unpaired surrogates) before upstream calls.
   const gateId = validateGateId(rawGateId);
   if (!gateId) return noStoreJson({ error: "Invalid gate ID" }, 400);
 
-  // 3. Default-deny operator command kill switch.
+  // 3. Verify cryptographic caller identity & operator/admin role before
+  //    revealing switch state or validating command payloads.
+  const denied = await verifyOperatorIdentity(bearer);
+  if (denied) return denied;
+
+  // 4. Default-deny operator command kill switch (zero upstream POSTs).
   if (!isOperatorCommandsEnabled()) {
     return noStoreJson({ error: "Operator commands are disabled" }, 503);
   }
 
-  // 4. Require JSON media-type essence.
+  // 5. Require JSON media-type essence.
   if (
     mediaTypeEssence(request.headers.get("content-type")) !== "application/json"
   ) {
     return noStoreJson({ error: "Content-Type must be application/json" }, 415);
   }
 
-  // 5. Enforce bounded request body (2048 bytes max, header fast-fail + streaming).
+  // 6. Enforce bounded request body (2048 bytes max, header fast-fail + streaming).
   const read = await readBoundedBytes(
     request,
     MAX_REQUEST_BYTES,
@@ -294,7 +411,7 @@ async function proxyCommand<T>(
     return noStoreJson({ error: "Invalid JSON body" }, 400);
   }
 
-  // 6. Strict exact-key primitive schema (forwards confirmed:false & numeric range).
+  // 7. Strict exact-key primitive schema (forwards confirmed:false & numeric range).
   const validated = parseBody(parsedJson);
   if (validated === null) {
     return noStoreJson({ error: "Invalid command payload" }, 400);

@@ -60,7 +60,9 @@ describe("createReadOnlyGateStatusClient", () => {
   test("fetches only the exact encoded gate-status path with bearer auth", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse(gateStatus));
     const client = createReadOnlyGateStatusClient({
-      getToken: () => "viewer-token",
+      getToken() {
+        return "viewer-token";
+      },
       fetchImpl,
     });
 
@@ -85,7 +87,9 @@ describe("createReadOnlyGateStatusClient", () => {
       .mockResolvedValueOnce(jsonResponse({ ...gateStatus, id: "gate-7" }));
     const onUnauthorized = vi.fn(async () => "fresh-token");
     const client = createReadOnlyGateStatusClient({
-      getToken: () => "expired-token",
+      getToken() {
+        return "expired-token";
+      },
       onUnauthorized,
       fetchImpl,
     });
@@ -120,7 +124,9 @@ describe("createReadOnlyGateStatusClient", () => {
       jsonResponse({ error: "unauthorized" }, 401),
     );
     const client = createReadOnlyGateStatusClient({
-      getToken: () => "expired-token",
+      getToken() {
+        return "expired-token";
+      },
       onUnauthorized: vi.fn(async () => null),
       fetchImpl,
     });
@@ -134,7 +140,9 @@ describe("createReadOnlyGateStatusClient", () => {
   test("fails closed without making a request when the initial bearer is absent", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse(gateStatus));
     const client = createReadOnlyGateStatusClient({
-      getToken: () => undefined,
+      getToken() {
+        return undefined;
+      },
       fetchImpl,
     });
 
@@ -149,7 +157,9 @@ describe("createReadOnlyGateStatusClient", () => {
       jsonResponse({ id: "gate-7", name: "incomplete" }),
     );
     const client = createReadOnlyGateStatusClient({
-      getToken: () => "viewer-token",
+      getToken() {
+        return "viewer-token";
+      },
       fetchImpl,
     });
 
@@ -163,7 +173,9 @@ describe("createReadOnlyGateStatusClient", () => {
       jsonResponse({ ...gateStatus, id: "another-gate" }),
     );
     const client = createReadOnlyGateStatusClient({
-      getToken: () => "viewer-token",
+      getToken() {
+        return "viewer-token";
+      },
       fetchImpl,
     });
 
@@ -185,6 +197,27 @@ describe("createReadOnlyGateStatusClient", () => {
     expect(importSources).toEqual(["./api"]);
     expect(source).not.toMatch(
       /createApiClient|commandLevel|commandHorn|method:\s*["'](?:POST|PUT|PATCH|DELETE)["']/,
+    );
+  });
+
+  test("rejects unpaired surrogate gate IDs with 400 before encoding or fetching and forwards AbortSignal", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(gateStatus));
+    const client = createReadOnlyGateStatusClient({
+      getToken() {
+        return "REDACTED";
+      },
+      fetchImpl,
+    });
+    await expect(client.getGateStatus("gate-\uD800")).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    await client.getGateStatus("gate 7/ฝาย", controller.signal);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/read-only/gates/gate%207%2F%E0%B8%9D%E0%B8%B2%E0%B8%A2/status",
+      expect.objectContaining({ signal: controller.signal }),
     );
   });
 });

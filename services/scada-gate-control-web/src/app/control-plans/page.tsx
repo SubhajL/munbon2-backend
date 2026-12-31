@@ -23,7 +23,10 @@ function ControlPlansContent() {
     () => createControlPlansClient({ getToken, onUnauthorized: refresh }),
     [getToken, refresh],
   );
-  const poll = usePolling(() => client.listControlPlans(), POLL_MS);
+  const poll = usePolling(
+    (signal) => client.listControlPlans(undefined, undefined, signal),
+    POLL_MS,
+  );
 
   return (
     <main className="p-4">

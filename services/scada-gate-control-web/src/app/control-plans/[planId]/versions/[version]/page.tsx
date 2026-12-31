@@ -9,13 +9,9 @@ import {
   ControlPlanDetail,
   type ControlPlanDetailData,
 } from "@/components/ControlPlanDetail";
-import {
-  ControlAuthorityPanel,
-} from "@/components/ControlAuthorityPanel";
+import { ControlAuthorityPanel } from "@/components/ControlAuthorityPanel";
 import type { AuthorityActionSubmission } from "@/components/AuthorityActionDialog";
-import {
-  createControlAuthorityClient,
-} from "@/lib/control-authority-api";
+import { createControlAuthorityClient } from "@/lib/control-authority-api";
 import type { ControlAuthorityDashboard } from "@/lib/control-authority-proxy";
 import {
   createControlPlansClient,
@@ -23,25 +19,68 @@ import {
 } from "@/lib/control-plans-api";
 
 const POLL_MS = 5000;
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const POSITIVE_DECIMAL_INT = /^[1-9]\d*$/;
+
 type PlanProjectionData = Omit<ControlPlanDetailData, "executionState">;
 type AuthorityProjectionData = {
   authority: ControlAuthorityDashboard;
   executionState: ExecutionState;
 };
 
+function parsePlanParams(
+  rawPlanId: string | undefined,
+  rawVersion: string | undefined,
+): { planId: string; version: number } | null {
+  if (
+    typeof rawPlanId !== "string" ||
+    !UUID.test(rawPlanId) ||
+    typeof rawVersion !== "string" ||
+    !POSITIVE_DECIMAL_INT.test(rawVersion)
+  ) {
+    return null;
+  }
+  const version = Number(rawVersion);
+  if (!Number.isSafeInteger(version) || version <= 0) return null;
+  return { planId: rawPlanId.toLowerCase(), version };
+}
+
 export default function ControlPlanDetailPage() {
   const params = useParams<{ planId: string; version: string }>();
-  const version = Number(params.version);
+  const parsed = parsePlanParams(params.planId, params.version);
   return (
     <RequireAuth>
-      {/* key on the route so a client-side navigation to another plan RESETS the poll state —
-          otherwise the previous plan's data would show under the new URL until the next tick. */}
-      <DetailContent key={`${params.planId}:${params.version}`} planId={params.planId} version={version} />
+      {parsed ? (
+        /* key on the route so a client-side navigation to another plan RESETS poll & dialog state. */
+        <DetailContent
+          key={`${parsed.planId}:${parsed.version}`}
+          planId={parsed.planId}
+          version={parsed.version}
+        />
+      ) : (
+        <main className="p-4">
+          <h1 className="text-lg font-semibold">Shadow control plan</h1>
+          <p
+            role="alert"
+            className="text-sm"
+            style={{ color: "var(--color-offline)" }}
+          >
+            Invalid plan identifier or version.
+          </p>
+        </main>
+      )}
     </RequireAuth>
   );
 }
 
-function DetailContent({ planId, version }: { planId: string; version: number }) {
+function DetailContent({
+  planId,
+  version,
+}: {
+  planId: string;
+  version: number;
+}) {
   const { getToken, refresh, session } = useAuth();
   const [mutationPending, setMutationPending] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -53,32 +92,40 @@ function DetailContent({ planId, version }: { planId: string; version: number })
     () => createControlAuthorityClient({ getToken, onUnauthorized: refresh }),
     [getToken, refresh],
   );
+  const pollKey = `${planId}:${version}`;
 
-  const planPoll = usePolling<PlanProjectionData>(async () => {
-    const [history, coverage, timeline, observations] = await Promise.all([
-      client.getLifecycleHistory(planId, version),
-      client.getPredictionCoverage(planId, version),
-      client.getIntentTimeline(planId, version),
-      client.getReadbackObservations(planId, version),
-    ]);
-    return {
-      planId,
-      planVersion: version,
-      lifecycleState: history.lifecycle_state,
-      coverage,
-      timeline,
-      observations,
-    };
-  }, POLL_MS, Number.isFinite(version));
-  const authorityPoll = usePolling<AuthorityProjectionData>(async () => {
-    const [authority, executionState] = await Promise.all([
-      authorityClient.read(planId, version),
-      client.getExecutionState(planId, version),
-    ]);
-    return { authority, executionState };
-  }, POLL_MS, Number.isFinite(version));
+  const planPoll = usePolling<PlanProjectionData>(
+    async (signal) => {
+      const snapshot = await client.getDetailSnapshot(planId, version, signal);
+      return {
+        planId: snapshot.plan_id,
+        planVersion: snapshot.plan_version,
+        lifecycleState: snapshot.lifecycle_state,
+        coverage: snapshot.coverage,
+        timeline: snapshot.timeline,
+        observations: snapshot.observations,
+      };
+    },
+    POLL_MS,
+    true,
+    pollKey,
+  );
+  const authorityPoll = usePolling<AuthorityProjectionData>(
+    async (signal) => {
+      const [authority, executionState] = await Promise.all([
+        authorityClient.read(planId, version, signal),
+        client.getDetailExecutionState(planId, version, signal),
+      ]);
+      return { authority, executionState };
+    },
+    POLL_MS,
+    true,
+    pollKey,
+  );
 
-  const handleAction = async (submission: AuthorityActionSubmission): Promise<void> => {
+  const handleAction = async (
+    submission: AuthorityActionSubmission,
+  ): Promise<void> => {
     setMutationPending(true);
     setMutationError(null);
     try {
@@ -88,7 +135,8 @@ function DetailContent({ planId, version }: { planId: string; version: number })
         submission.stepUpCode,
       );
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Authority action failed";
+      const message =
+        error instanceof Error ? error.message : "Authority action failed";
       setMutationError(message);
       throw error;
     } finally {
@@ -99,20 +147,23 @@ function DetailContent({ planId, version }: { planId: string; version: number })
   return (
     <main className="p-4">
       <h1 className="text-lg font-semibold">Shadow control plan</h1>
-      {!Number.isFinite(version) && (
-        <p role="alert" className="text-sm" style={{ color: "var(--color-offline)" }}>
-          Invalid plan version.
-        </p>
-      )}
       {planPoll.error && (
-        <p role="alert" className="mt-1 text-sm" style={{ color: "var(--color-offline)" }}>
+        <p
+          role="alert"
+          className="mt-1 text-sm"
+          style={{ color: "var(--color-offline)" }}
+        >
           {planPoll.data
             ? "Last refresh failed — the figures below may be STALE."
             : `Failed to load shadow plan: ${planPoll.error.message}`}
         </p>
       )}
       {authorityPoll.error && !authorityPoll.data && (
-        <p role="alert" className="mt-1 text-sm" style={{ color: "var(--color-offline)" }}>
+        <p
+          role="alert"
+          className="mt-1 text-sm"
+          style={{ color: "var(--color-offline)" }}
+        >
           Failed to load execution authority: {authorityPoll.error.message}
         </p>
       )}

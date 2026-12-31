@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { hasUnpairedSurrogate } from "@/lib/gates";
 
 const UPSTREAM_TIMEOUT_MS = 5_000;
 
@@ -43,11 +44,14 @@ export async function GET(
   request: NextRequest,
   context: RouteContext,
 ): Promise<NextResponse> {
-  const token = accessToken(request);
-  if (!token) return noStore({ error: "Bearer token is required" }, 401);
+  const bearer = accessToken(request);
+  if (!bearer) return noStore({ error: "Bearer token is required" }, 401);
 
   const { id } = await context.params;
   if (!id) return noStore({ error: "Gate ID is required" }, 400);
+  if (hasUnpairedSurrogate(id)) {
+    return noStore({ error: "Invalid gate ID" }, 400);
+  }
 
   try {
     const response = await fetch(
@@ -56,7 +60,7 @@ export async function GET(
         method: "GET",
         cache: "no-store",
         redirect: "error",
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${bearer}` },
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       },
     );

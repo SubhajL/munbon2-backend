@@ -52,7 +52,7 @@ function streamResponse(
 }
 
 describe("validateGateId", () => {
-  test.each(["waste-way", "gate_2", "LMC-01", "ประตู-1"])(
+  test.each(["waste-way", "gate_2", "LMC-01", "ประตู-1", "gate-\uD83D\uDE00"])(
     "accepts valid gate id %j",
     (id) => {
       expect(validateGateId(id)).toBe(id);
@@ -77,6 +77,11 @@ describe("validateGateId", () => {
     "bad\u007fid",
     "bad\u0085id",
     "bad\u009fid",
+    "\uD800",
+    "\uDC00",
+    "\uDC00\uD800",
+    "gate-\uD800",
+    "gate-\uDC00",
     "__proto__",
     "constructor",
     "prototype",
@@ -236,8 +241,31 @@ describe("proxyScadaSites / proxyScadaGateStatus", () => {
   });
 });
 
+const VALID_CAPABILITIES = {
+  schema_version: 1,
+  capability_release_id: "dark-default",
+  capability_hash: "a".repeat(64),
+  capabilities: {},
+};
+
+function commandFetchMock(
+  postResponder?: (url: string, init?: RequestInit) => Promise<Response> | Response,
+) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (
+      url === "http://localhost:3030/internal/v1/device-capabilities" &&
+      init?.method === "GET"
+    ) {
+      return Response.json(VALID_CAPABILITIES);
+    }
+    if (postResponder) return postResponder(url, init);
+    throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
+  });
+}
+
 describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () => {
-  test("401 before kill switch even when operator commands are disabled", async () => {
+  test("401 before identity check and kill switch when Authorization header is absent", async () => {
     vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "false");
     const fetchImpl = vi.fn();
     vi.stubGlobal("fetch", fetchImpl);
@@ -253,29 +281,161 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  test("400 invalid gateId before kill switch", async () => {
+  test("400 invalid gateId (including unpaired surrogate) before identity check and kill switch", async () => {
     vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "false");
     const fetchImpl = vi.fn();
     vi.stubGlobal("fetch", fetchImpl);
 
-    const req = new NextRequest("http://localhost/api/scada/gates/bad/horn", {
-      method: "POST",
-      headers: { authorization: "Bearer tok-1" },
-    });
-    const res = await proxyScadaHorn(req, "__proto__");
-    expect(res.status).toBe(400);
+    for (const badId of ["__proto__", "gate-\uD800", "\uDC00\uD800"]) {
+      const req = new NextRequest("http://localhost/api/scada/gates/bad/horn", {
+        method: "POST",
+        headers: { authorization: "Bearer REDACTED" },
+      });
+      const res = await proxyScadaHorn(req, badId);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  test("conceals switch state across false and true for invalid/revoked (401) and viewer (403) identities with zero command POSTs", async () => {
+    for (const [upstreamStatus, expectedStatus, expectedError] of [
+      [401, 401, "Authentication failed"],
+      [403, 403, "Operator role required"],
+    ] as const) {
+      const snapshots: Array<{ status: number; body: unknown }> = [];
+      for (const switchVal of ["false", "true"] as const) {
+        vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", switchVal);
+        const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          expect(String(input)).toBe(
+            "http://localhost:3030/internal/v1/device-capabilities",
+          );
+          expect(init?.method).toBe("GET");
+          return Response.json(
+            { error: "upstream detail" },
+            { status: upstreamStatus },
+          );
+        });
+        vi.stubGlobal("fetch", fetchImpl);
+
+        const req = new NextRequest(
+          "http://localhost/api/scada/gates/waste-way/command-level",
+          {
+            method: "POST",
+            headers: {
+              authorization: "Bearer REDACTED",
+              "content-type": "text/plain",
+            },
+            body: "not json",
+          },
+        );
+        const res = await proxyScadaCommandLevel(req, "waste-way");
+        const body = await res.json();
+        snapshots.push({ status: res.status, body });
+        expect(res.status).toBe(expectedStatus);
+        expect(body).toEqual({ error: expectedError });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+      }
+      expect(snapshots[0]).toEqual(snapshots[1]);
+    }
+  });
+
+  test("fails closed on malformed 200 capability envelope without revealing switch state or sending POST", async () => {
+    for (const badBody of [
+      {},
+      { schema_version: 2, capability_release_id: "r1", capability_hash: "a".repeat(64), capabilities: {} },
+      { schema_version: 1, capability_release_id: "", capability_hash: "a".repeat(64), capabilities: {} },
+      { schema_version: 1, capability_release_id: "r1", capability_hash: "short", capabilities: {} },
+      { schema_version: 1, capability_release_id: "r1", capability_hash: "a".repeat(64), capabilities: [] },
+    ]) {
+      vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
+      const fetchImpl = vi.fn(async () => Response.json(badBody));
+      vi.stubGlobal("fetch", fetchImpl);
+      const req = new NextRequest(
+        "http://localhost/api/scada/gates/waste-way/command-level",
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer REDACTED",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ targetValue: 2, confirmed: true }),
+        },
+      );
+      const res = await proxyScadaCommandLevel(req, "waste-way");
+      expect(res.status).toBe(503);
+      await expect(res.json()).resolves.toEqual({
+        error: "Operator verification unavailable",
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test("preserves exact revocation-store 503 during identity check and blocks upstream POST forgery of proxy 503 sentinels", async () => {
+    vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "false");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { error: "token revocation store is unavailable" },
+          { status: 503 },
+        ),
+      ),
+    );
+    const revReq = new NextRequest(
+      "http://localhost/api/scada/gates/waste-way/horn",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer REDACTED" },
+      },
+    );
+    const revRes = await proxyScadaHorn(revReq, "waste-way");
+    expect(revRes.status).toBe(503);
+    await expect(revRes.json()).resolves.toEqual({
+      error: "token revocation store is unavailable",
+    });
+
+    // Upstream POST trying to echo either proxy-only sentinel MUST be normalized to generic 503.
+    vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
+    for (const forged of [
+      "Operator verification unavailable",
+      "Operator commands are disabled",
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        commandFetchMock(async () =>
+          Response.json({ error: forged }, { status: 503 }),
+        ),
+      );
+      const forgeReq = new NextRequest(
+        "http://localhost/api/scada/gates/waste-way/horn",
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer REDACTED",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ enabled: true, confirmed: true }),
+        },
+      );
+      const forgeRes = await proxyScadaHorn(forgeReq, "waste-way");
+      expect(forgeRes.status, forged).toBe(503);
+      await expect(forgeRes.json()).resolves.toEqual({
+        error: "SCADA service is unavailable",
+      });
+    }
+  });
+
   test.each([undefined, "", "false", "TRUE", "1", " true "])(
-    "503 when SCADA_WEB_ALLOW_OPERATOR_COMMANDS=%j",
+    "503 for verified operator when SCADA_WEB_ALLOW_OPERATOR_COMMANDS=%j with zero command POSTs",
     async (value) => {
       if (value !== undefined) {
         vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", value);
       } else {
         delete process.env.SCADA_WEB_ALLOW_OPERATOR_COMMANDS;
       }
-      const fetchImpl = vi.fn();
+      const fetchImpl = commandFetchMock();
       vi.stubGlobal("fetch", fetchImpl);
 
       const req = new NextRequest(
@@ -283,7 +443,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
         {
           method: "POST",
           headers: {
-            authorization: "Bearer tok-1",
+            authorization: "Bearer REDACTED",
             "content-type": "text/plain",
           },
           body: "not json",
@@ -296,13 +456,14 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       });
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(fetchImpl.mock.calls[0]?.[1]?.method).toBe("GET");
     },
   );
 
   test("415 on missing or non-JSON content-type when enabled; charset parameter accepted", async () => {
     vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = commandFetchMock(async () =>
       Response.json({ status: "accepted", pending: true }, { status: 202 }),
     );
     vi.stubGlobal("fetch", fetchImpl);
@@ -311,7 +472,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       "http://localhost/api/scada/gates/waste-way/command-level",
       {
         method: "POST",
-        headers: { authorization: "Bearer tok-1" },
+        headers: { authorization: "Bearer REDACTED" },
         body: JSON.stringify({ targetValue: 2, confirmed: true }),
       },
     );
@@ -324,7 +485,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       {
         method: "POST",
         headers: {
-          authorization: "Bearer tok-1",
+          authorization: "Bearer REDACTED",
           "content-type": "text/plain",
         },
         body: JSON.stringify({ enabled: true, confirmed: true }),
@@ -337,7 +498,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       {
         method: "POST",
         headers: {
-          authorization: "Bearer tok-1",
+          authorization: "Bearer REDACTED",
           "content-type": "application/json; charset=utf-8",
         },
         body: JSON.stringify({ targetValue: 2, confirmed: true }),
@@ -345,12 +506,15 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
     );
     const okRes = await proxyScadaCommandLevel(charsetCt, "waste-way");
     expect(okRes.status).toBe(202);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const postCalls = fetchImpl.mock.calls.filter(
+      ([, init]) => init?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(1);
   });
 
   test("413 via content-length fast-fail AND streaming body >2048B without content-length", async () => {
     vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
-    const fetchImpl = vi.fn();
+    const fetchImpl = commandFetchMock();
     vi.stubGlobal("fetch", fetchImpl);
 
     const bigPayload = JSON.stringify({
@@ -364,7 +528,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       {
         method: "POST",
         headers: {
-          authorization: "Bearer tok-1",
+          authorization: "Bearer REDACTED",
           "content-type": "application/json",
           "content-length": String(2049),
         },
@@ -381,19 +545,21 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       "http://localhost/api/scada/gates/waste-way/command-level",
       [bytes.slice(0, 1024), bytes.slice(1024)],
       {
-        authorization: "Bearer tok-1",
+        authorization: "Bearer REDACTED",
         "content-type": "application/json",
       },
     );
     expect((await proxyScadaCommandLevel(streamReq, "waste-way")).status).toBe(
       413,
     );
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(
+      fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(0);
   });
 
   test("400 on extra keys, missing keys, __proto__ own key, wrong types, and non-finite values", async () => {
     vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
-    const fetchImpl = vi.fn();
+    const fetchImpl = commandFetchMock();
     vi.stubGlobal("fetch", fetchImpl);
 
     const badLevelBodies = [
@@ -414,7 +580,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
         {
           method: "POST",
           headers: {
-            authorization: "Bearer tok-1",
+            authorization: "Bearer REDACTED",
             "content-type": "application/json",
           },
           body,
@@ -438,7 +604,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
         {
           method: "POST",
           headers: {
-            authorization: "Bearer tok-1",
+            authorization: "Bearer REDACTED",
             "content-type": "application/json",
           },
           body,
@@ -446,12 +612,14 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       );
       expect((await proxyScadaHorn(req, "waste-way")).status, body).toBe(400);
     }
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(
+      fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(0);
   });
 
   test("forwards confirmed:false and out-of-range targetValue:9 so backend records audit rejection", async () => {
     vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = commandFetchMock(async () =>
       Response.json(
         { status: "rejected", reason: "not_confirmed" },
         { status: 400 },
@@ -464,7 +632,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       {
         method: "POST",
         headers: {
-          authorization: "Bearer tok-1",
+          authorization: "Bearer REDACTED",
           "content-type": "application/json",
         },
         body: JSON.stringify({ targetValue: 9, confirmed: false }),
@@ -491,7 +659,7 @@ describe("proxyScadaCommandLevel / proxyScadaHorn strict POST guard order", () =
       {
         method: "POST",
         headers: {
-          authorization: "Bearer tok-1",
+          authorization: "Bearer REDACTED",
           "content-type": "application/json",
         },
         body: JSON.stringify({ enabled: true, confirmed: false }),
@@ -568,7 +736,7 @@ test("upstream uses the exact five-second abort signal", async () => {
 test("stalled partial command body times out without forwarding", async () => {
   vi.useFakeTimers();
   vi.stubEnv("SCADA_WEB_ALLOW_OPERATOR_COMMANDS", "true");
-  const fetchImpl = vi.fn();
+  const fetchImpl = commandFetchMock();
   vi.stubGlobal("fetch", fetchImpl);
   const cancel = vi.fn();
   try {
@@ -587,7 +755,7 @@ test("stalled partial command body times out without forwarding", async () => {
         body,
         duplex: "half",
         headers: {
-          authorization: "Bearer tok",
+          authorization: "Bearer REDACTED",
           "content-type": "application/json",
         },
       } as ConstructorParameters<typeof NextRequest>[1] & { duplex: "half" },
@@ -600,7 +768,9 @@ test("stalled partial command body times out without forwarding", async () => {
     try {
       expect(responseStatus).toBe(408);
       expect(cancel).toHaveBeenCalled();
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(
+        fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST"),
+      ).toHaveLength(0);
     } finally {
       if (responseStatus === undefined) source.close();
       await pending;

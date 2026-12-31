@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -19,10 +20,15 @@ import { validateGateId } from "@/lib/gates";
 import {
   acknowledgeGateCommand,
   beginGateCommand,
+  cancelGateCommand,
+  ensureGateHydrated,
   getGateCommand,
+  isGateInterlockReady,
+  reconcileGate,
   settleGateCommand,
   startGateStatusRead,
   subscribeGateCommands,
+  type UncertainCommand,
 } from "@/lib/gate-command-interlock";
 import { usePolling } from "@/hooks/usePolling";
 import { canCommand as canCommandRole } from "@/lib/role";
@@ -79,27 +85,47 @@ function GateDetailContent({ gateId }: { gateId: string }) {
   );
   const hasRole = canCommandRole(session?.user.role ?? "viewer");
 
+  useEffect(() => {
+    void ensureGateHydrated(gateId);
+  }, [gateId]);
+
   const commandState = useSyncExternalStore(
     subscribeGateCommands,
     useCallback(() => getGateCommand(gateId), [gateId]),
     () => null,
   );
+  const interlockReady = useSyncExternalStore(
+    subscribeGateCommands,
+    useCallback(() => isGateInterlockReady(gateId), [gateId]),
+    () => false,
+  );
+
+  // Periodically reconcile remote pending ownership while locked so a crashed
+  // peer tab recovers into uncertain without polling loops or timers when idle.
+  useEffect(() => {
+    if (commandState?.status !== "pending") return;
+    const id = setInterval(() => {
+      void reconcileGate(gateId);
+    }, POLL_MS);
+    return () => clearInterval(id);
+  }, [commandState?.status, gateId]);
+
   const latestCompletedRequest = useRef(0);
   const latestStatus = useRef<GateStatus | null>(null);
   const latestReadFailed = useRef(false);
   const statusPoll = usePolling(
-    async () => {
+    async (signal) => {
       const request = startGateStatusRead();
       try {
-        const data = await client.getGateStatus(gateId);
-        if (request > latestCompletedRequest.current) {
+        const data = await client.getGateStatus(gateId, signal);
+        if (!signal.aborted && request > latestCompletedRequest.current) {
           latestCompletedRequest.current = request;
           latestStatus.current = data;
           latestReadFailed.current = false;
         }
         return { data, request };
       } catch (error) {
-        if (request > latestCompletedRequest.current) {
+        if (!signal.aborted && request > latestCompletedRequest.current) {
           latestCompletedRequest.current = request;
           latestReadFailed.current = true;
         }
@@ -123,8 +149,10 @@ function GateDetailContent({ gateId }: { gateId: string }) {
     commandState?.status === "pending" && commandState.kind === "level";
   const hornPending =
     commandState?.status === "pending" && commandState.kind === "horn";
-  const mayCommand = hasRole && currentStatus !== null && commandState === null;
+  const mayCommand =
+    interlockReady && hasRole && currentStatus !== null && commandState === null;
   const mayAcknowledge =
+    interlockReady &&
     hasRole &&
     unknownOutcome !== null &&
     currentStatus !== null &&
@@ -137,13 +165,56 @@ function GateDetailContent({ gateId }: { gateId: string }) {
       ? "unavailable"
       : registerEvidence(currentStatus);
 
-  function hasCurrentCommandEvidence(): boolean {
+  // Live eligibility snapshot refreshed after commit so queued async lock
+  // acquisitions and acknowledgements re-verify mount/role/status/evidence.
+  const liveRef = useRef({
+    mounted: true,
+    hasRole,
+    currentStatus,
+    evidenceKey,
+    pollRequest: statusPoll.data?.request ?? 0,
+  });
+  useEffect(() => {
+    liveRef.current = {
+      mounted: true,
+      hasRole,
+      currentStatus,
+      evidenceKey,
+      pollRequest: statusPoll.data?.request ?? 0,
+    };
+  }, [hasRole, currentStatus, evidenceKey, statusPoll.data?.request]);
+  useEffect(() => {
+    liveRef.current.mounted = true;
+    return () => {
+      liveRef.current.mounted = false;
+    };
+  }, []);
+
+  function isLiveCommandEligible(expectedEvidenceKey: string): boolean {
+    const live = liveRef.current;
     const latest = latestStatus.current;
     return (
-      mayCommand &&
+      live.mounted &&
+      live.hasRole &&
+      live.currentStatus !== null &&
+      live.evidenceKey === expectedEvidenceKey &&
       !latestReadFailed.current &&
       latest?.id === gateId &&
-      registerEvidence(latest) === evidenceKey
+      registerEvidence(latest) === expectedEvidenceKey
+    );
+  }
+
+  function isLiveAcknowledgeEligible(target: UncertainCommand): boolean {
+    const live = liveRef.current;
+    return (
+      live.mounted &&
+      live.hasRole &&
+      live.currentStatus !== null &&
+      live.currentStatus.connection === "ok" &&
+      live.pollRequest > target.statusReadWatermark &&
+      !latestReadFailed.current &&
+      latestStatus.current === live.currentStatus &&
+      live.pollRequest === latestCompletedRequest.current
     );
   }
 
@@ -151,30 +222,39 @@ function GateDetailContent({ gateId }: { gateId: string }) {
     kind: "level" | "horn",
     send: () => Promise<CommandResult>,
   ): Promise<void> {
-    if (!hasCurrentCommandEvidence()) return;
-    const attemptId = beginGateCommand(gateId, kind);
+    const expectedEvidenceKey = evidenceKey;
+    if (!mayCommand || !isLiveCommandEligible(expectedEvidenceKey)) return;
+    const attemptId = await beginGateCommand(gateId, kind, () =>
+      isLiveCommandEligible(expectedEvidenceKey),
+    );
     if (!attemptId) return;
+    if (!isLiveCommandEligible(expectedEvidenceKey)) {
+      await cancelGateCommand(gateId, attemptId);
+      return;
+    }
     try {
       const result = await send();
       if (result.status === "error") {
         if (
-          settleGateCommand(gateId, attemptId, {
+          await settleGateCommand(gateId, attemptId, {
             status: "uncertain",
             diagnostic: result.error,
           })
         ) {
           setMessage(null);
         }
-      } else if (settleGateCommand(gateId, attemptId, { status: "known" })) {
+      } else if (
+        await settleGateCommand(gateId, attemptId, { status: "known" })
+      ) {
         setMessage(resultMessage(result));
       }
     } catch (error) {
       if (error instanceof ApiError && error.knownCommandDenial) {
-        if (settleGateCommand(gateId, attemptId, { status: "known" })) {
+        if (await settleGateCommand(gateId, attemptId, { status: "known" })) {
           setMessage(`ผิดพลาด (error): ${error.message}`);
         }
       } else if (
-        settleGateCommand(gateId, attemptId, {
+        await settleGateCommand(gateId, attemptId, {
           status: "uncertain",
           diagnostic: null,
         })
@@ -265,13 +345,10 @@ function GateDetailContent({ gateId }: { gateId: string }) {
             type="button"
             disabled={!mayAcknowledge}
             onClick={() => {
-              if (
-                mayAcknowledge &&
-                !latestReadFailed.current &&
-                latestStatus.current === currentStatus &&
-                statusPoll.data?.request === latestCompletedRequest.current
-              ) {
-                acknowledgeGateCommand(gateId, unknownOutcome);
+              if (mayAcknowledge && isLiveAcknowledgeEligible(unknownOutcome)) {
+                void acknowledgeGateCommand(gateId, unknownOutcome, () =>
+                  isLiveAcknowledgeEligible(unknownOutcome),
+                );
               }
             }}
             className="mt-3 rounded-md border border-border px-3 py-2 disabled:opacity-50"
