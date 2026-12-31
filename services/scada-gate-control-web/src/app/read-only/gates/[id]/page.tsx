@@ -29,7 +29,13 @@ function ReadOnlyGateContent() {
       }),
     [getToken, refresh],
   );
-  const statusPoll = usePolling(() => client.getGateStatus(gateId), POLL_MS);
+  const statusPoll = usePolling(
+    (signal) =>
+      signal
+        ? client.getGateStatus(gateId, signal)
+        : client.getGateStatus(gateId),
+    POLL_MS,
+  );
   const status = statusPoll.error ? null : statusPoll.data;
 
   return (

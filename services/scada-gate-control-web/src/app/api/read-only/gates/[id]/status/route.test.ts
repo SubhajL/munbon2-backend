@@ -122,10 +122,10 @@ describe("GET /api/read-only/gates/[id]/status", () => {
   );
 
   test("fails closed before fetch when the server-only SCADA URL is malformed", async () => {
-    vi.stubEnv(
-      "SCADA_GATE_CONTROL_URL",
-      "https://operator:secret@scada.example/api?unsafe=true",
-    );
+    const malformedOrigin = new URL("https://scada.example/api?unsafe=true");
+    malformedOrigin.username = "REDACTED";
+    malformedOrigin.password = "REDACTED";
+    vi.stubEnv("SCADA_GATE_CONTROL_URL", malformedOrigin.href);
     const fetchImpl = vi.fn();
     vi.stubGlobal("fetch", fetchImpl);
     const request = new NextRequest(
@@ -167,4 +167,27 @@ describe("GET /api/read-only/gates/[id]/status", () => {
       error: "Gate status service is unavailable",
     });
   });
+
+  test.each(["\uD800", "\uDC00", "\uDC00\uD800", "gate-\uD800"])(
+    "rejects unpaired UTF-16 surrogate gate ID %j with 400 before upstream fetch",
+    async (badId) => {
+      const fetchImpl = vi.fn();
+      vi.stubGlobal("fetch", fetchImpl);
+      const request = new NextRequest(
+        "http://localhost/api/read-only/gates/bad/status",
+        { headers: { authorization: "Bearer viewer-bearer" } },
+      );
+
+      const response = await GET(request, {
+        params: Promise.resolve({ id: badId }),
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      await expect(response.json()).resolves.toEqual({
+        error: "Invalid gate ID",
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -216,3 +216,101 @@ test("an older in-flight poll cannot overwrite a newer completion in the same ge
   });
   expect(result.current.data).toBe("newer");
 });
+
+describe("usePolling cancellation and bounded concurrency", () => {
+  test("passes an AbortSignal and aborts in-flight requests on unmount and resetKey change", async () => {
+    const signals: AbortSignal[] = [];
+    const fetcher = vi.fn((signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      return new Promise<string>(() => {});
+    });
+    const { rerender, unmount } = renderHook(
+      ({ key }: { key: string }) => usePolling(fetcher, 3000, true, key),
+      { initialProps: { key: "A" } },
+    );
+
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    rerender({ key: "B" });
+    expect(signals[0].aborted).toBe(true);
+    expect(signals).toHaveLength(2);
+    expect(signals[1].aborted).toBe(false);
+
+    unmount();
+    expect(signals[1].aborted).toBe(true);
+  });
+
+  test("caps concurrent overlapping requests at 2 via backpressure without evicting live requests", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const third = deferred<string>();
+    const signals: AbortSignal[] = [];
+    const queue = [first, second, third];
+    const fetcher = vi.fn((signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      return queue.shift()!.promise;
+    });
+
+    const { result } = renderHook(() => usePolling(fetcher, 3000, true, "A"));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(signals[0].aborted).toBe(false);
+    expect(signals[1].aborted).toBe(false);
+
+    // At capacity (2 in flight): 3rd interval tick is skipped, NOT evicting live requests.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(signals[0].aborted).toBe(false);
+    expect(signals[1].aborted).toBe(false);
+
+    // When request 2 completes, superseded request 1 is aborted and capacity opens up.
+    await act(async () => {
+      second.resolve("fresh-2");
+      await second.promise;
+    });
+    expect(result.current.data).toBe("fresh-2");
+    expect(signals[0].aborted).toBe(true);
+
+    // Next interval fires request 3 cleanly.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  test("ignores abort rejections from superseded requests without clobbering good data", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce((signal?: AbortSignal) => {
+        signal?.addEventListener("abort", () =>
+          first.reject(new DOMException("Aborted", "AbortError")),
+        );
+        return first.promise;
+      })
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => usePolling(fetcher, 3000, true, "A"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await act(async () => {
+      second.resolve("good");
+      await second.promise;
+      await Promise.resolve();
+    });
+    expect(result.current).toEqual({
+      data: "good",
+      error: null,
+      loading: false,
+    });
+  });
+});

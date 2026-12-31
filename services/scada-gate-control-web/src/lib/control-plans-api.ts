@@ -110,6 +110,15 @@ export type ExecutionState = {
   hold_events: HoldEvent[];
 };
 
+export type ControlPlanDetailSnapshot = {
+  plan_id: string;
+  plan_version: number;
+  lifecycle_state: LifecycleState;
+  coverage: PredictionCoverage;
+  timeline: IntentTimeline;
+  observations: ReadbackObservations;
+};
+
 export class ControlPlanApiError extends Error {
   constructor(
     message: string,
@@ -135,12 +144,46 @@ export type ControlPlansClientOptions = {
 };
 
 export type ControlPlansClient = {
-  listControlPlans(cursor?: string, limit?: number): Promise<ControlPlanListPage>;
-  getLifecycleHistory(planId: string, version: number): Promise<LifecycleHistory>;
-  getPredictionCoverage(planId: string, version: number): Promise<PredictionCoverage>;
-  getIntentTimeline(planId: string, version: number): Promise<IntentTimeline>;
-  getReadbackObservations(planId: string, version: number): Promise<ReadbackObservations>;
-  getExecutionState(planId: string, version: number): Promise<ExecutionState>;
+  listControlPlans(
+    cursor?: string,
+    limit?: number,
+    signal?: AbortSignal,
+  ): Promise<ControlPlanListPage>;
+  getLifecycleHistory(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<LifecycleHistory>;
+  getPredictionCoverage(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<PredictionCoverage>;
+  getIntentTimeline(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<IntentTimeline>;
+  getReadbackObservations(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<ReadbackObservations>;
+  getExecutionState(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<ExecutionState>;
+  getDetailSnapshot(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<ControlPlanDetailSnapshot>;
+  getDetailExecutionState(
+    planId: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<ExecutionState>;
 };
 
 export function createControlPlansClient(
@@ -149,23 +192,35 @@ export function createControlPlansClient(
   const baseUrl = opts.baseUrl ?? BFF_BASE;
   const doFetch = opts.fetchImpl ?? fetch;
 
-  const send = (path: string, token: string | undefined): Promise<Response> =>
-    doFetch(`${baseUrl}${path}`, {
+  const send = (
+    url: string,
+    bearer: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<Response> =>
+    doFetch(url, {
       // Control-plane reads are never cacheable — always the current shadow state.
       cache: "no-store",
-      headers: token ? { authorization: `Bearer ${token}` } : {},
+      headers: bearer ? { authorization: `Bearer ${bearer}` } : {},
+      ...(signal ? { signal } : {}),
     });
 
-  async function getJson<T>(path: string): Promise<T> {
-    let res = await send(path, opts.getToken?.());
+  async function getJson<T>(
+    url: string,
+    labelPath: string,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    let res = await send(url, opts.getToken?.(), signal);
     // On a 401 (expired in-memory token), refresh ONCE and retry — otherwise a long-open
     // polling dashboard would break permanently at token expiry.
-    if (res.status === 401 && opts.onUnauthorized) {
+    if (res.status === 401 && opts.onUnauthorized && !signal?.aborted) {
       const refreshed = await opts.onUnauthorized();
-      if (refreshed) res = await send(path, refreshed);
+      if (refreshed && !signal?.aborted) res = await send(url, refreshed, signal);
     }
     if (!res.ok) {
-      throw new ControlPlanApiError(`GET ${path} failed (${res.status})`, res.status);
+      throw new ControlPlanApiError(
+        `GET ${labelPath} failed (${res.status})`,
+        res.status,
+      );
     }
     return (await res.json()) as T;
   }
@@ -173,21 +228,47 @@ export function createControlPlansClient(
   const versioned = (planId: string, version: number, suffix: string): string =>
     `/api/v1/control-plans/${encodeURIComponent(planId)}/versions/${version}${suffix}`;
 
+  const sameOriginVersioned = (
+    planId: string,
+    version: number,
+    suffix: string,
+  ): string =>
+    `/api/control-plans/${encodeURIComponent(planId)}/versions/${version}${suffix}`;
+
   return {
-    listControlPlans: (cursor, limit = 25) => {
+    listControlPlans: (cursor, limit = 25, signal) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (cursor) params.set("cursor", cursor);
-      return getJson<ControlPlanListPage>(`/api/v1/control-plans?${params.toString()}`);
+      const path = `/api/v1/control-plans?${params.toString()}`;
+      return getJson<ControlPlanListPage>(`${baseUrl}${path}`, path, signal);
     },
-    getLifecycleHistory: (planId, version) =>
-      getJson<LifecycleHistory>(versioned(planId, version, "/lifecycle-history")),
-    getPredictionCoverage: (planId, version) =>
-      getJson<PredictionCoverage>(versioned(planId, version, "/prediction-coverage")),
-    getIntentTimeline: (planId, version) =>
-      getJson<IntentTimeline>(versioned(planId, version, "/intent-timeline")),
-    getReadbackObservations: (planId, version) =>
-      getJson<ReadbackObservations>(versioned(planId, version, "/readback-observations")),
-    getExecutionState: (planId, version) =>
-      getJson<ExecutionState>(versioned(planId, version, "/execution-state")),
+    getLifecycleHistory: (planId, version, signal) => {
+      const path = versioned(planId, version, "/lifecycle-history");
+      return getJson<LifecycleHistory>(`${baseUrl}${path}`, path, signal);
+    },
+    getPredictionCoverage: (planId, version, signal) => {
+      const path = versioned(planId, version, "/prediction-coverage");
+      return getJson<PredictionCoverage>(`${baseUrl}${path}`, path, signal);
+    },
+    getIntentTimeline: (planId, version, signal) => {
+      const path = versioned(planId, version, "/intent-timeline");
+      return getJson<IntentTimeline>(`${baseUrl}${path}`, path, signal);
+    },
+    getReadbackObservations: (planId, version, signal) => {
+      const path = versioned(planId, version, "/readback-observations");
+      return getJson<ReadbackObservations>(`${baseUrl}${path}`, path, signal);
+    },
+    getExecutionState: (planId, version, signal) => {
+      const path = versioned(planId, version, "/execution-state");
+      return getJson<ExecutionState>(`${baseUrl}${path}`, path, signal);
+    },
+    getDetailSnapshot: (planId, version, signal) => {
+      const path = sameOriginVersioned(planId, version, "/snapshot");
+      return getJson<ControlPlanDetailSnapshot>(path, path, signal);
+    },
+    getDetailExecutionState: (planId, version, signal) => {
+      const path = sameOriginVersioned(planId, version, "/execution-state");
+      return getJson<ExecutionState>(path, path, signal);
+    },
   };
 }

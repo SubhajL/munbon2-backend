@@ -88,7 +88,95 @@ function makeStatus(
   };
 }
 
+function ensureWorkingLocalStorage(): void {
+  const candidate = window.localStorage as Partial<Storage> | undefined;
+  if (
+    candidate &&
+    typeof candidate.getItem === "function" &&
+    typeof candidate.setItem === "function" &&
+    typeof candidate.removeItem === "function" &&
+    typeof candidate.clear === "function"
+  ) {
+    return;
+  }
+  const store = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    setItem: (key, value) => {
+      store.set(key, String(value));
+    },
+  };
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: mockStorage,
+  });
+}
+
+function installMockLocks(): void {
+  const held = new Map<string, () => void>();
+  const waiters = new Map<string, Array<() => void>>();
+  function next(name: string): void {
+    const queue = waiters.get(name);
+    if (!queue || queue.length === 0) return;
+    const fn = queue.shift()!;
+    if (queue.length === 0) waiters.delete(name);
+    fn();
+  }
+  const lockManager = {
+    request<T>(
+      name: string,
+      optionsOrCb:
+        | { ifAvailable?: boolean }
+        | ((lock: { name: string } | null) => Promise<T> | T),
+      maybeCb?: (lock: { name: string } | null) => Promise<T> | T,
+    ): Promise<T> {
+      const options = typeof optionsOrCb === "function" ? {} : optionsOrCb;
+      const callback =
+        typeof optionsOrCb === "function" ? optionsOrCb : maybeCb!;
+      const run = async (): Promise<T> => {
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          if (held.get(name) === release) {
+            held.delete(name);
+            next(name);
+          }
+        };
+        held.set(name, release);
+        try {
+          return await callback({ name });
+        } finally {
+          release();
+        }
+      };
+      if (!held.has(name)) return run();
+      if (options.ifAvailable) return Promise.resolve(callback(null));
+      return new Promise<T>((resolve, reject) => {
+        const queue = waiters.get(name) ?? [];
+        queue.push(() => void run().then(resolve, reject));
+        waiters.set(name, queue);
+      });
+    },
+  };
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: lockManager,
+  });
+}
+
 beforeEach(() => {
+  ensureWorkingLocalStorage();
+  installMockLocks();
+  window.localStorage.clear();
   h.gateId = "gate-1";
   h.role = "operator";
   h.refresh.mockReset().mockResolvedValue(null);
@@ -301,7 +389,9 @@ test("ambiguous upstream command failure requires a fresh status check and opera
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(acknowledge()).toBeEnabled();
-    fireEvent.click(acknowledge());
+    await act(async () => {
+      fireEvent.click(acknowledge());
+    });
     expect(level()).toBeEnabled();
     expect(horn()).toBeEnabled();
     expect(
@@ -366,8 +456,16 @@ function acknowledgeButton() {
   return screen.getByRole("button", { name: /checked gate status/i });
 }
 
+async function clickAcknowledge() {
+  await act(async () => {
+    fireEvent.click(acknowledgeButton());
+  });
+}
+
 async function flushStatus() {
   await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
     await Promise.resolve();
   });
 }
@@ -433,7 +531,7 @@ test.each(["level", "horn"] as const)(
       connection = "ok";
       await nextStatusPoll();
       expect(acknowledgeButton()).toBeEnabled();
-      fireEvent.click(acknowledgeButton());
+      await clickAcknowledge();
       expect(levelButton()).toBeEnabled();
       expect(hornButton()).toBeEnabled();
       expect(
@@ -512,7 +610,7 @@ test.each(["before-leaving", "while-away", "after-return"] as const)(
       expect(acknowledgeButton()).toBeEnabled();
       expect(levelButton()).toBeDisabled();
       expect(hornButton()).toBeDisabled();
-      fireEvent.click(acknowledgeButton());
+      await clickAcknowledge();
       expect(levelButton()).toBeEnabled();
       expect(hornButton()).toBeEnabled();
       expect(
@@ -621,7 +719,7 @@ test("a gate read started before off-screen failure cannot acknowledge the uncer
     expect(acknowledgeButton()).toBeDisabled();
     await nextStatusPoll();
     expect(acknowledgeButton()).toBeEnabled();
-    fireEvent.click(acknowledgeButton());
+    await clickAcknowledge();
     expect(hornButton()).toBeEnabled();
   } finally {
     vi.useRealTimers();
@@ -660,7 +758,7 @@ test("viewer cannot clear gate uncertainty after same-tab session change; operat
     expect(acknowledgeButton()).toBeEnabled();
     expect(hornButton()).toBeDisabled();
     expect(levelButton()).toBeDisabled();
-    fireEvent.click(acknowledgeButton());
+    await clickAcknowledge();
     expect(hornButton()).toBeEnabled();
     expect(levelButton()).toBeEnabled();
   } finally {
@@ -697,7 +795,7 @@ test("contradictory 409 execution-error body stays uncertain and typed 409 rejec
     expect(hornButton()).toBeDisabled();
     expect(levelButton()).toBeDisabled();
     await nextStatusPoll();
-    fireEvent.click(acknowledgeButton());
+    await clickAcknowledge();
     expect(hornButton()).toBeEnabled();
     await submitCommand("horn");
     expect(screen.getByText(/rejected.*data_offline/i)).toBeInTheDocument();
@@ -788,7 +886,7 @@ test.each(["level", "horn"] as const)(
       expect(acknowledgeButton()).toBeDisabled();
       await nextStatusPoll();
       expect(acknowledgeButton()).toBeEnabled();
-      fireEvent.click(acknowledgeButton());
+      await clickAcknowledge();
       expect(levelButton()).toBeEnabled();
       expect(hornButton()).toBeEnabled();
     } finally {
@@ -796,3 +894,91 @@ test.each(["level", "horn"] as const)(
     }
   },
 );
+
+test("contradictory 401 with pending:true does not replay and locks both controls", async () => {
+  vi.useFakeTimers();
+  try {
+    const gateId = "contradictory-pending-401";
+    h.gateId = gateId;
+    h.refresh.mockResolvedValue("renewed");
+    let posts = 0;
+    h.fetchMock.mockImplementation(async (input) => {
+      if (String(input) === `/api/scada/gates/${gateId}/status`)
+        return Response.json(makeStatus(gateId, "Pending 401 Gate", 208, 27));
+      if (String(input) === `/api/scada/gates/${gateId}/horn`) {
+        posts += 1;
+        return Response.json(
+          { error: "denied", pending: true },
+          { status: 401 },
+        );
+      }
+      throw new Error(`unexpected request ${input}`);
+    });
+    render(<GateDetailPage />);
+    await flushStatus();
+    await submitCommand("horn");
+    expect(screen.getByText(/command outcome unknown/i)).toBeInTheDocument();
+    expect(levelButton()).toBeDisabled();
+    expect(hornButton()).toBeDisabled();
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(posts).toBe(1);
+    await nextStatusPoll();
+    await clickAcknowledge();
+    expect(levelButton()).toBeEnabled();
+    expect(hornButton()).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("persisted uncertainty lock in localStorage survives reload and enforces command-capable role acknowledgement", async () => {
+  vi.useFakeTimers();
+  try {
+    const gateId = "reload-persisted-gate";
+    h.gateId = gateId;
+    window.localStorage.setItem(
+      `sgc:gate-command-interlock:v1:${encodeURIComponent(gateId)}`,
+      JSON.stringify({
+        v: 1,
+        status: "uncertain",
+        kind: "level",
+        attemptId: "prior-attempt-1",
+        originTabId: "prior-tab",
+        revision: 2,
+      }),
+    );
+    h.fetchMock.mockImplementation(async (input) => {
+      if (String(input) === `/api/scada/gates/${gateId}/status`)
+        return Response.json(makeStatus(gateId, "Reload Gate", 208, 27));
+      throw new Error(`unexpected request ${input}`);
+    });
+
+    // Viewer sees the persisted alert after reload but cannot acknowledge.
+    h.role = "viewer";
+    const viewerView = render(<GateDetailPage />);
+    await flushStatus();
+    expect(screen.getByText(/command outcome unknown/i)).toBeInTheDocument();
+    expect(acknowledgeButton()).toBeDisabled();
+    viewerView.unmount();
+
+    // Operator sees the persisted alert, gets a fresh connected status read, and acknowledges.
+    h.role = "operator";
+    render(<GateDetailPage />);
+    await flushStatus();
+    expect(screen.getByText(/command outcome unknown/i)).toBeInTheDocument();
+    expect(acknowledgeButton()).toBeEnabled();
+    await clickAcknowledge();
+    expect(levelButton()).toBeEnabled();
+    expect(hornButton()).toBeEnabled();
+    expect(
+      window.localStorage.getItem(
+        `sgc:gate-command-interlock:v1:${encodeURIComponent(gateId)}`,
+      ),
+    ).toBeNull();
+  } finally {
+    window.localStorage.removeItem(
+      `sgc:gate-command-interlock:v1:${encodeURIComponent("reload-persisted-gate")}`,
+    );
+    vi.useRealTimers();
+  }
+});

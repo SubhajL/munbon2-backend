@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type { SiteSummary } from "@/lib/api";
+import { hasUnpairedSurrogate } from "@/lib/gates";
 import {
   STATUS_COLOR_VAR,
   type ConnectionSummary as Summary,
@@ -83,14 +84,16 @@ export function SystemPanel({
                   />
                   <span className="truncate font-medium">{site.name}</span>
                 </button>
-                <Link
-                  href={`/gates/${encodeURIComponent(site.id)}`}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border px-2 py-1 text-[11px] font-semibold text-fg hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                  aria-label={`ควบคุม ${site.name} (Control ${site.name})`}
-                >
-                  ควบคุม
-                  <ChevronRight aria-hidden className="size-3" />
-                </Link>
+                {!hasUnpairedSurrogate(site.id) ? (
+                  <Link
+                    href={`/gates/${encodeURIComponent(site.id)}`}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border px-2 py-1 text-[11px] font-semibold text-fg hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    aria-label={`ควบคุม ${site.name} (Control ${site.name})`}
+                  >
+                    ควบคุม
+                    <ChevronRight aria-hidden className="size-3" />
+                  </Link>
+                ) : null}
               </li>
             );
           })}

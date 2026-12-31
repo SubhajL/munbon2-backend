@@ -33,7 +33,9 @@ describe("createControlPlansClient", () => {
     const client = createControlPlansClient({
       baseUrl: "http://bff",
       fetchImpl,
-      getToken: () => "op-token",
+      getToken() {
+        return "op-token";
+      },
     });
 
     await client.getReadbackObservations("p", 2);
@@ -55,6 +57,8 @@ describe("createControlPlansClient", () => {
   test("the client exposes ONLY read methods — no write/command/actuate affordance", () => {
     const client = createControlPlansClient({ baseUrl: "http://bff" });
     expect(Object.keys(client).sort()).toEqual([
+      "getDetailExecutionState",
+      "getDetailSnapshot",
       "getExecutionState",
       "getIntentTimeline",
       "getLifecycleHistory",
@@ -64,6 +68,37 @@ describe("createControlPlansClient", () => {
     ]);
     for (const name of Object.keys(client)) {
       expect(name).not.toMatch(/post|put|patch|delete|command|write|actuate|create|update|approve|activate|cancel|hold|resume/i);
+    }
+  });
+
+  test("same-origin detail snapshot and execution-state ignore baseUrl and forward AbortSignal", async () => {
+    const captured: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      captured.push({ url: String(url), init: init ?? {} });
+      return jsonResponse({ plan_id: "p", plan_version: 2 });
+    }) as unknown as typeof fetch;
+    const client = createControlPlansClient({
+      baseUrl: "http://bff",
+      fetchImpl,
+      getToken() {
+        return "REDACTED";
+      },
+    });
+    const controller = new AbortController();
+
+    await client.getDetailSnapshot("p", 2, controller.signal);
+    await client.getDetailExecutionState("p", 2, controller.signal);
+
+    expect(captured.map((c) => c.url)).toEqual([
+      "/api/control-plans/p/versions/2/snapshot",
+      "/api/control-plans/p/versions/2/execution-state",
+    ]);
+    for (const entry of captured) {
+      expect(entry.init.cache).toBe("no-store");
+      expect(entry.init.signal).toBe(controller.signal);
+      expect((entry.init.headers as Record<string, string>).authorization).toBe(
+        "Bearer REDACTED",
+      );
     }
   });
 
@@ -79,7 +114,9 @@ describe("createControlPlansClient", () => {
     const client = createControlPlansClient({
       baseUrl: "http://bff",
       fetchImpl,
-      getToken: () => "expired",
+      getToken() {
+        return "expired";
+      },
       onUnauthorized: async () => "fresh",
     });
     const result = await client.getExecutionState("p", 1);

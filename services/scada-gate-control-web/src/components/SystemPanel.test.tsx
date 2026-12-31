@@ -99,3 +99,22 @@ test("retained unmapped sites remain selectable during a poll error", async () =
     screen.getByRole("link", { name: /Control Gate Two/ }),
   ).toHaveAttribute("href", "/gates/gate-2");
 });
+
+test("omits control link without throwing URIError when a site ID contains an unpaired surrogate", () => {
+  render(
+    <SystemPanel
+      summary={{ online: 1, stale: 0, offline: 0 }}
+      sites={[
+        {
+          id: "bad-\uD800",
+          name: "Broken Gate",
+          connection: "ok",
+          markerColor: "green",
+          lastUpdated: null,
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("Broken Gate")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Control Broken Gate/ })).not.toBeInTheDocument();
+});

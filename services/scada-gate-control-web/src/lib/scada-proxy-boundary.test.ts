@@ -7,7 +7,7 @@ const SRC_ROOT = path.resolve(__dirname, "..");
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const FULL_FORBIDDEN = /NEXT_PUBLIC_API_BASE_URL|modbus-serial|ModbusRTU/;
 const CLIENT_FORBIDDEN =
-  /localhost:3030|127\.0\.0\.1:3030|SCADA_GATE_CONTROL_URL|SCADA_WEB_ALLOW_OPERATOR_COMMANDS/;
+  /localhost:3030|127\.0\.0\.1:3030|SCADA_GATE_CONTROL_URL|SCADA_WEB_ALLOW_OPERATOR_COMMANDS|BFF_WATER_PLANNING_URL/;
 
 function walkSourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -142,10 +142,12 @@ describe("scada proxy boundary (static two-scope check)", () => {
   });
   test.each([
     'import "@/lib/scada-proxy";',
+    'import "@/lib/control-plans-proxy";',
     'import("@/lib/scada-proxy");',
     'const proxy = require("@/lib/scada-proxy");',
     'export { proxyScadaSites } from "@/lib/scada-proxy";',
     'import { toNextResponse } from "@/lib/auth-route";',
+    'const x = process.env.BFF_WATER_PLANNING_URL;',
     'const opts = { baseUrl: "http://other" }; createApiClient(opts);',
     "createApiClient({ ...opts });",
     'createApiClient({ baseUrl: "http://other" });',
