@@ -1,0 +1,27 @@
+# Deny-by-default build context for services/auth/Dockerfile (repo-root context).
+*
+
+# Local package referenced by services/auth/package-lock.json
+!shared/nodejs/package.json
+!shared/nodejs/src/**
+
+# Auth service runtime files
+!services/auth/package.json
+!services/auth/package-lock.json
+!services/auth/src/**
+
+# Re-exclude tests, type declarations, sourcemaps, local env files, keys, and caches.
+**/*.d.ts
+**/*.map
+**/*.spec.ts
+**/*.test.js
+**/*.test.ts
+**/tests
+**/node_modules
+**/.env*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.crt
+**/.DS_Store
