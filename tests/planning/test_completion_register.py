@@ -2,9 +2,16 @@
 
 import ast
 import copy
+import importlib.util
+import os
 import re
+import secrets
 import subprocess
+import sys
+import traceback
+import unicodedata
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,6 +21,8 @@ INDEX = ROOT / "docs/development/PLAN_SUPERSESSION_INDEX.md"
 BACKEND = "99a00692a3343c1207f0c6eb616beb780651b9e7"
 ACCEPTED_BACKEND = "a26c0fd000b0b6da443135ffeadb992eded8fb5b"
 ACCEPTED_RC_BACKEND = "deb416afb5b5ba72fd05d3839bafe7fd78b45dbb"
+W1_S4_GATE2_BACKEND = "1c54b788dc730855f9f707ecaf604667b0f147b8"
+W1_S4_C1_SOURCE = "37700d521f841693e420cc3416ab788293053f95"
 FRONTEND = "067b3e22401854f8c6d6db42dc0c5c1872fca6f8"
 WORK_IDS = {
     "P01",
@@ -59,6 +68,9 @@ WORK_IDS = {
     "C-PROD",
     "C-W4",
     "C-OPT",
+    "W1-S4c",
+    "W1-S4d-2",
+    "W1-S4e-C1",
 }
 PLAN_IDS = {
     "V2",
@@ -837,9 +849,9 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
         == f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
     )
     assert records["P01"]["Evidence"] == "EV-P01"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3a-closeout"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-w1-s4-gate3"
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        f"backend={ACCEPTED_RC_BACKEND}"
+        f"backend={W1_S4_GATE2_BACKEND}"
     )
     assert records["P02"]["Evidence"] == "EV-SF"
     assert records["P02-D"]["Evidence"] == "EV-SF-PM2"
@@ -937,3 +949,513 @@ def test_register_sync_tracks_phase_3a_p06l_and_fresh_local_rc_1():
         "p06-l-20261220-deb416af",
     ):
         assert token in body
+
+
+class _Redacted:
+    """Wrapper whose repr/str hide wrapped values from pytest tracebacks and showlocals."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: Any) -> None:
+        self._value = value
+
+    def unwrap(self) -> Any:
+        return self._value
+
+    def __repr__(self) -> str:
+        return "<redacted>"
+
+    def __str__(self) -> str:
+        return "<redacted>"
+
+
+_GATE3_PINNED_RC_SHA256 = (
+    "1e7a06387b8e5860ac947cffac5f545c70ac675d40e69629f997c5ea0cac0fa6"
+)
+
+
+def _clean_git_env_for_planning() -> dict[str, str]:
+    return {
+        key: val
+        for key, val in os.environ.items()
+        if not key.startswith("GIT_")
+    } | {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
+def _c1_source_commit_present_for_planning(repo: Path, commit: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "--no-lazy-fetch", "--no-replace-objects", "cat-file", "-t", commit],
+        env=_clean_git_env_for_planning(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        if proc.stderr.strip():
+            raise AssertionError("git cat-file emitted unexpected stderr")
+        if proc.stdout.strip() != "commit":
+            raise AssertionError("unexpected object type for pinned C1 source")
+        return True
+    err_lines = [ln.strip().lower() for ln in proc.stderr.splitlines() if ln.strip()]
+    allowed_missing = {
+        f"fatal: not a valid object name {commit.lower()}",
+        "fatal: git cat-file: could not get object info",
+    }
+    if len(err_lines) == 1 and err_lines[0] in allowed_missing:
+        return False
+    raise AssertionError(f"git cat-file failed unexpectedly (rc={proc.returncode})")
+
+
+def _load_c1_module_from_path(mod_name: str, path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(mod_name, path)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"cannot load module spec for {path.name}")
+    mod = importlib.util.module_from_spec(spec)
+    prev = sys.modules.get(mod_name)
+    sys.modules[mod_name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        if prev is None:
+            sys.modules.pop(mod_name, None)
+        else:
+            sys.modules[mod_name] = prev
+        raise
+    if prev is None:
+        sys.modules.pop(mod_name, None)
+    else:
+        sys.modules[mod_name] = prev
+    return mod
+
+
+def _parse_manifest_retired_tokens(
+    target: Path,
+) -> tuple[str | None, _Redacted | None]:
+    tree = ast.parse(target.read_text(encoding="utf-8"))
+    found: dict[str, tuple[str, ...]] = {}
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in {"S1B_ARCHIVE_HOLD_ROOT_FILES", "C1_RETIRED_DIRS"}
+        ):
+            value = ast.literal_eval(node.value)
+            if (
+                not isinstance(value, tuple)
+                or not value
+                or not all(isinstance(x, str) and x for x in value)
+            ):
+                return ("invalid manifest retired-token tuple", None)
+            found[node.targets[0].id] = value
+    if set(found) != {"S1B_ARCHIVE_HOLD_ROOT_FILES", "C1_RETIRED_DIRS"}:
+        return ("missing expected retired-token constants in manifest", None)
+    tokens: set[str] = set()
+    for raw in (*found["S1B_ARCHIVE_HOLD_ROOT_FILES"], *found["C1_RETIRED_DIRS"]):
+        tokens.add(unicodedata.normalize("NFC", raw).lower())
+    return (None, _Redacted(tokens))
+
+
+def _load_retired_c1_tokens_from_manifest(
+    manifest_path: Path | None = None,
+) -> _Redacted:
+    __tracebackhide__ = True
+    target = manifest_path or (ROOT / "tests/planning/test_repo_hygiene_manifest.py")
+    err, tokens_box = _parse_manifest_retired_tokens(target)
+    if err is not None or tokens_box is None:
+        raise AssertionError(err or "failed to parse manifest retired tokens")
+    tokens = tokens_box.unwrap()
+
+    c1_mod = _load_c1_module_from_path(
+        "_c1_inventory_register_guard", ROOT / "tools/dev/c1_inventory.py"
+    )
+    if c1_mod._SOURCE != W1_S4_C1_SOURCE:
+        raise AssertionError("c1_inventory._SOURCE drift detected")
+    tokens.add(unicodedata.normalize("NFC", Path(c1_mod._EXECUTABLE).name).lower())
+
+    if _c1_source_commit_present_for_planning(ROOT, W1_S4_C1_SOURCE):
+        snapshot = c1_mod._snapshot(ROOT, W1_S4_C1_SOURCE)
+        if len(snapshot) != 59 or sum(entry.size for entry in snapshot.values()) != 25_657_354:
+            raise AssertionError("pinned C1 snapshot count or byte mismatch")
+        for rel_path, entry in snapshot.items():
+            tokens.add(unicodedata.normalize("NFC", rel_path).lower())
+            nested = rel_path.rsplit("/", 1)[-1]
+            if nested:
+                tokens.add(unicodedata.normalize("NFC", nested).lower())
+            tokens.add(entry.oid.lower())
+
+    return _Redacted(tuple(sorted(tokens)))
+
+
+def _compute_sanitization_violation(
+    text_box: _Redacted,
+    *,
+    label: str,
+    retired_box: _Redacted,
+    allow_at_count: int = 0,
+    allowed_hex64: frozenset[str] = frozenset(),
+) -> str | None:
+    text_nfc = unicodedata.normalize("NFC", text_box.unwrap())
+    email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+    ipv4_re = re.compile(r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])")
+    hex64_re = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+    personal_path_re = re.compile(r"/(?:Users|home)/[^\s`'\"|]+")
+    secret_prefixes = ("ya" + "29.", "AGE-" + "SECRET-KEY-")
+
+    if email_re.search(text_nfc) is not None:
+        return f"email literal found in {label}"
+    if text_nfc.count("@") != allow_at_count:
+        return f"unexpected at-sign count in {label}"
+    if ipv4_re.search(text_nfc) is not None:
+        return f"IPv4 literal found in {label}"
+    disallowed_hex64 = sum(
+        1 for match in hex64_re.finditer(text_nfc) if match.group(0).lower() not in allowed_hex64
+    )
+    if disallowed_hex64:
+        return f"64-hex digest literal found in {label} ({disallowed_hex64})"
+    if personal_path_re.search(text_nfc) is not None:
+        return f"personal path literal found in {label}"
+    if any(prefix.lower() in text_nfc.lower() for prefix in secret_prefixes):
+        return f"credential prefix found in {label}"
+
+    lowered = text_nfc.lower()
+    leaked_count = sum(1 for token in retired_box.unwrap() if token in lowered)
+    if leaked_count:
+        return f"retired Track C1 token leaked into {label} ({leaked_count})"
+    return None
+
+
+def _assert_sanitized_gate3_text(
+    text_box: _Redacted,
+    *,
+    label: str,
+    retired_box: _Redacted,
+    allow_at_count: int = 0,
+    allowed_hex64: frozenset[str] = frozenset(),
+) -> None:
+    __tracebackhide__ = True
+    violation = _compute_sanitization_violation(
+        text_box,
+        label=label,
+        retired_box=retired_box,
+        allow_at_count=allow_at_count,
+        allowed_hex64=allowed_hex64,
+    )
+    if violation is not None:
+        raise AssertionError(violation)
+
+
+def _extract_markdown_section_redacted(body_box: _Redacted, heading: str) -> _Redacted:
+    __tracebackhide__ = True
+    marker = f"## {heading}\n"
+    if body_box.unwrap().count(marker) != 1:
+        raise AssertionError(f"missing or duplicate section: {heading}")
+    section = body_box.unwrap().split(marker, 1)[1].split("\n## ", 1)[0]
+    return _Redacted(section)
+
+
+def _extract_phase3b_summary_paragraph(body_box: _Redacted) -> _Redacted:
+    __tracebackhide__ = True
+    match = re.search(
+        r"^\*\*Phase 3B `W1-S4`[\s\S]*?(?=\n\n|\Z)",
+        body_box.unwrap(),
+        flags=re.MULTILINE,
+    )
+    if match is None:
+        raise AssertionError("missing Phase 3B W1-S4 summary paragraph")
+    return _Redacted(match.group(0))
+
+
+def _scan_files_with_repo_scanner(paths: tuple[Path, ...]) -> int:
+    __tracebackhide__ = True
+    scanner = _load_c1_module_from_path(
+        "_repo_secret_scanner_register_guard", ROOT / "tools/security/scan_tracked_secrets.py"
+    )
+    policy = scanner._load_policy(ROOT, "HEAD", object_id_length=40)
+    total = 0
+    for path in paths:
+        rel = path.relative_to(ROOT).as_posix()
+        findings = scanner._classify_blob(rel, path.read_bytes(), policy, frozenset())
+        total += len(findings)
+    return total
+
+
+def test_gate3_sanitization_helper_blocks_leaks_without_echo(tmp_path: Path):
+    canary_box = _Redacted(f"canary_{secrets.token_hex(4)}_ถัง.csv")
+    canary_nfd = _Redacted(unicodedata.normalize("NFD", canary_box.unwrap()))
+    retired_box = _Redacted((unicodedata.normalize("NFC", canary_box.unwrap()).lower(),))
+
+    for bad_box, pattern in (
+        (_Redacted("contact ops" + "@" + "example.com"), "email literal"),
+        (_Redacted("see " + "@" + "deb416af"), "unexpected at-sign"),
+        (_Redacted("host 10.0.0.1"), "IPv4 literal"),
+        (_Redacted("digest " + ("a" * 64)), "64-hex digest"),
+        (_Redacted("path /Us" + "ers/example/private"), "personal path"),
+        (_Redacted("key AGE-" + "SECRET-KEY-TEST"), "credential prefix"),
+        (_Redacted(f"leaked {canary_nfd.unwrap()}"), "retired Track C1 token"),
+    ):
+        with pytest.raises(AssertionError, match=pattern) as exc_info:
+            _assert_sanitized_gate3_text(
+                bad_box,
+                label="unit-check",
+                retired_box=retired_box,
+            )
+        rendered = str(exc_info.getrepr(style="long", showlocals=True))
+        formatted = "".join(
+            traceback.TracebackException.from_exception(
+                exc_info.value, capture_locals=True
+            ).format()
+        )
+        if canary_box.unwrap() in rendered or canary_box.unwrap() in formatted:
+            raise AssertionError("sanitization failure echoed canary value")
+        if canary_nfd.unwrap() in rendered or canary_nfd.unwrap() in formatted:
+            raise AssertionError("sanitization failure echoed NFD canary value")
+
+    c1_mod = _load_c1_module_from_path(
+        "_c1_inventory_script_canary", ROOT / "tools/dev/c1_inventory.py"
+    )
+    script_name_box = _Redacted(Path(c1_mod._EXECUTABLE).name)
+    real_retired_box = _load_retired_c1_tokens_from_manifest()
+    with pytest.raises(AssertionError, match="retired Track C1 token") as exc_script:
+        _assert_sanitized_gate3_text(
+            _Redacted(f"mentions {script_name_box.unwrap()}"),
+            label="unit-script",
+            retired_box=real_retired_box,
+        )
+    if script_name_box.unwrap() in str(exc_script.getrepr(style="long", showlocals=True)):
+        raise AssertionError("sanitization failure echoed script basename")
+
+    wrapped = _Redacted(f"**Phase 3B `W1-S4` line 1\nwrapped line {canary_box.unwrap()}\n\nnext")
+    with pytest.raises(AssertionError, match="retired Track C1 token"):
+        _assert_sanitized_gate3_text(
+            _extract_phase3b_summary_paragraph(wrapped),
+            label="wrapped-summary",
+            retired_box=retired_box,
+        )
+
+    bad_manifest = tmp_path / "bad_manifest.py"
+    bad_manifest.write_text(
+        f'S1B_ARCHIVE_HOLD_ROOT_FILES = ("{canary_box.unwrap()}", 123)\n'
+        'C1_RETIRED_DIRS = ("d",)\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="invalid manifest retired-token tuple") as exc_man:
+        _load_retired_c1_tokens_from_manifest(bad_manifest)
+    if canary_box.unwrap() in str(exc_man.getrepr(style="long", showlocals=True)):
+        raise AssertionError("manifest validator echoed canary value")
+
+
+def test_register_sync_tracks_w1_s4_and_track_c1_closure():
+    records = load_completion_register()
+    validate_evidence_references(records)
+
+    assert records["P01"]["Source"] == "source-complete"
+    assert records["P01"]["Local"] == "local-gates-passed"
+    assert records["P01"]["Runtime"] == "not-applicable"
+    assert records["P01"]["Production"] == "not-applicable"
+    assert records["P01"]["evidence_record"]["Date"] == "2026-12-31"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-w1-s4-gate3"
+    assert records["P01"]["evidence_record"]["Candidate"].startswith(
+        f"backend={W1_S4_GATE2_BACKEND}"
+    )
+    assert "three-run" in records["P01"]["Next gate"]
+    assert "PRs `#224`–`#240`" in records["P01"]["Next gate"]
+    assert "PRs #239–#240" in records["P01"]["evidence_record"]["Candidate"]
+
+    for record_id in ("W1-S4c", "W1-S4d-2", "W1-S4e-C1"):
+        assert records[record_id]["Source"] == "source-complete"
+        assert records[record_id]["Local"] == "local-gates-passed"
+        assert records[record_id]["Runtime"] == "not-reverified"
+        assert records[record_id]["Production"] == "unaccepted"
+        assert records[record_id]["Family"] == "source"
+
+    assert records["W1-S4c"]["Evidence"] == "EV-W1-S4C"
+    assert records["W1-S4c"]["evidence_record"]["Date"] == "2026-12-26"
+    assert records["W1-S4c"]["evidence_record"]["Origin"] == "w1-s4c2-merged-main"
+    assert records["W1-S4c"]["evidence_record"]["Candidate"].startswith(
+        "backend=78841305faaa71f36f05e4785f5ec7098649dc89"
+    )
+    assert "no Bucket Lock" in records["W1-S4c"]["evidence_record"]["Candidate"]
+    for token in (
+        "PR #251",
+        "30a6d255",
+        "PR #252",
+        "cf2deb52",
+        "PR #253",
+        "b5abbe0f",
+        "PR #254",
+        "78841305",
+        "gs://munbon-backups-nonprod-db-29216315896",
+        "unlocked `P30D`",
+        "no Bucket Lock",
+        "unaccepted",
+    ):
+        assert token in records["W1-S4c"]["Disposition"]
+    assert "no Bucket Lock implied" in records["W1-S4c"]["Authorization"]
+
+    assert records["W1-S4d-2"]["Evidence"] == "EV-W1-S4D"
+    assert records["W1-S4d-2"]["evidence_record"]["Date"] == "2026-12-30"
+    assert records["W1-S4d-2"]["evidence_record"]["Origin"] == "w1-s4d2-merged-main"
+    assert records["W1-S4d-2"]["evidence_record"]["Candidate"].startswith(
+        "backend=3d7b7b928a35b3efeb4788fef3e2ab06907ea134"
+    )
+    assert "no Bucket Lock" in records["W1-S4d-2"]["evidence_record"]["Candidate"]
+    for token in (
+        "PR #255",
+        "8b771478",
+        "PR #269",
+        "3d7b7b92",
+        "pyarrow 27.0.0",
+        "gs://munbon-exports-nonprod-29216315896",
+        "unlocked `P30D`",
+        "no Bucket Lock",
+        "separate Google Colab runtime check remain unaccepted",
+    ):
+        assert token in records["W1-S4d-2"]["Disposition"]
+    assert "Google Colab runtime check remain separate" in records["W1-S4d-2"]["Next gate"]
+
+    assert records["W1-S4e-C1"]["Owner"] == "Project owner (user)"
+    assert records["W1-S4e-C1"]["Evidence"] == "EV-W1-S4E"
+    assert records["W1-S4e-C1"]["evidence_record"]["Date"] == "2026-12-31"
+    assert records["W1-S4e-C1"]["evidence_record"]["Origin"] == "w1-s4e-gate2-merged-main"
+    assert records["W1-S4e-C1"]["evidence_record"]["Candidate"].startswith(
+        f"backend={W1_S4_GATE2_BACKEND}"
+    )
+    assert "unlocked P30D, no Bucket Lock" in records["W1-S4e-C1"]["evidence_record"]["Candidate"]
+    assert "Git history rewrite out of scope" in records["W1-S4e-C1"]["evidence_record"]["Candidate"]
+    disp = records["W1-S4e-C1"]["Disposition"]
+    for token in (
+        "W1-S4a",
+        "59-file inventory",
+        "PR #250",
+        "e29133f2",
+        "W1-S4e-1",
+        "PR #256",
+        "9d0efe77",
+        "W1-S4e-2",
+        "PR #270",
+        "430db69d",
+        "qualification/w1-s4e2/",
+        "PR #271",
+        "dcf09690",
+        "gs://munbon-c1-archive-nonprod-29216315896/releases/c1",
+        "c1-arch-20261230-0001",
+        "1798642084520043",
+        "SEC-DISP-2026-12-30-APPROVED",
+        "no Bucket Lock",
+        "independent post-session 59/59 reconstruction",
+        "offline vault backup pending at Gate 1 merge",
+        "PR #272",
+        "1c54b788",
+        "`59` assets / `25,657,354` bytes removed from `HEAD`",
+        "services/ros/scripts/README.md",
+        "11 active services",
+        "tests/planning/test_repo_hygiene_manifest.py",
+        W1_S4_C1_SOURCE,
+        "Git history rewrite explicitly **out of scope**",
+    ):
+        assert token in disp
+    gate2_clause = disp.split("Gate 2 repo deletion", 1)[1]
+    assert "2A` split-storage encrypted custody backup confirmed before deletion" in gate2_clause
+    assert "split-storage encrypted custody backup" not in disp.split("Gate 2 repo deletion", 1)[0]
+
+    next_gate = records["W1-S4e-C1"]["Next gate"]
+    assert f"isolated checkout `dcf09690` (`{W1_S4_C1_SOURCE[:8]}` as immutable `--source`)" in next_gate
+    assert "`c1_archive.py reconstruct` remains `HEAD`-independent" in next_gate
+    assert "Bucket Lock, production archive, and Git history rewrite remain separate" in next_gate
+
+    assert records["LOCAL-RC-1"]["Runtime"] == "local-rc-accepted"
+    assert records["LOCAL-RC-1"]["evidence_record"]["Candidate"] == (
+        f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
+    )
+    for open_id in ("O-CI", "O-PROT-1", "O-PROT-2", "O-SEC", "O-HIST", "E1", "E2", "P08-final"):
+        assert records[open_id]["Local"] == "pending"
+        assert records[open_id]["Production"] == "unaccepted"
+    for ros_id in ("F-06", "F-09"):
+        assert records[ros_id]["Source"] == "source-partial"
+        assert records[ros_id]["Local"] == "historical-pass"
+        assert records[ros_id]["Production"] == "unaccepted"
+
+    body_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    assert "Status snapshot: 2026-12-31, Asia/Bangkok." in body_box.unwrap()
+    for token in ("PR #240", "cdb98505", "PR #269", "PR #270", "PR #271", "PR #272"):
+        assert token in body_box.unwrap()
+
+    summary_box = _extract_phase3b_summary_paragraph(body_box)
+    assert (
+        "does **not** alter `LOCAL-RC-1` (`deb416af`), unrelated Wave 2 `Post-W2` "
+        "deferrals (`W2-S1g-SENSOR`, `W2-S2-PORT`)" in summary_box.unwrap()
+    )
+    assert "Bucket Lock (remains **disabled** across all non-prod buckets)" in summary_box.unwrap()
+
+    retired_box = _load_retired_c1_tokens_from_manifest()
+    _assert_sanitized_gate3_text(summary_box, label="Phase 3B W1-S4 summary paragraph", retired_box=retired_box)
+    _assert_sanitized_gate3_text(
+        _extract_markdown_section_redacted(body_box, "Scope and decisions"),
+        label="Scope and decisions",
+        retired_box=retired_box,
+    )
+    _assert_sanitized_gate3_text(
+        _extract_markdown_section_redacted(body_box, "Identity and evidence rules"),
+        label="Identity and evidence rules",
+        retired_box=retired_box,
+        allowed_hex64=frozenset({_GATE3_PINNED_RC_SHA256}),
+    )
+    _assert_sanitized_gate3_text(
+        _extract_markdown_section_redacted(body_box, "Execution and release boundary"),
+        label="Execution and release boundary",
+        retired_box=retired_box,
+    )
+    _assert_sanitized_gate3_text(
+        body_box,
+        label="full DEVELOPMENT_COMPLETION_REGISTER.md",
+        retired_box=retired_box,
+        allow_at_count=3,
+        allowed_hex64=frozenset({_GATE3_PINNED_RC_SHA256}),
+    )
+
+    for row_id in ("P01", "W1-S4c", "W1-S4d-2", "W1-S4e-C1"):
+        row = records[row_id]
+        ev = row["evidence_record"]
+        row_box = _Redacted(
+            " ".join(
+                (
+                    row["ID"],
+                    row["Owner"],
+                    row["Source"],
+                    row["Local"],
+                    row["Runtime"],
+                    row["Production"],
+                    row["Family"],
+                    row["Disposition"],
+                    row["Next gate"],
+                    row["Authorization"],
+                    row["Done criterion"],
+                    ev["ID"],
+                    ev["Date"],
+                    ev["Source refs"],
+                    ev["Origin"],
+                    ev["Candidate"],
+                    ev["Family"],
+                )
+            )
+        )
+        _assert_sanitized_gate3_text(row_box, label=f"register row {row_id}", retired_box=retired_box)
+
+    w1_s4_log_path = (
+        ROOT
+        / "coding-logs/2026-12-24-08-45-00 Coding Log (phase-3b-w1-s4-backup-export-archive).md"
+    )
+    w1_s4_log_box = _Redacted(w1_s4_log_path.read_text(encoding="utf-8"))
+    _assert_sanitized_gate3_text(
+        _extract_markdown_section_redacted(w1_s4_log_box, "W1-S4e-5 · Gate 3 Register Sync · 2026-12-31"),
+        label="W1-S4e-5 Coding Log section",
+        retired_box=retired_box,
+    )
+
+    if _scan_files_with_repo_scanner((REGISTER, Path(__file__).resolve(), w1_s4_log_path)) != 0:
+        raise AssertionError("repo secret scanner reported unexpected findings")
