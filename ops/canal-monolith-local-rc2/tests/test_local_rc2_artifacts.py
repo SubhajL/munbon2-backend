@@ -1374,8 +1374,21 @@ def test_t09_image_id_binding_and_ci_wiring(tmp_path: Path, monkeypatch: pytest.
     assert not (state_dir / "canal-image.iid").exists()
 
     # W2-S2b-CI: workflow watches ops/canal-monolith-local-rc2/** and runs test_local_rc2_artifacts.py.
+    import ast
+
     workflow = (REPO_ROOT / ".github/workflows/control-plane-hardening-tests.yml").read_text(encoding="utf-8")
-    assert workflow.count('- "ops/canal-monolith-local-rc2/**"') == 2
+    detector_ast = ast.parse(
+        (REPO_ROOT / "tools/ci/detect_changed_suites.py").read_text(encoding="utf-8")
+    )
+    cp_paths = next(
+        ast.literal_eval(node.value)
+        for node in detector_ast.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "CONTROL_PLANE_PATHS"
+    )
+    assert workflow.count('- "ops/canal-monolith-local-rc2/**"') == 1
+    assert "ops/canal-monolith-local-rc2/**" in cp_paths
     assert "python -m pytest -q ops/canal-monolith-local-rc2/tests/test_local_rc2_artifacts.py" in workflow
     canal_job = workflow.split("  canal-control-api-tests:", 1)[1].split(
         "\n  control-plan-local-harness-tests:", 1

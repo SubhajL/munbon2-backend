@@ -1405,6 +1405,7 @@ def test_active_github_workflows_exclude_disarmed_legacy_deployers():
         if p.is_file() and p.suffix in {".yml", ".yaml"}
     )
     assert active_workflows == [
+        "ci-required-gate.yml",
         "control-plane-hardening-tests.yml",
         "flow-monitoring-tests.yml",
         "secret-scan.yml",
@@ -1424,15 +1425,33 @@ def test_active_github_workflows_exclude_disarmed_legacy_deployers():
 
 
 def test_control_plane_workflow_watches_ci_and_baseline_guard_paths():
+    import ast
+
     workflow = (
         REPO_ROOT / ".github/workflows/control-plane-hardening-tests.yml"
     ).read_text(encoding="utf-8")
+    aggregator = (
+        REPO_ROOT / ".github/workflows/ci-required-gate.yml"
+    ).read_text(encoding="utf-8")
+    detector_ast = ast.parse(
+        (REPO_ROOT / "tools/ci/detect_changed_suites.py").read_text(encoding="utf-8")
+    )
+    cp_paths = next(
+        ast.literal_eval(node.value)
+        for node in detector_ast.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "CONTROL_PLANE_PATHS"
+    )
+    assert "uses: ./.github/workflows/control-plane-hardening-tests.yml" in aggregator
     for watched in (
-        '- ".github/workflows/**"',
-        '- ".security/full-tree-baseline.txt"',
-        '- "CLAUDE.md"',
+        ".github/workflows/**",
+        "tools/ci/**",
+        ".security/full-tree-baseline.txt",
+        "CLAUDE.md",
     ):
-        assert workflow.count(watched) == 2
+        assert workflow.count(f'- "{watched}"') == 1
+        assert watched in cp_paths
 
 
 def test_full_tree_baseline_has_no_stale_paths_or_active_workflows():
@@ -1456,6 +1475,7 @@ def test_full_tree_baseline_has_no_stale_paths_or_active_workflows():
 def test_claude_md_lists_only_active_ci_workflows():
     claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
     for active in (
+        "ci-required-gate.yml",
         "control-plane-hardening-tests.yml",
         "flow-monitoring-tests.yml",
         "secret-scan.yml",
