@@ -189,6 +189,14 @@ S1B_ARCHIVE_HOLD_ROOT_FILES = (
     "คบ.มูลบน_ROS_ฤดูฝน(2568).xlsm",
 )
 
+C1_RETIRED_DIRS = (
+    "csv_exports",
+    "Smartfarm_20251013_V0.4_PM",
+    "Waterlevel__update71025",
+    "ridmb_parcelland_yieldgistda_vw__xx 2",
+    "พิกัด_SV_F_อุปกรณ์วัดความชื้น_2025-10-13 V0.2_PM",
+)
+
 S1B_PURGED_ROOT_FILES = (
     ".roomodes",
     ".trivyignore",
@@ -1157,12 +1165,34 @@ def test_w1_s1b_root_scripts_and_temp_shapefile_partition():
     )
 
     actual_top = {rel for rel in tracked_paths(ROOT) if "/" not in rel}
-    expected_top = pinned | archive_hold
-    assert actual_top == expected_top, (
-        f"tracked root files mismatch: "
-        f"extra={sorted(actual_top - expected_top)}, "
-        f"missing={sorted(expected_top - actual_top)}"
-    )
+    expected_top = pinned
+    if actual_top != expected_top:
+        extra = actual_top - expected_top
+        missing = sorted(expected_top - actual_top)
+        extra_retired = len(extra & archive_hold)
+        extra_other = sorted(extra - archive_hold)
+        raise AssertionError(
+            f"tracked root files mismatch: "
+            f"extra_other={extra_other}, extra_retired_count={extra_retired}, missing={missing}"
+        )
+
+    remaining_c1_root = tracked_paths(ROOT, *S1B_ARCHIVE_HOLD_ROOT_FILES)
+    if remaining_c1_root:
+        raise AssertionError(
+            f"W1-S4 retired Track C1 root files remain tracked ({len(remaining_c1_root)})"
+        )
+    if any(os.path.lexists(ROOT / rel) for rel in S1B_ARCHIVE_HOLD_ROOT_FILES):
+        count = sum(1 for rel in S1B_ARCHIVE_HOLD_ROOT_FILES if os.path.lexists(ROOT / rel))
+        raise AssertionError(f"W1-S4 retired Track C1 root files remain on disk ({count})")
+
+    remaining_c1_dirs = tracked_paths(ROOT, *C1_RETIRED_DIRS)
+    if remaining_c1_dirs:
+        raise AssertionError(
+            f"W1-S4 retired Track C1 directories remain tracked ({len(remaining_c1_dirs)})"
+        )
+    if any(os.path.lexists(ROOT / d) for d in C1_RETIRED_DIRS):
+        count = sum(1 for d in C1_RETIRED_DIRS if os.path.lexists(ROOT / d))
+        raise AssertionError(f"W1-S4 retired Track C1 directories remain on disk ({count})")
 
     remaining_tsc = tracked_paths(ROOT, *S1B_PURGED_TEMP_SHAPEFILE_FILES)
     assert remaining_tsc == [], (
@@ -1197,6 +1227,68 @@ def test_no_live_code_references_to_w1_s1b_purged_paths():
             assert tracked_paths(ROOT, src) == [src], (
                 f"{html_rel} loads untracked local script: {src}"
             )
+
+
+def _c1_source_commit_present(repo: Path, commit: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "--no-lazy-fetch", "--no-replace-objects", "cat-file", "-t", commit],
+        env=_clean_git_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        if proc.stderr.strip():
+            raise AssertionError(f"git cat-file emitted unexpected stderr: {proc.stderr.strip()}")
+        if proc.stdout.strip() != "commit":
+            raise AssertionError(f"unexpected object type for pinned C1 source: {proc.stdout!r}")
+        return True
+    err_lines = [ln.strip().lower() for ln in proc.stderr.splitlines() if ln.strip()]
+    allowed_missing = {
+        f"fatal: not a valid object name {commit.lower()}",
+        "fatal: git cat-file: could not get object info",
+    }
+    if len(err_lines) == 1 and err_lines[0] in allowed_missing:
+        return False
+    raise AssertionError(f"git cat-file failed unexpectedly (rc={proc.returncode}): {proc.stderr.strip()}")
+
+
+def test_w1_s4_track_c1_59_assets_retired_and_tools_pinned():
+    assert len(ACTIVE_SERVICES) == 11
+    assert tracked_paths(ROOT, "tools/dev/c1_inventory.py") == ["tools/dev/c1_inventory.py"]
+    assert tracked_paths(ROOT, "tools/dev/w1_s4/c1_archive.py") == ["tools/dev/w1_s4/c1_archive.py"]
+    readme_rel = "services/ros/scripts/README.md"
+    assert tracked_paths(ROOT, readme_rel) == [readme_rel]
+    readme_text = (ROOT / readme_rel).read_text(encoding="utf-8").lower()
+    assert "retired" in readme_text
+    assert "hardcode" in readme_text
+    assert "no retired track c1 workbook" in readme_text
+
+    mod_name = "_c1_inventory_hygiene_check"
+    spec = importlib.util.spec_from_file_location(mod_name, ROOT / "tools/dev/c1_inventory.py")
+    assert spec is not None and spec.loader is not None
+    c1_mod = importlib.util.module_from_spec(spec)
+    prev = sys.modules.get(mod_name)
+    sys.modules[mod_name] = c1_mod
+    try:
+        spec.loader.exec_module(c1_mod)
+        assert c1_mod._SOURCE == "37700d521f841693e420cc3416ab788293053f95"
+        if _c1_source_commit_present(ROOT, c1_mod._SOURCE):
+            pinned_entries = c1_mod._snapshot(ROOT, c1_mod._SOURCE)
+            assert len(pinned_entries) == 59
+            assert sum(entry.size for entry in pinned_entries.values()) == 25_657_354
+            retired_59 = tuple(sorted(pinned_entries.keys()))
+            remaining = tracked_paths(ROOT, *retired_59)
+            if remaining:
+                raise AssertionError(f"retired Track C1 assets remain tracked ({len(remaining)})")
+            leftover_count = sum(1 for p in retired_59 if os.path.lexists(ROOT / p))
+            if leftover_count:
+                raise AssertionError(f"retired Track C1 assets remain on disk ({leftover_count})")
+    finally:
+        if prev is None:
+            sys.modules.pop(mod_name, None)
+        else:
+            sys.modules[mod_name] = prev
 
 
 def test_w1_s1b_sensor_data_hygiene_and_package_scripts():
