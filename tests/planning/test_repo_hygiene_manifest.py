@@ -597,6 +597,7 @@ PINNED_DASHBOARD_HTMLS = (
 )
 
 S1C_ACTIVE_WORKFLOWS = (
+    ".github/workflows/ci-required-gate.yml",
     ".github/workflows/control-plane-hardening-tests.yml",
     ".github/workflows/flow-monitoring-tests.yml",
     ".github/workflows/secret-scan.yml",
@@ -1364,7 +1365,7 @@ def test_w1_s1c_purged_paths_and_workflows_partition():
     assert len(S1B_S01_ROOT_FILES) == 12
     assert len(S1B_SD_S01_TOP) == 10
     assert len(S1C_PURGED_SCRIPTS) == 7
-    assert len(S1C_ACTIVE_WORKFLOWS) == 4
+    assert len(S1C_ACTIVE_WORKFLOWS) == 5
     assert len(S1C_PURGED_WORKFLOWS) == 18
     assert not (set(S1C_ACTIVE_WORKFLOWS) & set(S1C_PURGED_WORKFLOWS))
     assert len(S1C_FORBIDDEN_FRAGMENTS) == 53

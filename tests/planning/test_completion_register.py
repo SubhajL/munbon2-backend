@@ -23,6 +23,7 @@ ACCEPTED_BACKEND = "a26c0fd000b0b6da443135ffeadb992eded8fb5b"
 ACCEPTED_RC_BACKEND = "deb416afb5b5ba72fd05d3839bafe7fd78b45dbb"
 W1_S4_GATE2_BACKEND = "1c54b788dc730855f9f707ecaf604667b0f147b8"
 W1_S4_C1_SOURCE = "37700d521f841693e420cc3416ab788293053f95"
+P3C_0_SYNC_BASE = "a97bb881fb407133b4752035e538a02a2c241bcd"
 FRONTEND = "067b3e22401854f8c6d6db42dc0c5c1872fca6f8"
 WORK_IDS = {
     "P01",
@@ -68,9 +69,14 @@ WORK_IDS = {
     "C-PROD",
     "C-W4",
     "C-OPT",
+    "W1-S1",
+    "W1-S2",
+    "W1-S3",
     "W1-S4c",
     "W1-S4d-2",
     "W1-S4e-C1",
+    "W2-S1",
+    "W2-S2",
 }
 PLAN_IDS = {
     "V2",
@@ -849,9 +855,9 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
         == f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
     )
     assert records["P01"]["Evidence"] == "EV-P01"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-w1-s4-gate3"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3c-0-wave1-wave2-sync"
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        f"backend={W1_S4_GATE2_BACKEND}"
+        f"backend={P3C_0_SYNC_BASE}"
     )
     assert records["P02"]["Evidence"] == "EV-SF"
     assert records["P02-D"]["Evidence"] == "EV-SF-PM2"
@@ -981,8 +987,10 @@ def _clean_git_env_for_planning() -> dict[str, str]:
         if not key.startswith("GIT_")
     } | {
         "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
+        "LC_ALL": "C",
     }
 
 
@@ -1185,18 +1193,28 @@ def _scan_files_with_repo_scanner(paths: tuple[Path, ...]) -> int:
 
 
 def test_gate3_sanitization_helper_blocks_leaks_without_echo(tmp_path: Path):
-    canary_box = _Redacted(f"canary_{secrets.token_hex(4)}_ถัง.csv")
+    canary_box = _Redacted(f"canary_{secrets.token_hex(4)}_caf\u00e9.csv")
     canary_nfd = _Redacted(unicodedata.normalize("NFD", canary_box.unwrap()))
+    assert canary_nfd.unwrap() != canary_box.unwrap()
     retired_box = _Redacted((unicodedata.normalize("NFC", canary_box.unwrap()).lower(),))
 
-    for bad_box, pattern in (
-        (_Redacted("contact ops" + "@" + "example.com"), "email literal"),
-        (_Redacted("see " + "@" + "deb416af"), "unexpected at-sign"),
-        (_Redacted("host 10.0.0.1"), "IPv4 literal"),
-        (_Redacted("digest " + ("a" * 64)), "64-hex digest"),
-        (_Redacted("path /Us" + "ers/example/private"), "personal path"),
-        (_Redacted("key AGE-" + "SECRET-KEY-TEST"), "credential prefix"),
-        (_Redacted(f"leaked {canary_nfd.unwrap()}"), "retired Track C1 token"),
+    email_box = _Redacted(f"ops-{secrets.token_hex(4)}" + "@" + "example.invalid")
+    at_box = _Redacted("@" + secrets.token_hex(4))
+    ip_box = _Redacted(f"10.0.{secrets.randbelow(200) + 10}.{secrets.randbelow(200) + 10}")
+    hex_box = _Redacted(secrets.token_hex(32))
+    path_box = _Redacted("/Us" + f"ers/canary_{secrets.token_hex(4)}/private")
+    age_box = _Redacted("AGE-" + "SECRET-KEY-" + secrets.token_hex(4))
+    ya_box = _Redacted("ya" + "29.synthetic-canary-" + secrets.token_hex(4))
+
+    for bad_box, pattern, sentinel_box in (
+        (_Redacted(f"contact {email_box.unwrap()}"), "email literal", email_box),
+        (_Redacted(f"see {at_box.unwrap()}"), "unexpected at-sign", at_box),
+        (_Redacted(f"host {ip_box.unwrap()}"), "IPv4 literal", ip_box),
+        (_Redacted(f"digest {hex_box.unwrap()}"), "64-hex digest", hex_box),
+        (_Redacted(f"path {path_box.unwrap()}"), "personal path", path_box),
+        (_Redacted(f"key {age_box.unwrap()}"), "credential prefix", age_box),
+        (_Redacted(f"tok {ya_box.unwrap()}"), "credential prefix", ya_box),
+        (_Redacted(f"leaked {canary_nfd.unwrap()}"), "retired Track C1 token", canary_nfd),
     ):
         with pytest.raises(AssertionError, match=pattern) as exc_info:
             _assert_sanitized_gate3_text(
@@ -1210,10 +1228,9 @@ def test_gate3_sanitization_helper_blocks_leaks_without_echo(tmp_path: Path):
                 exc_info.value, capture_locals=True
             ).format()
         )
-        if canary_box.unwrap() in rendered or canary_box.unwrap() in formatted:
-            raise AssertionError("sanitization failure echoed canary value")
-        if canary_nfd.unwrap() in rendered or canary_nfd.unwrap() in formatted:
-            raise AssertionError("sanitization failure echoed NFD canary value")
+        for leak_box in (canary_box, canary_nfd, sentinel_box):
+            if leak_box.unwrap() in rendered or leak_box.unwrap() in formatted:
+                raise AssertionError("sanitization failure echoed sensitive value")
 
     c1_mod = _load_c1_module_from_path(
         "_c1_inventory_script_canary", ROOT / "tools/dev/c1_inventory.py"
@@ -1226,7 +1243,16 @@ def test_gate3_sanitization_helper_blocks_leaks_without_echo(tmp_path: Path):
             label="unit-script",
             retired_box=real_retired_box,
         )
-    if script_name_box.unwrap() in str(exc_script.getrepr(style="long", showlocals=True)):
+    script_rendered = str(exc_script.getrepr(style="long", showlocals=True))
+    script_formatted = "".join(
+        traceback.TracebackException.from_exception(
+            exc_script.value, capture_locals=True
+        ).format()
+    )
+    if (
+        script_name_box.unwrap() in script_rendered
+        or script_name_box.unwrap() in script_formatted
+    ):
         raise AssertionError("sanitization failure echoed script basename")
 
     wrapped = _Redacted(f"**Phase 3B `W1-S4` line 1\nwrapped line {canary_box.unwrap()}\n\nnext")
@@ -1245,7 +1271,13 @@ def test_gate3_sanitization_helper_blocks_leaks_without_echo(tmp_path: Path):
     )
     with pytest.raises(AssertionError, match="invalid manifest retired-token tuple") as exc_man:
         _load_retired_c1_tokens_from_manifest(bad_manifest)
-    if canary_box.unwrap() in str(exc_man.getrepr(style="long", showlocals=True)):
+    man_rendered = str(exc_man.getrepr(style="long", showlocals=True))
+    man_formatted = "".join(
+        traceback.TracebackException.from_exception(
+            exc_man.value, capture_locals=True
+        ).format()
+    )
+    if canary_box.unwrap() in man_rendered or canary_box.unwrap() in man_formatted:
         raise AssertionError("manifest validator echoed canary value")
 
 
@@ -1258,9 +1290,9 @@ def test_register_sync_tracks_w1_s4_and_track_c1_closure():
     assert records["P01"]["Runtime"] == "not-applicable"
     assert records["P01"]["Production"] == "not-applicable"
     assert records["P01"]["evidence_record"]["Date"] == "2026-12-31"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-w1-s4-gate3"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3c-0-wave1-wave2-sync"
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        f"backend={W1_S4_GATE2_BACKEND}"
+        f"backend={P3C_0_SYNC_BASE}"
     )
     assert "three-run" in records["P01"]["Next gate"]
     assert "PRs `#224`–`#240`" in records["P01"]["Next gate"]
@@ -1459,3 +1491,201 @@ def test_register_sync_tracks_w1_s4_and_track_c1_closure():
 
     if _scan_files_with_repo_scanner((REGISTER, Path(__file__).resolve(), w1_s4_log_path)) != 0:
         raise AssertionError("repo secret scanner reported unexpected findings")
+
+
+def _assert_sanitized_register_rows(
+    body_box: _Redacted,
+    row_ids: tuple[str, ...],
+    *,
+    retired_box: _Redacted,
+) -> None:
+    """Validate selected register rows without keeping unredacted dicts in raising frames."""
+    __tracebackhide__ = True
+
+    def _collect_row_boxes() -> tuple[str | None, list[tuple[str, _Redacted]] | None]:
+        try:
+            parsed = load_completion_register(body_box.unwrap())
+            out: list[tuple[str, _Redacted]] = []
+            for row_id in row_ids:
+                row = parsed[row_id]
+                ev = row["evidence_record"]
+                out.append(
+                    (
+                        row_id,
+                        _Redacted(
+                            " ".join(
+                                (
+                                    row["ID"],
+                                    row["Owner"],
+                                    row["Source"],
+                                    row["Local"],
+                                    row["Runtime"],
+                                    row["Production"],
+                                    row["Family"],
+                                    row["Disposition"],
+                                    row["Next gate"],
+                                    row["Authorization"],
+                                    row["Done criterion"],
+                                    ev["ID"],
+                                    ev["Date"],
+                                    ev["Source refs"],
+                                    ev["Origin"],
+                                    ev["Candidate"],
+                                    ev["Family"],
+                                )
+                            )
+                        ),
+                    )
+                )
+        except KeyError:
+            return ("missing expected register row", None)
+        except ValueError:
+            return ("malformed completion register table", None)
+        return (None, out)
+
+    err, row_boxes = _collect_row_boxes()
+    if err is not None or row_boxes is None:
+        raise AssertionError(err or "failed to parse completion register")
+    for row_id, row_box in row_boxes:
+        _assert_sanitized_gate3_text(row_box, label=f"register row {row_id}", retired_box=retired_box)
+
+
+def test_register_sync_tracks_wave1_wave2_and_p3c_0_ci_aggregator():
+    retired_box = _load_retired_c1_tokens_from_manifest()
+    register_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    _assert_sanitized_register_rows(
+        register_box,
+        ("W1-S1", "W1-S2", "W1-S3", "W2-S1", "W2-S2", "O-PROT-2", "P01"),
+        retired_box=retired_box,
+    )
+
+    p3c_log_path = (
+        ROOT
+        / "coding-logs/2026-12-31-16-20-00 Coding Log (phase-3c-polish-governance).md"
+    )
+    assert p3c_log_path.is_file()
+    p3c_log_box = _Redacted(p3c_log_path.read_text(encoding="utf-8"))
+    _assert_sanitized_gate3_text(
+        p3c_log_box,
+        label="Phase 3C Coding Log",
+        retired_box=retired_box,
+    )
+
+    records = load_completion_register()
+    validate_evidence_references(records)
+
+    assert records["P01"]["Source"] == "source-complete"
+    assert records["P01"]["Local"] == "local-gates-passed"
+    assert records["P01"]["evidence_record"]["Date"] == "2026-12-31"
+    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3c-0-wave1-wave2-sync"
+    assert records["P01"]["evidence_record"]["Candidate"].startswith(
+        f"backend={P3C_0_SYNC_BASE}"
+    )
+    assert "three-run" in records["P01"]["Next gate"]
+    assert "PRs `#224`–`#240`" in records["P01"]["Next gate"]
+    assert "PRs #239–#240" in records["P01"]["evidence_record"]["Candidate"]
+
+    expected_rows = {
+        "W1-S1": (
+            "EV-W1-S1",
+            "e204ec60937a3a12af47fe91d0ce75b0761d49b9",
+            ("PRs `#241`–`#243`", "e204ec60", "871c2381", "e53e6dfb"),
+        ),
+        "W1-S2": (
+            "EV-W1-S2",
+            "ca41eba41880549011c0757f209e0838283dd9bb",
+            ("PRs `#244`–`#246`", "ca41eba4", "3db39ee3", "8a9729cf", "water-planning-core"),
+        ),
+        "W1-S3": (
+            "EV-W1-S3",
+            "37700d521f841693e420cc3416ab788293053f95",
+            ("PRs `#247`–`#249`", "37700d52", "369cee83", "570ed30b", "scada-gate-control-web"),
+        ),
+        "W2-S1": (
+            "EV-W2-S1",
+            "38c9b24a4aa263b77d8b6efb17e07da94c6b862a",
+            ("PRs `#257`–`#263`", "38c9b24a", "9e3bb2ce", "canal-control-api"),
+        ),
+        "W2-S2": (
+            "EV-W2-S2",
+            "7a8ce160084d1f0fc4c3b546d1cdbfe6a6686dcf",
+            (
+                "PRs `#264`–`#268`",
+                "7a8ce160",
+                "LOCAL-RC-2",
+                "e2-medium",
+                "~400.9 MiB",
+                "`0` OOM",
+                "`24/24`",
+                "`5 <= 24`",
+                "W2-S1g-SENSOR",
+                "W2-S2-PORT",
+            ),
+        ),
+    }
+
+    for row_id, (ev_id, sha, tokens) in expected_rows.items():
+        row = records[row_id]
+        assert row["Source"] == "source-complete"
+        assert row["Local"] == "local-gates-passed"
+        assert row["Runtime"] == "not-reverified"
+        assert row["Production"] == "unaccepted"
+        assert row["Family"] == "source"
+        assert row["Evidence"] == ev_id
+        assert row["evidence_record"]["Candidate"].startswith(f"backend={sha}")
+        for token in tokens:
+            assert token in row["Disposition"], f"{row_id} missing {token!r}"
+
+    assert "Post-W2" in records["W2-S2"]["Disposition"]
+    assert "3C-0a" in records["W2-S2"]["Disposition"]
+
+    assert records["O-PROT-2"]["Local"] == "pending"
+    assert records["O-PROT-2"]["Production"] == "unaccepted"
+    assert "secret-scan.yml" in records["O-PROT-2"]["Disposition"]
+    assert "paths:" in records["O-PROT-2"]["Disposition"]
+    assert "ci-required-gate.yml" in records["O-PROT-2"]["Disposition"]
+    assert "app_id" in records["O-PROT-2"]["Next gate"]
+    assert "frontend required checks" in records["O-PROT-2"]["Next gate"]
+    assert "ci-required-gate.yml" in records["O-PROT-2"]["Next gate"]
+    ev_gov_refs = records["O-PROT-2"]["evidence_record"]["Source refs"]
+    assert "`repo:.github/workflows/ci-required-gate.yml`" in ev_gov_refs
+    assert "`repo:tools/ci/detect_changed_suites.py`" in ev_gov_refs
+
+    assert records["P08-draft"]["Source"] == "planned"
+    assert records["P08-draft"]["Local"] == "pending"
+    assert "PRs #224–#238" in records["O-CI"]["Disposition"]
+    assert records["LOCAL-RC-1"]["Runtime"] == "local-rc-accepted"
+    assert records["LOCAL-RC-1"]["evidence_record"]["Candidate"] == (
+        f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
+    )
+
+    if _scan_files_with_repo_scanner((REGISTER, Path(__file__).resolve(), p3c_log_path)) != 0:
+        raise AssertionError("repo secret scanner reported unexpected findings")
+
+
+def test_register_row_sanitization_never_echoes_in_captured_locals():
+    sentinel_box = _Redacted(f"leak-{secrets.token_hex(4)}" + "@" + "example.invalid")
+    register_box = _Redacted(
+        REGISTER.read_text(encoding="utf-8").replace(
+            "repo de-sprawl & hygiene",
+            f"repo de-sprawl {sentinel_box.unwrap()} & hygiene",
+            1,
+        )
+    )
+    retired_box = _load_retired_c1_tokens_from_manifest()
+    malformed_box = _Redacted(register_box.unwrap().replace("| W1-S1 |", "| W1-S1", 1))
+    for bad_box, row_ids, pattern in (
+        (register_box, ("W1-S1",), "email literal"),
+        (register_box, ("W1-S1", "DOES-NOT-EXIST"), "missing expected register row"),
+        (malformed_box, ("W1-S1",), "malformed completion register table"),
+    ):
+        with pytest.raises(AssertionError, match=pattern) as exc_info:
+            _assert_sanitized_register_rows(bad_box, row_ids, retired_box=retired_box)
+        rendered = str(exc_info.getrepr(style="long", showlocals=True))
+        formatted = "".join(
+            traceback.TracebackException.from_exception(
+                exc_info.value, capture_locals=True
+            ).format()
+        )
+        if sentinel_box.unwrap() in rendered or sentinel_box.unwrap() in formatted:
+            raise AssertionError("register sanitization failure echoed sentinel via locals")

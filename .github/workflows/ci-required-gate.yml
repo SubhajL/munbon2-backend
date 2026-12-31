@@ -1,0 +1,93 @@
+name: ci-required-gate
+
+# Always-running PR aggregator for O-PROT-2 branch protection.
+# Never add a top-level `paths:` / `paths-ignore:` / `branches:` filter here;
+# path filtering lives in `tools/ci/detect_changed_suites.py` so unrelated PRs
+# still receive a terminal required check status without running redundant jobs.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-required-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      control_plane: ${{ steps.detect.outputs.control_plane }}
+      flow_monitoring: ${{ steps.detect.outputs.flow_monitoring }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        name: Detect affected CI suites
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/ci/detect_changed_suites.py \
+            --repo "$GITHUB_WORKSPACE" \
+            --base "$EVENT_BASE" \
+            --head "$HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
+  control-plane-hardening:
+    needs: changes
+    if: needs.changes.outputs.control_plane == 'true'
+    uses: ./.github/workflows/control-plane-hardening-tests.yml
+
+  flow-monitoring:
+    needs: changes
+    if: needs.changes.outputs.flow_monitoring == 'true'
+    uses: ./.github/workflows/flow-monitoring-tests.yml
+
+  ci-required-gate:
+    runs-on: ubuntu-latest
+    needs: [changes, control-plane-hardening, flow-monitoring]
+    if: always()
+    steps:
+      - name: Require all triggered suites to pass (fail closed)
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CP_REQUIRED: ${{ needs.changes.outputs.control_plane }}
+          CP_RESULT: ${{ needs.control-plane-hardening.result }}
+          FM_REQUIRED: ${{ needs.changes.outputs.flow_monitoring }}
+          FM_RESULT: ${{ needs.flow-monitoring.result }}
+        run: |
+          set -euo pipefail
+          if [ "${CHANGES_RESULT:-}" != "success" ]; then
+            echo "changes job did not succeed (result=${CHANGES_RESULT:-missing})" >&2
+            exit 1
+          fi
+          check_suite() {
+            local name="$1"
+            local required="$2"
+            local result="$3"
+            case "$required" in
+              true)
+                if [ "$result" != "success" ]; then
+                  echo "${name} was required and did not succeed (result=${result:-missing})" >&2
+                  exit 1
+                fi
+                ;;
+              false)
+                if [ "$result" != "skipped" ]; then
+                  echo "${name} was not required but reported unexpected result (result=${result:-missing})" >&2
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "${name} returned invalid required flag (${required:-missing})" >&2
+                exit 1
+                ;;
+            esac
+          }
+          check_suite "control-plane-hardening" "${CP_REQUIRED:-}" "${CP_RESULT:-}"
+          check_suite "flow-monitoring" "${FM_REQUIRED:-}" "${FM_RESULT:-}"
+          echo "ci-required-gate passed"

@@ -267,13 +267,36 @@ def test_ddl_ownership_parser_rejects_cross_schema_and_unqualified_ddl():
 
 
 def test_ci_workflow_wires_water_planning_core_in_all_bff_and_ros_jobs():
+    import ast
+
     import yaml
 
     wf_path = REPO_ROOT / ".github" / "workflows" / "control-plane-hardening-tests.yml"
     wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
     on_block = wf.get("on") or wf[True]
-    assert "packages/water-planning-core/**" in on_block["pull_request"]["paths"]
+    assert "workflow_call" in on_block
+    assert "pull_request" not in on_block
     assert "packages/water-planning-core/**" in on_block["push"]["paths"]
+
+    agg_path = REPO_ROOT / ".github" / "workflows" / "ci-required-gate.yml"
+    agg = yaml.safe_load(agg_path.read_text(encoding="utf-8"))
+    assert (
+        agg["jobs"]["control-plane-hardening"]["uses"]
+        == "./.github/workflows/control-plane-hardening-tests.yml"
+    )
+    detector_ast = ast.parse(
+        (REPO_ROOT / "tools" / "ci" / "detect_changed_suites.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    cp_paths = next(
+        ast.literal_eval(node.value)
+        for node in detector_ast.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "CONTROL_PLANE_PATHS"
+    )
+    assert "packages/water-planning-core/**" in cp_paths
 
     jobs = wf["jobs"]
     for job_name in (

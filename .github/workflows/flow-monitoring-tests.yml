@@ -7,17 +7,15 @@
 name: flow-monitoring-tests
 
 on:
-  pull_request:
-    paths:
-      - "services/flow-monitoring/**"
-      - ".github/workflows/flow-monitoring-tests.yml"
-      # repo-root survey oracle read by test_network_topology's SCADA-geometry check
-      - "canal_sections_6zones_final.json"
+  workflow_call:
   push:
     branches: [main]
     paths:
       - "services/flow-monitoring/**"
       - ".github/workflows/flow-monitoring-tests.yml"
+      - ".github/workflows/ci-required-gate.yml"
+      - "tools/ci/**"
+      # repo-root survey oracle read by test_network_topology's SCADA-geometry check
       - "canal_sections_6zones_final.json"
 
 permissions:
