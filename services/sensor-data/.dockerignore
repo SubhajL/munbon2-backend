@@ -1,0 +1,35 @@
+# Deny-by-default build context for services/sensor-data/Dockerfile.
+*
+
+# Allow only manifests, compiler config, and tracked TypeScript sources.
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/**/*.ts
+
+# Re-exclude dead unreferenced legacy files, tests, local env/credential artifacts, and caches.
+src/cmd/consumer/main-fixed.ts
+src/cmd/consumer/main-original.ts
+src/simple-http-server.ts
+src/simple-http-server-textplain.ts
+src/services/sqs-processor-helpers-fixed.ts
+src/services/sqs-processor-helpers-fixed-v2.ts
+src/services/sqs-processor-helpers.backup.ts
+**/__tests__
+**/__tests__/**
+**/*.spec.*
+**/*.test.*
+**/.env*
+**/.npmrc
+**/*credentials*
+**/*secret*
+**/node_modules
+**/dist
+**/.dist-*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.crt
+**/.git
+**/.DS_Store

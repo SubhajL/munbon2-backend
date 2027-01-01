@@ -1,0 +1,29 @@
+# Deny-by-default build context for services/daily-chart-notifier/Dockerfile.
+# Strictly excludes local dist/ (including any ignored local Telegram artifacts).
+*
+
+!package.json
+!package-lock.json
+!tsconfig.json
+!scripts/build-clean.mjs
+!src/**/*.ts
+
+# Re-exclude tests, build outputs, local env/credential artifacts, keys/certs, and caches.
+**/__tests__
+**/__tests__/**
+**/*.spec.*
+**/*.test.*
+**/.env*
+**/.npmrc
+**/*credentials*
+**/*secret*
+**/node_modules
+**/dist
+**/.dist-*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.crt
+**/.git
+**/.DS_Store

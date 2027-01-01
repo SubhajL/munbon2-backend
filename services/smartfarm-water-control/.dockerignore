@@ -1,0 +1,39 @@
+# Deny-by-default build context for services/smartfarm-water-control/Dockerfile.
+*
+
+# Allow only manifests, runtime JavaScript source, the 5 production/ops scripts,
+# device mapping config, static health dashboard, and durable outbox SQL migrations/manifest.
+!package.json
+!package-lock.json
+!src/**/*.js
+!scripts/start-smartfarm-workers.js
+!scripts/listen-worker.js
+!scripts/run-waterlevel-listener.js
+!scripts/start-zip-watcher.js
+!scripts/apply-outbox-migrations.js
+!config/device-mapping.json
+!public/health-dashboard.html
+!migrations/outbox/*.sql
+!migrations/outbox/manifest.json
+
+# Re-exclude unit/lab tests, local env/credential artifacts, keys/certs, logs, and caches.
+**/__tests__
+**/__tests__/**
+**/*.spec.*
+**/*.test.*
+**/.env*
+**/.npmrc
+**/*credentials*
+**/*secret*
+**/node_modules
+**/dist
+**/.dist-*
+**/logs
+**/datauploads
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.crt
+**/.git
+**/.DS_Store
