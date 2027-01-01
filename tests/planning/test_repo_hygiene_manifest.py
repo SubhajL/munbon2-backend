@@ -391,6 +391,11 @@ S1B_SD_KEEP_TOP = (
     "update-tunnel-url.js",
 )
 
+W3_S1B_SD_ADDED_TOP = (
+    ".dockerignore",
+    "Dockerfile",
+)
+
 S1B_SD_S01_TOP = (
     "check-ec2-logs.sh",
     "deploy-ec2-free.sh",
@@ -1296,10 +1301,14 @@ def test_w1_s1b_sensor_data_hygiene_and_package_scripts():
     keep_top = set(S1B_SD_KEEP_TOP)
     s01_top = set(S1B_SD_S01_TOP)
     purged_top = set(S1B_SD_PURGED_TOP)
+    w3_s1b_top = set(W3_S1B_SD_ADDED_TOP)
 
     assert not (keep_top & s01_top)
     assert not (keep_top & purged_top)
     assert not (s01_top & purged_top)
+    assert not (w3_s1b_top & keep_top)
+    assert not (w3_s1b_top & s01_top)
+    assert not (w3_s1b_top & purged_top)
     assert len(keep_top) + len(s01_top) + len(purged_top) == 166
     assert len(set(S1B_SD_PURGED_SUBDIRS_FILES)) == 9
 
@@ -1323,7 +1332,7 @@ def test_w1_s1b_sensor_data_hygiene_and_package_scripts():
         for rel in tracked_paths(ROOT, "services/sensor-data")
         if len(Path(rel).parts) == 3
     }
-    expected_sd_top = keep_top
+    expected_sd_top = keep_top | w3_s1b_top
     assert actual_sd_top == expected_sd_top, (
         f"tracked sensor-data top-level mismatch: "
         f"extra={sorted(actual_sd_top - expected_sd_top)}, "
