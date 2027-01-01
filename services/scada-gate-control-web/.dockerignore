@@ -1,0 +1,31 @@
+# Deny-by-default build context for services/scada-gate-control-web/Dockerfile.
+*
+
+!package.json
+!package-lock.json
+!next.config.ts
+!postcss.config.mjs
+!tsconfig.json
+!public/**
+!src/**
+
+# Re-exclude tests, dev configs, build output, local env files, keys, and caches.
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx
+**/tests
+**/__tests__
+vitest.config.ts
+vitest.setup.ts
+eslint.config.mjs
+next-env.d.ts
+**/node_modules
+**/.next
+**/.env*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.crt
+**/.DS_Store

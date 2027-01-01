@@ -1,0 +1,24 @@
+# Deny-by-default build context for services/scada-gate-control/Dockerfile.
+*
+
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/**
+
+# Re-exclude fixtures, tests, build output, local env files, keys, and caches.
+**/__fixtures__
+**/__fixtures__/**
+**/*.spec.ts
+**/*.test.ts
+**/*.test-helpers.ts
+**/tests
+**/node_modules
+**/dist
+**/.env*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.crt
+**/.DS_Store
