@@ -1,0 +1,650 @@
+# P06-H Backend Hosted Service Quality Gates & Planning Contract Suites.
+#
+# Reuses already-qualified versioned service test, clean-build, preflight,
+# disposable-DB (P06-L), and planning contract entrypoints without duplicating
+# schemas, install hacks, or policy in YAML.
+#
+# Hosted execution remains BLOCKED on O-CI until GitHub Actions billing/runners
+# actually execute nonempty steps on a named candidate SHA.
+name: service-quality-gates
+
+on:
+  workflow_call:
+    inputs:
+      run_service_gates:
+        description: "Run P02/P02-D, P03/P04, P06-S, and P06-L disposable-DB service gates"
+        required: false
+        type: boolean
+        default: true
+      run_planning_gates:
+        description: "Run tests/planning/, tests/ci/, and P06-L runner contract suites"
+        required: false
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "**"
+      - "!docs/notes/**"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Explicit ancestor base 40-character lowercase commit SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-quality-gates-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.run_service_gates }}-${{ inputs.run_planning_gates }}
+  cancel-in-progress: true
+
+jobs:
+  validate-dispatch-base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate explicit ancestor base SHA (fail closed)
+        env:
+          DISPATCH_BASE: ${{ inputs.base || github.event.inputs.base }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          python3 -I -B tools/ci/detect_changed_suites.py \
+            --validate-base \
+            --repo "$GITHUB_WORKSPACE" \
+            --base="$DISPATCH_BASE" \
+            --head="$HEAD_SHA"
+
+  planning-and-ci-contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [validate-dispatch-base]
+    if: >-
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'workflow_dispatch' && needs.validate-dispatch-base.result == 'success') ||
+        (github.event_name != 'workflow_dispatch' && needs.validate-dispatch-base.result == 'skipped')
+      ) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_planning_gates)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pinned contract test runner dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            pytest==8.3.4 \
+            PyYAML==6.0.2 \
+            ruff==0.8.6
+      - name: Run planning, CI contract, and P06-L runner suites
+        run: |
+          set -euo pipefail
+          python -m pytest -q tests/planning/ tests/ci/ tests/dev/test_disposable_database_runner.py
+          ruff check --no-cache \
+            tools/ci/ \
+            tests/ci/ \
+            tests/planning/test_ci_required_gate.py \
+            tests/planning/test_repo_hygiene_manifest.py
+
+  smartfarm-water-control-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [validate-dispatch-base]
+    if: >-
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'workflow_dispatch' && needs.validate-dispatch-base.result == 'success') ||
+        (github.event_name != 'workflow_dispatch' && needs.validate-dispatch-base.result == 'skipped')
+      ) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_service_gates)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            services/smartfarm-water-control/package-lock.json
+            infra/pm2/package-lock.json
+      - name: Install smartfarm-water-control dependencies
+        working-directory: services/smartfarm-water-control
+        run: npm ci --ignore-scripts
+      - name: Typecheck, lint, and unit tests (P02)
+        working-directory: services/smartfarm-water-control
+        env:
+          NODE_ENV: test
+          SMARTFARM_SKIP_DOTENV: "true"
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm run lint
+          npm run test:unit
+      - name: Verify Smart Farm PM2/preflight unit suite (P02-D)
+        working-directory: infra/pm2
+        env:
+          NODE_ENV: test
+          SMARTFARM_SKIP_DOTENV: "true"
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm run verify
+
+  daily-chart-notifier-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [validate-dispatch-base]
+    if: >-
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'workflow_dispatch' && needs.validate-dispatch-base.result == 'success') ||
+        (github.event_name != 'workflow_dispatch' && needs.validate-dispatch-base.result == 'skipped')
+      ) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_service_gates)
+    defaults:
+      run:
+        working-directory: services/daily-chart-notifier
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/daily-chart-notifier/package-lock.json
+      - name: Install daily-chart-notifier dependencies
+        run: npm ci --ignore-scripts
+      - name: Typecheck, lint, format, dual-timezone unit tests, clean build, and artifact parity (P03)
+        run: |
+          set -euo pipefail
+          npm run type-check
+          npm run lint
+          npm run format:check
+          TZ=UTC npm test
+          TZ=Asia/Bangkok npm test
+          node scripts/build-clean.mjs
+          npm run test:artifact
+      - name: Resolve runnable Chromium/Chrome executable
+        run: |
+          set -euo pipefail
+          chrome_bin=""
+          for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+            resolved="$(command -v "$candidate" 2>/dev/null || true)"
+            if [ -n "$resolved" ] && [ -x "$resolved" ] && "$resolved" --version >/dev/null 2>&1; then
+              chrome_bin="$resolved"
+              break
+            fi
+          done
+          if [ -z "$chrome_bin" ]; then
+            echo "BLOCKED: missing runnable Chromium/Chrome executable for daily-chart-notifier loopback integration" >&2
+            exit 2
+          fi
+          echo "PUPPETEER_EXECUTABLE_PATH=${chrome_bin}" >> "$GITHUB_ENV"
+      - name: Real loopback Chrome/HTTP/SSH/SMTP integration tests (P04; zero real recipients)
+        run: npm run test:integration
+
+  sensor-data-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [validate-dispatch-base]
+    if: >-
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'workflow_dispatch' && needs.validate-dispatch-base.result == 'success') ||
+        (github.event_name != 'workflow_dispatch' && needs.validate-dispatch-base.result == 'skipped')
+      ) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_service_gates)
+    defaults:
+      run:
+        working-directory: services/sensor-data
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/sensor-data/package-lock.json
+      - name: Install sensor-data dependencies
+        run: npm ci --ignore-scripts
+      - name: Typecheck, lint, build, and safe unit tests (P06-S)
+        env:
+          NODE_ENV: test
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm run lint
+          npm run build
+          npm run test:unit -- --runInBand
+
+  disposable-db-timescaledb-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [validate-dispatch-base]
+    if: >-
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'workflow_dispatch' && needs.validate-dispatch-base.result == 'success') ||
+        (github.event_name != 'workflow_dispatch' && needs.validate-dispatch-base.result == 'skipped')
+      ) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_service_gates)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            services/sensor-data/package-lock.json
+            services/smartfarm-water-control/package-lock.json
+            infra/pm2/package-lock.json
+      - name: Verify required disposable DB fixtures and psql client
+        run: |
+          set -euo pipefail
+          for fixture in \
+            tools/dev/fixtures/smartfarm_sensor_lab_schema.sql \
+            tools/dev/fixtures/smartfarm_config_lab_schema.sql; do
+            if [ ! -s "${GITHUB_WORKSPACE}/${fixture}" ]; then
+              echo "BLOCKED: missing or empty required fixture ${fixture}" >&2
+              exit 2
+            fi
+          done
+          if ! command -v psql >/dev/null 2>&1; then
+            echo "BLOCKED: missing psql client on hosted runner" >&2
+            exit 2
+          fi
+      - name: Install Node service dependencies for P06-L suites
+        run: |
+          set -euo pipefail
+          npm --prefix services/sensor-data ci --ignore-scripts
+          npm --prefix services/smartfarm-water-control ci --ignore-scripts
+          npm --prefix infra/pm2 ci --ignore-scripts
+      - name: Run P06-L disposable TimescaleDB gates (sensor, smartfarm, smartfarm-preflight)
+        env:
+          TS_IMAGE_DIGEST: timescale/timescaledb-ha@sha256:3a447f43528da6f6126d303041a28e2fd438b0f82c0c08053a259cfa9ea9c1b9
+          TS_CONTAINER: munbon-p06h-ts
+          TS_NETWORK: munbon-p06h-ts-net
+          TS_OWNER: munbon-ci-p06h-ts
+        run: |
+          set -euo pipefail
+          CANDIDATE_SHA="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          if ! [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "BLOCKED: unable to resolve 40-char candidate HEAD SHA" >&2
+            exit 2
+          fi
+          LAB_TS_AUTH="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+          echo "::add-mask::${LAB_TS_AUTH}"
+          export POSTGRES_PASSWORD="$LAB_TS_AUTH"
+          export PGPASSWORD="$LAB_TS_AUTH"
+
+          docker network create --driver bridge --subnet 172.28.99.0/24 "$TS_NETWORK"
+          docker pull --platform linux/amd64 "$TS_IMAGE_DIGEST"
+          docker run -d \
+            --name "$TS_CONTAINER" \
+            --network "$TS_NETWORK" \
+            --platform linux/amd64 \
+            --label "munbon.lab.owner=${TS_OWNER}" \
+            -p 127.0.0.1:15439:5432 \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD \
+            -e POSTGRES_DB=postgres \
+            "$TS_IMAGE_DIGEST"
+
+          ready=0
+          for _ in $(seq 1 45); do
+            if psql --no-psqlrc -X -h 127.0.0.1 -p 15439 -U postgres -d postgres -At -c "SELECT 1" >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "BLOCKED: disposable TimescaleDB loopback target did not become ready" >&2
+            exit 2
+          fi
+
+          for db in sensor_data_lab smartfarm_sensor_lab smartfarm_config_lab; do
+            psql --no-psqlrc -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15439 -U postgres -d postgres \
+              -c "CREATE DATABASE ${db};"
+          done
+          for ts_db in sensor_data_lab smartfarm_sensor_lab; do
+            psql --no-psqlrc -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15439 -U postgres -d "$ts_db" \
+              -c "CREATE EXTENSION IF NOT EXISTS timescaledb;"
+          done
+          psql --no-psqlrc -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15439 -U postgres -d smartfarm_sensor_lab \
+            -f "${GITHUB_WORKSPACE}/tools/dev/fixtures/smartfarm_sensor_lab_schema.sql"
+          psql --no-psqlrc -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15439 -U postgres -d smartfarm_config_lab \
+            -f "${GITHUB_WORKSPACE}/tools/dev/fixtures/smartfarm_config_lab_schema.sql"
+
+          PM2_LAB_HOME="${RUNNER_TEMP}/p06h-pm2-lab"
+          mkdir -p "$PM2_LAB_HOME"
+          PM2_BIN="${GITHUB_WORKSPACE}/services/sensor-data/node_modules/.bin/pm2"
+          PM2_HOME="$PM2_LAB_HOME" "$PM2_BIN" start /bin/sh --name sensor-data-lab-dummy -- -c 'while :; do sleep 60; done'
+
+          NODE_BIN_DIR="$(dirname "$(command -v node)")"
+          DOCKER_BIN="$(command -v docker)"
+          PSQL_BIN="$(command -v psql)"
+          PROFILE_PATH="${RUNNER_TEMP}/p06h-ts-profile.json"
+          EVIDENCE_ROOT="${RUNNER_TEMP}/p06h-ts-evidence"
+          mkdir -p "$EVIDENCE_ROOT"
+
+          python3 - "$PROFILE_PATH" "$CANDIDATE_SHA" "$TS_OWNER" "$TS_CONTAINER" "$TS_IMAGE_DIGEST" \
+            "$DOCKER_BIN" "$PSQL_BIN" "$NODE_BIN_DIR" "$PM2_BIN" "$PM2_LAB_HOME" <<'PY'
+          import json, sys
+          (
+              profile_path,
+              candidate_sha,
+              owner_marker,
+              container_name,
+              image_digest,
+              docker_bin,
+              psql_bin,
+              node_bin_dir,
+              pm2_bin,
+              pm2_home,
+          ) = sys.argv[1:]
+          profile = {
+              "schema_version": "munbon-disposable-db-lab/v1",
+              "run_id": "p06h-ci-timescaledb",
+              "candidate_sha": candidate_sha,
+              "owner_marker": owner_marker,
+              "interpreters": {
+                  "docker": docker_bin,
+                  "psql": psql_bin,
+                  "node_bin_dir": node_bin_dir,
+                  "pm2": pm2_bin,
+              },
+              "targets": {
+                  "sensor": {
+                      "engine": "postgres",
+                      "container_name": container_name,
+                      "owner_label_key": "munbon.lab.owner",
+                      "image_digest": image_digest,
+                      "platform": "linux/amd64",
+                      "host": "127.0.0.1",
+                      "port": 15439,
+                      "container_port": "5432/tcp",
+                      "database": "sensor_data_lab",
+                      "dsn_env": "LAB_SENSOR_URL",
+                      "pm2_home": pm2_home,
+                      "pm2_target": "sensor-data-lab-dummy",
+                  },
+                  "sensor_db": {
+                      "engine": "postgres",
+                      "container_name": container_name,
+                      "owner_label_key": "munbon.lab.owner",
+                      "image_digest": image_digest,
+                      "platform": "linux/amd64",
+                      "host": "127.0.0.1",
+                      "port": 15439,
+                      "container_port": "5432/tcp",
+                      "database": "smartfarm_sensor_lab",
+                      "dsn_env": "LAB_SMARTFARM_SENSOR_URL",
+                  },
+                  "config_db": {
+                      "engine": "postgres",
+                      "container_name": container_name,
+                      "owner_label_key": "munbon.lab.owner",
+                      "image_digest": image_digest,
+                      "platform": "linux/amd64",
+                      "host": "127.0.0.1",
+                      "port": 15439,
+                      "container_port": "5432/tcp",
+                      "database": "smartfarm_config_lab",
+                      "dsn_env": "LAB_SMARTFARM_CONFIG_URL",
+                  },
+              },
+          }
+          with open(profile_path, "w", encoding="utf-8") as fh:
+              json.dump(profile, fh, indent=2)
+          PY
+
+          export LAB_SENSOR_URL="postgresql://postgres:${LAB_TS_AUTH}@127.0.0.1:15439/sensor_data_lab"
+          export LAB_SMARTFARM_SENSOR_URL="postgresql://postgres:${LAB_TS_AUTH}@127.0.0.1:15439/smartfarm_sensor_lab"
+          export LAB_SMARTFARM_CONFIG_URL="postgresql://postgres:${LAB_TS_AUTH}@127.0.0.1:15439/smartfarm_config_lab"
+
+          python3 -I -B tools/dev/qualify_disposable_databases.py \
+            --profile "$PROFILE_PATH" \
+            --suite sensor \
+            --evidence-dir "${EVIDENCE_ROOT}/sensor" \
+            --repo "$GITHUB_WORKSPACE" \
+            --expected-commit "$CANDIDATE_SHA"
+          python3 -I -B tools/dev/qualify_disposable_databases.py \
+            --profile "$PROFILE_PATH" \
+            --suite smartfarm \
+            --evidence-dir "${EVIDENCE_ROOT}/smartfarm" \
+            --repo "$GITHUB_WORKSPACE" \
+            --expected-commit "$CANDIDATE_SHA"
+          python3 -I -B tools/dev/qualify_disposable_databases.py \
+            --profile "$PROFILE_PATH" \
+            --suite smartfarm-preflight \
+            --evidence-dir "${EVIDENCE_ROOT}/smartfarm-preflight" \
+            --repo "$GITHUB_WORKSPACE" \
+            --expected-commit "$CANDIDATE_SHA"
+      - name: Teardown disposable TimescaleDB container, network, and isolated PM2
+        if: always()
+        env:
+          TS_CONTAINER: munbon-p06h-ts
+          TS_NETWORK: munbon-p06h-ts-net
+        run: |
+          set +e
+          PM2_LAB_HOME="${RUNNER_TEMP}/p06h-pm2-lab"
+          PM2_BIN="${GITHUB_WORKSPACE}/services/sensor-data/node_modules/.bin/pm2"
+          if [ -d "$PM2_LAB_HOME" ] && [ -x "$PM2_BIN" ]; then
+            PM2_HOME="$PM2_LAB_HOME" "$PM2_BIN" kill >/dev/null 2>&1
+            rm -rf "$PM2_LAB_HOME"
+          fi
+          docker rm -f "$TS_CONTAINER" >/dev/null 2>&1
+          docker network rm "$TS_NETWORK" >/dev/null 2>&1
+          exit 0
+      - name: Upload redacted TimescaleDB P06-L evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p06h-timescaledb-evidence-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/p06h-ts-evidence
+          retention-days: 14
+          if-no-files-found: ignore
+
+  disposable-db-mssql-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [validate-dispatch-base]
+    if: >-
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'workflow_dispatch' && needs.validate-dispatch-base.result == 'success') ||
+        (github.event_name != 'workflow_dispatch' && needs.validate-dispatch-base.result == 'skipped')
+      ) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_service_gates)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/smartfarm-water-control/package-lock.json
+      - name: Verify required disposable MSSQL fixture
+        run: |
+          set -euo pipefail
+          if [ ! -s "${GITHUB_WORKSPACE}/tools/dev/fixtures/smartfarm_mssql_lab_schema.sql" ]; then
+            echo "BLOCKED: missing or empty required fixture tools/dev/fixtures/smartfarm_mssql_lab_schema.sql" >&2
+            exit 2
+          fi
+      - name: Install smartfarm-water-control dependencies before MSSQL bootstrap
+        working-directory: services/smartfarm-water-control
+        run: npm ci --ignore-scripts
+      - name: Run P06-L disposable SQL Server 2022 gate (smartfarm-mssql)
+        env:
+          MSSQL_IMAGE_DIGEST: mcr.microsoft.com/mssql/server@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+          MSSQL_CONTAINER: munbon-p06h-mssql
+          MSSQL_NETWORK: munbon-p06h-mssql-net
+          MSSQL_OWNER: munbon-ci-p06h-mssql
+        run: |
+          set -euo pipefail
+          CANDIDATE_SHA="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          if ! [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "BLOCKED: unable to resolve 40-char candidate HEAD SHA" >&2
+            exit 2
+          fi
+          LAB_MSSQL_USER="sa"
+          LAB_MSSQL_AUTH="$(python3 -c "import secrets; print('Lab_' + secrets.token_hex(16) + '_A9!')")"
+          echo "::add-mask::${LAB_MSSQL_AUTH}"
+          export LAB_MSSQL_USER
+          export LAB_MSSQL_AUTH
+          export MSSQL_SA_PASSWORD="$LAB_MSSQL_AUTH"
+
+          docker network create --driver bridge --subnet 172.28.98.0/24 "$MSSQL_NETWORK"
+          docker pull --platform linux/amd64 "$MSSQL_IMAGE_DIGEST"
+          docker run -d \
+            --name "$MSSQL_CONTAINER" \
+            --network "$MSSQL_NETWORK" \
+            --platform linux/amd64 \
+            --label "munbon.lab.owner=${MSSQL_OWNER}" \
+            -p 127.0.0.1:14330:1433 \
+            -e ACCEPT_EULA=Y \
+            -e MSSQL_PID=Developer \
+            -e MSSQL_SA_PASSWORD \
+            "$MSSQL_IMAGE_DIGEST"
+
+          NODE_PATH="${GITHUB_WORKSPACE}/services/smartfarm-water-control/node_modules" \
+            node - "${GITHUB_WORKSPACE}/tools/dev/fixtures/smartfarm_mssql_lab_schema.sql" <<'NODE'
+          const fs = require("node:fs");
+          const mssql = require("mssql");
+
+          const fixturePath = process.argv[2];
+          const fixtureSql = fs.readFileSync(fixturePath, "utf8");
+          const baseConfig = {
+            server: "127.0.0.1",
+            port: 14330,
+            user: process.env.LAB_MSSQL_USER,
+            password: process.env.LAB_MSSQL_AUTH,
+            options: { encrypt: false, trustServerCertificate: true, enableArithAbort: true },
+          };
+
+          async function sleep(ms) {
+            return new Promise((resolve) => setTimeout(resolve, ms));
+          }
+
+          (async () => {
+            let masterPool = null;
+            for (let attempt = 1; attempt <= 60; attempt += 1) {
+              try {
+                masterPool = await new mssql.ConnectionPool({ ...baseConfig, database: "master" }).connect();
+                await masterPool.request().query("SELECT 1 AS ready");
+                break;
+              } catch (err) {
+                if (masterPool) {
+                  await masterPool.close().catch(() => {});
+                  masterPool = null;
+                }
+                if (attempt === 60) {
+                  process.stderr.write("BLOCKED: disposable SQL Server loopback target did not become ready\n");
+                  process.exit(2);
+                }
+                await sleep(2000);
+              }
+            }
+            await masterPool.request().query("IF DB_ID(N'scada_valve_lab') IS NULL CREATE DATABASE [scada_valve_lab];");
+            await masterPool.close();
+
+            const labPool = await new mssql.ConnectionPool({ ...baseConfig, database: "scada_valve_lab" }).connect();
+            await labPool.request().query(fixtureSql);
+            await labPool.close();
+          })().catch(() => {
+            process.stderr.write("BLOCKED: MSSQL fixture bootstrap failed\n");
+            process.exit(2);
+          });
+          NODE
+
+          NODE_BIN_DIR="$(dirname "$(command -v node)")"
+          DOCKER_BIN="$(command -v docker)"
+          PROFILE_PATH="${RUNNER_TEMP}/p06h-mssql-profile.json"
+          EVIDENCE_ROOT="${RUNNER_TEMP}/p06h-mssql-evidence"
+          mkdir -p "$EVIDENCE_ROOT"
+
+          python3 - "$PROFILE_PATH" "$CANDIDATE_SHA" "$MSSQL_OWNER" "$MSSQL_CONTAINER" "$MSSQL_IMAGE_DIGEST" \
+            "$DOCKER_BIN" "$NODE_BIN_DIR" <<'PY'
+          import json, sys
+          (
+              profile_path,
+              candidate_sha,
+              owner_marker,
+              container_name,
+              image_digest,
+              docker_bin,
+              node_bin_dir,
+          ) = sys.argv[1:]
+          profile = {
+              "schema_version": "munbon-disposable-db-lab/v1",
+              "run_id": "p06h-ci-mssql",
+              "candidate_sha": candidate_sha,
+              "owner_marker": owner_marker,
+              "interpreters": {
+                  "docker": docker_bin,
+                  "node_bin_dir": node_bin_dir,
+              },
+              "targets": {
+                  "mssql": {
+                      "engine": "mssql",
+                      "container_name": container_name,
+                      "owner_label_key": "munbon.lab.owner",
+                      "image_digest": image_digest,
+                      "platform": "linux/amd64",
+                      "host": "127.0.0.1",
+                      "port": 14330,
+                      "container_port": "1433/tcp",
+                      "database": "scada_valve_lab",
+                      "user_env": "LAB_MSSQL_USER",
+                      "auth_env": "LAB_MSSQL_AUTH",
+                      "mssql_table": "tb_valve_command_lab",
+                  },
+              },
+          }
+          with open(profile_path, "w", encoding="utf-8") as fh:
+              json.dump(profile, fh, indent=2)
+          PY
+
+          python3 -I -B tools/dev/qualify_disposable_databases.py \
+            --profile "$PROFILE_PATH" \
+            --suite smartfarm-mssql \
+            --evidence-dir "${EVIDENCE_ROOT}/smartfarm-mssql" \
+            --repo "$GITHUB_WORKSPACE" \
+            --expected-commit "$CANDIDATE_SHA"
+      - name: Teardown disposable SQL Server container and network
+        if: always()
+        env:
+          MSSQL_CONTAINER: munbon-p06h-mssql
+          MSSQL_NETWORK: munbon-p06h-mssql-net
+        run: |
+          set +e
+          docker rm -f "$MSSQL_CONTAINER" >/dev/null 2>&1
+          docker network rm "$MSSQL_NETWORK" >/dev/null 2>&1
+          exit 0
+      - name: Upload redacted MSSQL P06-L evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p06h-mssql-evidence-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/p06h-mssql-evidence
+          retention-days: 14
+          if-no-files-found: ignore

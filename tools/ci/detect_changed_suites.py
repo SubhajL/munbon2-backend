@@ -1,8 +1,11 @@
 """Determine which path-scoped CI suites must run for a pull request diff.
 
-Stdlib-only helper executed by `.github/workflows/ci-required-gate.yml` so the
-always-running required check can replace top-level `paths:` filters without
-third-party actions or duplicate PR workflow runs.
+Stdlib-only helper executed by `.github/workflows/ci-required-gate.yml`,
+`.github/workflows/service-quality-gates.yml`, and
+`.github/workflows/control-plane-hardening-tests.yml` so the always-running
+required check can replace top-level `paths:` filters without third-party
+actions or duplicate PR workflow runs, and manual `workflow_dispatch` runs
+enforce explicit ancestor base validation.
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -54,7 +58,26 @@ FLOW_MONITORING_PATHS: tuple[str, ...] = (
     "canal_sections_6zones_final.json",
 )
 
+SERVICE_QUALITY_GATES_PATHS: tuple[str, ...] = (
+    "services/smartfarm-water-control/**",
+    "services/daily-chart-notifier/**",
+    "services/sensor-data/**",
+    "infra/pm2/**",
+    "tools/dev/qualify_disposable_databases.py",
+    "tools/dev/fixtures/**",
+    "tests/dev/test_disposable_database_runner.py",
+    ".github/workflows/service-quality-gates.yml",
+    ".github/workflows/ci-required-gate.yml",
+    "tools/ci/**",
+)
+
+PLANNING_GATES_PATHS: tuple[str, ...] = (
+    "**",
+    "!docs/notes/**",
+)
+
 _ZERO_SHA = "0" * 40
+_FULL_HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
 
 
 def _clean_git_env() -> dict[str, str]:
@@ -72,7 +95,7 @@ def _clean_git_env() -> dict[str, str]:
 
 
 def matches_workflow_pattern(rel_path: str, pattern: str) -> bool:
-    """Match a repository-relative POSIX path against an exact or `/**` pattern."""
+    """Match a repository-relative POSIX path against `**`, exact, or `prefix/**`."""
     if (
         not isinstance(rel_path, str)
         or not rel_path
@@ -80,6 +103,8 @@ def matches_workflow_pattern(rel_path: str, pattern: str) -> bool:
         or ".." in rel_path.split("/")
     ):
         raise ValueError("changed path must be a non-empty relative POSIX path")
+    if pattern == "**":
+        return True
     if pattern.endswith("/**"):
         prefix = pattern[:-3]
         if not prefix or any(ch in prefix for ch in ("*", "?", "[")):
@@ -90,21 +115,37 @@ def matches_workflow_pattern(rel_path: str, pattern: str) -> bool:
     return rel_path == pattern
 
 
+def matches_path_rules(rel_path: str, rules: Sequence[str]) -> bool:
+    """Evaluate ordered GitHub Actions `paths:` rules (supporting `!` negations)."""
+    matched = False
+    for rule in rules:
+        if rule.startswith("!"):
+            if matches_workflow_pattern(rel_path, rule[1:]):
+                matched = False
+        elif matches_workflow_pattern(rel_path, rule):
+            matched = True
+    return matched
+
+
 def classify_changed_paths(changed_paths: Sequence[str]) -> dict[str, bool]:
     """Return suite selection flags for the given changed repository paths."""
     control_plane = any(
-        matches_workflow_pattern(path, pattern)
-        for path in changed_paths
-        for pattern in CONTROL_PLANE_PATHS
+        matches_path_rules(path, CONTROL_PLANE_PATHS) for path in changed_paths
     )
     flow_monitoring = any(
-        matches_workflow_pattern(path, pattern)
-        for path in changed_paths
-        for pattern in FLOW_MONITORING_PATHS
+        matches_path_rules(path, FLOW_MONITORING_PATHS) for path in changed_paths
+    )
+    service_quality_gates = any(
+        matches_path_rules(path, SERVICE_QUALITY_GATES_PATHS) for path in changed_paths
+    )
+    planning_gates = any(
+        matches_path_rules(path, PLANNING_GATES_PATHS) for path in changed_paths
     )
     return {
         "control_plane": control_plane,
         "flow_monitoring": flow_monitoring,
+        "service_quality_gates": service_quality_gates,
+        "planning_gates": planning_gates,
     }
 
 
@@ -119,6 +160,14 @@ def _validate_git_ref(ref: str, label: str) -> str:
     return ref
 
 
+def _validate_strict_commit_sha(ref: str, label: str) -> str:
+    if not isinstance(ref, str) or not _FULL_HEX_SHA_RE.match(ref):
+        raise RuntimeError(f"{label} commit must be a 40-character lowercase hex SHA")
+    if ref == _ZERO_SHA:
+        raise RuntimeError(f"{label} commit is unavailable")
+    return ref
+
+
 def _run_git(repo: Path, *args: str) -> bytes:
     proc = subprocess.run(
         ["git", "-C", str(repo), "--no-lazy-fetch", "--no-replace-objects", *args],
@@ -129,6 +178,48 @@ def _run_git(repo: Path, *args: str) -> bytes:
     if proc.returncode != 0:
         raise RuntimeError(f"git command failed (rc={proc.returncode})")
     return proc.stdout
+
+
+def validate_explicit_base(repo: Path, base_ref: str, head_ref: str) -> tuple[str, str]:
+    """Validate an explicit 40-char ancestor base SHA against head commit (fail closed)."""
+    base_sha = _validate_strict_commit_sha(base_ref, "base")
+    head_sha = _validate_strict_commit_sha(head_ref, "head")
+
+    for sha, label in ((base_sha, "base"), (head_sha, "head")):
+        obj_type = _run_git(repo, "cat-file", "-t", sha).decode("utf-8").strip()
+        if obj_type != "commit":
+            raise RuntimeError(f"{label} object is not a commit")
+        resolved = (
+            _run_git(repo, "rev-parse", "--verify", "--end-of-options", f"{sha}^{{commit}}")
+            .decode("utf-8")
+            .strip()
+        )
+        if resolved != sha:
+            raise RuntimeError(f"{label} commit resolution mismatch")
+
+    if base_sha == head_sha:
+        raise RuntimeError("base commit must differ from head commit")
+
+    ancestry = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            "--end-of-options",
+            base_sha,
+            head_sha,
+        ],
+        env=_clean_git_env(),
+        capture_output=True,
+        check=False,
+    )
+    if ancestry.returncode != 0:
+        raise RuntimeError("base commit is not an ancestor of head commit")
+    return base_sha, head_sha
 
 
 def changed_paths_between(repo: Path, base_ref: str, head_ref: str) -> list[str]:
@@ -171,6 +262,8 @@ def _write_github_output(output_path: Path, flags: dict[str, bool]) -> None:
     lines = [
         f"control_plane={'true' if flags['control_plane'] else 'false'}",
         f"flow_monitoring={'true' if flags['flow_monitoring'] else 'false'}",
+        f"service_quality_gates={'true' if flags['service_quality_gates'] else 'false'}",
+        f"planning_gates={'true' if flags['planning_gates'] else 'false'}",
     ]
     with output_path.open("a", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
@@ -182,8 +275,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--github-output", type=Path, default=None)
+    parser.add_argument("--validate-base", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.validate_base:
+            base_sha, head_sha = validate_explicit_base(args.repo, args.base, args.head)
+            sys.stdout.write(json.dumps({"base": base_sha, "head": head_sha}) + "\n")
+            return 0
         paths = changed_paths_between(args.repo, args.base, args.head)
         flags = classify_changed_paths(paths)
         if args.github_output is not None:

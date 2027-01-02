@@ -38,6 +38,12 @@ name: control-plane-hardening-tests
 
 on:
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Explicit ancestor base 40-character lowercase commit SHA"
+        required: true
+        type: string
   push:
     branches: [main]
     paths:
@@ -265,8 +271,25 @@ jobs:
           ops/control-plan-read-runtime/tests/test_apply_bff_migration.py
       - name: Campaign ledger is valid and append-only
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_BASE: ${{ inputs.base || github.event.inputs.base }}
+          DEFAULT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+            BASE_SHA="${DISPATCH_BASE:-}"
+            HEAD_SHA="$(git rev-parse HEAD)"
+            if ! python3 -I -B tools/ci/detect_changed_suites.py \
+              --validate-base \
+              --repo "${GITHUB_WORKSPACE:-.}" \
+              --base="$BASE_SHA" \
+              --head="$HEAD_SHA" >/dev/null; then
+              echo "campaign_ledger_base_commit_unavailable" >&2
+              exit 1
+            fi
+          else
+            BASE_SHA="${DEFAULT_BASE:-}"
+          fi
           base_ledger="$RUNNER_TEMP/control-plan-campaign-ledger.base.jsonl"
           if ! git cat-file -e "${BASE_SHA}^{commit}"; then
             echo "campaign_ledger_base_commit_unavailable" >&2

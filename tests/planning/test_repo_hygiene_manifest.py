@@ -602,6 +602,7 @@ S1C_ACTIVE_WORKFLOWS = (
     ".github/workflows/flow-monitoring-tests.yml",
     ".github/workflows/secret-scan.yml",
     ".github/workflows/sensor-data-cloud-jobs.yml",
+    ".github/workflows/service-quality-gates.yml",
 )
 
 S1C_PURGED_WORKFLOWS = (
@@ -1365,7 +1366,7 @@ def test_w1_s1c_purged_paths_and_workflows_partition():
     assert len(S1B_S01_ROOT_FILES) == 12
     assert len(S1B_SD_S01_TOP) == 10
     assert len(S1C_PURGED_SCRIPTS) == 7
-    assert len(S1C_ACTIVE_WORKFLOWS) == 5
+    assert len(S1C_ACTIVE_WORKFLOWS) == 6
     assert len(S1C_PURGED_WORKFLOWS) == 18
     assert not (set(S1C_ACTIVE_WORKFLOWS) & set(S1C_PURGED_WORKFLOWS))
     assert len(S1C_FORBIDDEN_FRAGMENTS) == 53
