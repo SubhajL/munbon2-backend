@@ -24,6 +24,10 @@ ACCEPTED_RC_BACKEND = "deb416afb5b5ba72fd05d3839bafe7fd78b45dbb"
 W1_S4_GATE2_BACKEND = "1c54b788dc730855f9f707ecaf604667b0f147b8"
 W1_S4_C1_SOURCE = "37700d521f841693e420cc3416ab788293053f95"
 P3C_0_SYNC_BASE = "a97bb881fb407133b4752035e538a02a2c241bcd"
+WAVE_B_SYNC_BASE = "7e2236f177d74fa28d86bb16da377b5dc97c73c6"
+WAVE_B_W3_S1A_SHA = "46bbed46f391cb6d97073c0b32b5554d21ee0207"
+WAVE_B_W3_S1B_SHA = "8da49750413e5d476659ac157c6166dce0f20e00"
+WAVE_B_P06H_SHA = "7e2236f177d74fa28d86bb16da377b5dc97c73c6"
 FRONTEND = "067b3e22401854f8c6d6db42dc0c5c1872fca6f8"
 WORK_IDS = {
     "P01",
@@ -77,6 +81,8 @@ WORK_IDS = {
     "W1-S4e-C1",
     "W2-S1",
     "W2-S2",
+    "W3-S1a",
+    "W3-S1b",
 }
 PLAN_IDS = {
     "V2",
@@ -855,9 +861,12 @@ def test_register_sync_tracks_phase_2_closeout_p1_3_p2_1_and_p2_2():
         == f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
     )
     assert records["P01"]["Evidence"] == "EV-P01"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3c-0-wave1-wave2-sync"
+    assert (
+        records["P01"]["evidence_record"]["Origin"]
+        == "main-plus-wave-b-reconciliation-sync"
+    )
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        f"backend={P3C_0_SYNC_BASE}"
+        f"backend={WAVE_B_SYNC_BASE}"
     )
     assert records["P02"]["Evidence"] == "EV-SF"
     assert records["P02-D"]["Evidence"] == "EV-SF-PM2"
@@ -1289,10 +1298,13 @@ def test_register_sync_tracks_w1_s4_and_track_c1_closure():
     assert records["P01"]["Local"] == "local-gates-passed"
     assert records["P01"]["Runtime"] == "not-applicable"
     assert records["P01"]["Production"] == "not-applicable"
-    assert records["P01"]["evidence_record"]["Date"] == "2026-12-31"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3c-0-wave1-wave2-sync"
+    assert records["P01"]["evidence_record"]["Date"] == "2027-01-02"
+    assert (
+        records["P01"]["evidence_record"]["Origin"]
+        == "main-plus-wave-b-reconciliation-sync"
+    )
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        f"backend={P3C_0_SYNC_BASE}"
+        f"backend={WAVE_B_SYNC_BASE}"
     )
     assert "three-run" in records["P01"]["Next gate"]
     assert "PRs `#224`–`#240`" in records["P01"]["Next gate"]
@@ -1413,7 +1425,7 @@ def test_register_sync_tracks_w1_s4_and_track_c1_closure():
         assert records[ros_id]["Production"] == "unaccepted"
 
     body_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
-    assert "Status snapshot: 2026-12-31, Asia/Bangkok." in body_box.unwrap()
+    assert "Status snapshot: 2027-01-02, Asia/Bangkok." in body_box.unwrap()
     for token in ("PR #240", "cdb98505", "PR #269", "PR #270", "PR #271", "PR #272"):
         assert token in body_box.unwrap()
 
@@ -1576,10 +1588,13 @@ def test_register_sync_tracks_wave1_wave2_and_p3c_0_ci_aggregator():
 
     assert records["P01"]["Source"] == "source-complete"
     assert records["P01"]["Local"] == "local-gates-passed"
-    assert records["P01"]["evidence_record"]["Date"] == "2026-12-31"
-    assert records["P01"]["evidence_record"]["Origin"] == "main-plus-p3c-0-wave1-wave2-sync"
+    assert records["P01"]["evidence_record"]["Date"] == "2027-01-02"
+    assert (
+        records["P01"]["evidence_record"]["Origin"]
+        == "main-plus-wave-b-reconciliation-sync"
+    )
     assert records["P01"]["evidence_record"]["Candidate"].startswith(
-        f"backend={P3C_0_SYNC_BASE}"
+        f"backend={WAVE_B_SYNC_BASE}"
     )
     assert "three-run" in records["P01"]["Next gate"]
     assert "PRs `#224`–`#240`" in records["P01"]["Next gate"]
@@ -1689,3 +1704,541 @@ def test_register_row_sanitization_never_echoes_in_captured_locals():
         )
         if sentinel_box.unwrap() in rendered or sentinel_box.unwrap() in formatted:
             raise AssertionError("register sanitization failure echoed sentinel via locals")
+
+
+def _extract_wave_b_summary_paragraph(body_box: _Redacted) -> _Redacted:
+    __tracebackhide__ = True
+    match = re.search(
+        r"^\*\*Phase 3C Wave B[\s\S]*?(?=\n\n|\Z)",
+        body_box.unwrap(),
+        flags=re.MULTILINE,
+    )
+    if match is None:
+        raise AssertionError("missing Phase 3C Wave B summary paragraph")
+    return _Redacted(match.group(0))
+
+
+def _scan_blocked_findings_count(path: Path) -> int:
+    __tracebackhide__ = True
+    scanner = _load_c1_module_from_path(
+        "_repo_secret_scanner_blocked_guard",
+        ROOT / "tools/security/scan_tracked_secrets.py",
+    )
+    policy = scanner._load_policy(ROOT, "HEAD", object_id_length=40)
+    rel = path.relative_to(ROOT).as_posix()
+    findings = scanner._classify_blob(rel, path.read_bytes(), policy, frozenset())
+    return sum(1 for item in findings if item.status == "blocked")
+
+
+def _check_wave_b_p06h_contract(body_box: _Redacted) -> str | None:
+    def _inspect() -> str | None:
+        try:
+            records = load_completion_register(body_box.unwrap())
+            validate_evidence_references(records)
+            row = records["P06-H"]
+        except (KeyError, ValueError):
+            return "P06-H register parse or evidence reference failure"
+        if (
+            row["Source"] != "source-complete"
+            or row["Local"] != "local-gates-passed"
+            or row["Runtime"] != "not-reverified"
+            or row["Production"] != "unaccepted"
+            or row["Family"] != "source"
+            or row["Evidence"] != "EV-P06-H"
+        ):
+            return "P06-H status tuple mismatch"
+        ev = row["evidence_record"]
+        if (
+            ev["Date"] != "2027-01-02"
+            or ev["Origin"] != "p06-h-merged-main"
+            or not ev["Candidate"].startswith(f"backend={WAVE_B_P06H_SHA} (")
+        ):
+            return "P06-H evidence metadata mismatch"
+        disp = row["Disposition"]
+        if "unblocked" in disp.lower():
+            return "P06-H disposition falsely claims hosted CI unblocked"
+        for token in (
+            "`PR #279`",
+            "`7e2236f1`",
+            "`5f3b668c`",
+            "service-quality-gates.yml",
+            "ci-required-gate.yml",
+            "`57/57` × 3,",
+            "`165` planning",
+            "`16` P06-L runner",
+            "**hosted GitHub Actions execution remains `BLOCKED` on `O-CI`**",
+        ):
+            if token not in disp:
+                return f"P06-H Disposition missing {token!r}"
+        if "O-CI" not in row["Next gate"] or "nonempty steps" not in row["Next gate"]:
+            return "P06-H Next gate missing O-CI nonempty-steps requirement"
+        if "actual steps" not in row["Done criterion"]:
+            return "P06-H Done criterion missing actual steps requirement"
+        for ref in (
+            "`repo:.github/workflows/service-quality-gates.yml`",
+            "`repo:.github/workflows/ci-required-gate.yml`",
+            "`repo:tools/ci/detect_changed_suites.py`",
+            "`repo:tests/ci/test_workflow_contracts.py`",
+            "`repo:tests/planning/test_ci_required_gate.py`",
+            "`local:coding-logs/2026-12-31-22-30-00 Coding Log (p06-h-service-quality-gates).md`",
+        ):
+            if ref not in ev["Source refs"]:
+                return f"P06-H Source refs missing {ref!r}"
+        return None
+
+    return _inspect()
+
+
+def _check_wave_b_governance_contract(body_box: _Redacted) -> str | None:
+    def _inspect() -> str | None:
+        try:
+            records = load_completion_register(body_box.unwrap())
+            validate_evidence_references(records)
+            for open_id in (
+                "O-CI",
+                "O-PROT-1",
+                "O-PROT-2",
+                "O-SEC",
+                "O-HIST",
+                "E1",
+                "E2",
+                "P08-final",
+            ):
+                if (
+                    records[open_id]["Local"] != "pending"
+                    or records[open_id]["Production"] != "unaccepted"
+                ):
+                    return f"open gate {open_id} changed state unexpectedly"
+            if "`repo:.github/workflows/service-quality-gates.yml`" not in (
+                records["O-PROT-2"]["evidence_record"]["Source refs"]
+            ):
+                return "EV-GOV missing service-quality-gates.yml reference"
+            for token in ("service-quality-gates.yml", "`PR #279`", "`7e2236f1`"):
+                if token not in records["O-PROT-2"]["Disposition"]:
+                    return f"O-PROT-2 Disposition missing {token!r}"
+            if (
+                "ci-required-gate.yml" not in records["O-PROT-2"]["Next gate"]
+                or "service-quality-gates.yml" not in records["O-PROT-2"]["Next gate"]
+            ):
+                return "O-PROT-2 Next gate missing workflow delegation"
+            if "Wave B PRs `#277`–`#279`" not in records["O-CI"]["Disposition"]:
+                return "O-CI Disposition missing Wave B PR range"
+            if records["LOCAL-RC-1"]["Runtime"] != "local-rc-accepted" or (
+                records["LOCAL-RC-1"]["evidence_record"]["Candidate"]
+                != f"backend={ACCEPTED_RC_BACKEND}; frontend={FRONTEND}"
+            ):
+                return "LOCAL-RC-1 pin drifted"
+            if (
+                records["P08-draft"]["Source"] != "planned"
+                or records["P08-draft"]["Local"] != "pending"
+            ):
+                return "P08-draft status drifted out of scope"
+
+            summary = _extract_wave_b_summary_paragraph(body_box).unwrap()
+        except (AssertionError, KeyError, ValueError):
+            return "governance register parse or summary extraction failure"
+        required_non_transfer = (
+            "does **not** transfer `LOCAL-RC-1` (`deb416af` + `067b3e22`) "
+            "or `LOCAL-RC-2` (`4377960a`, register source `7a8ce160`)"
+        )
+        if required_non_transfer not in summary:
+            return "Wave B summary missing LOCAL-RC-1/LOCAL-RC-2 non-transfer clause"
+        if "does **not** unblock live hosted `O-CI` execution" not in summary:
+            return "Wave B summary missing O-CI non-unblocking clause"
+        for token in (
+            "`PR #274`",
+            "`58ab9b9b`",
+            "`PR #275`",
+            "`6cc61daf`",
+            "`PR #276`",
+            "`27900e96`",
+            "`PR #277`",
+            "`46bbed46`",
+            "`PR #278`",
+            "`8da49750`",
+            "`PR #279`",
+            "`7e2236f1`",
+            WAVE_B_SYNC_BASE,
+        ):
+            if token not in summary:
+                return f"Wave B summary missing {token!r}"
+        return None
+
+    return _inspect()
+
+
+def _check_wave_b_release_manifest_compat(body_box: _Redacted) -> str | None:
+    def _inspect() -> str | None:
+        rm = _load_c1_module_from_path(
+            "_release_manifest_wave_b_compat", ROOT / "tools/dev/release_manifest.py"
+        )
+        head_sha = rm._resolve_head_commit(ROOT)
+        tree = rm._CandidateTree(ROOT, head_sha)
+        working_bytes = body_box.unwrap().encode("utf-8")
+        orig_read_blob = tree.read_blob
+
+        def _patched_read_blob(rel_path: str) -> bytes:
+            if rel_path == rm.REGISTER_REL_PATH:
+                return working_bytes
+            return orig_read_blob(rel_path)
+
+        tree.read_blob = _patched_read_blob  # type: ignore[method-assign]
+        try:
+            _, snapshot_date, joined, evidence = rm._parse_completion_register(tree)
+        except Exception as exc:
+            return f"release_manifest parser failed: {type(exc).__name__}"
+        if snapshot_date != "2027-01-02":
+            return "unexpected register snapshot date"
+        if not ({"P06-H", "W3-S1a", "W3-S1b"} <= set(joined)):
+            return "missing Wave B rows in release_manifest register parse"
+        if not ({"EV-P06-H", "EV-W3-S1A", "EV-W3-S1B"} <= set(evidence)):
+            return "missing Wave B evidence IDs in release_manifest register parse"
+        return None
+
+    return _inspect()
+
+
+def test_wave_b_p06h_source_complete_and_hosted_ci_blocked():
+    register_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    err = _check_wave_b_p06h_contract(register_box)
+    if err is not None:
+        raise AssertionError(err)
+
+    unblocked_box = _Redacted(
+        register_box.unwrap().replace("`BLOCKED` on `O-CI`", "`UNBLOCKED` on `O-CI`", 1)
+    )
+    assert _check_wave_b_p06h_contract(unblocked_box) is not None
+
+
+@pytest.mark.parametrize(
+    ("row_id", "ev_id", "ev_date", "ev_origin", "merge_sha", "disp_tokens", "required_refs"),
+    [
+        (
+            "P06-H",
+            "EV-P06-H",
+            "2027-01-02",
+            "p06-h-merged-main",
+            WAVE_B_P06H_SHA,
+            (
+                "`PR #279`",
+                "`7e2236f1`",
+                "`5f3b668c`",
+                "`57/57` × 3,",
+                "`165` planning",
+                "`16` P06-L runner",
+                "test-only Option 1 waiver",
+                "**hosted GitHub Actions execution remains `BLOCKED` on `O-CI`**",
+            ),
+            (
+                "`repo:.github/workflows/service-quality-gates.yml`",
+                "`repo:tests/ci/test_workflow_contracts.py`",
+            ),
+        ),
+        (
+            "W3-S1a",
+            "EV-W3-S1A",
+            "2027-01-01",
+            "w3-s1a-merged-main",
+            WAVE_B_W3_S1A_SHA,
+            (
+                "`PR #277`",
+                "`46bbed46`",
+                "`ee8b532e`",
+                "`services/auth`",
+                "`services/scada-gate-control`",
+                "`services/scada-gate-control-web`",
+                "`8/8` × 3,",
+                "`14/14`",
+                "OrbStack",
+                "`LOCAL-RC-1` does not transfer",
+            ),
+            (
+                "`repo:services/auth/Dockerfile`",
+                "`repo:services/scada-gate-control/Dockerfile`",
+                "`repo:services/scada-gate-control-web/Dockerfile`",
+                "`repo:tests/dev/test_w3_s1a_canal_node_dockerfiles.py`",
+                "`local:coding-logs/2026-12-31-22-30-00 Coding Log (w3-s1a-canal-node-dockerfiles).md`",
+            ),
+        ),
+        (
+            "W3-S1b",
+            "EV-W3-S1B",
+            "2027-01-01",
+            "w3-s1b-merged-main",
+            WAVE_B_W3_S1B_SHA,
+            (
+                "`PR #278`",
+                "`8da49750`",
+                "`747feb71`",
+                "`services/sensor-data`",
+                "`services/smartfarm-water-control`",
+                "`services/daily-chart-notifier`",
+                "`20/20` × 3,",
+                "`14/14`",
+                "OrbStack",
+            ),
+            (
+                "`repo:services/sensor-data/Dockerfile`",
+                "`repo:services/smartfarm-water-control/Dockerfile`",
+                "`repo:services/daily-chart-notifier/Dockerfile`",
+                "`repo:tests/dev/test_w3_s1b_iot_node_dockerfiles.py`",
+                "`local:coding-logs/2026-12-31-22-30-00 Coding Log (w3-s1b-iot-node-dockerfiles).md`",
+            ),
+        ),
+    ],
+)
+def test_wave_b_lane_provenance_and_local_gates(
+    row_id: str,
+    ev_id: str,
+    ev_date: str,
+    ev_origin: str,
+    merge_sha: str,
+    disp_tokens: tuple[str, ...],
+    required_refs: tuple[str, ...],
+):
+    def _verify() -> str | None:
+        try:
+            records = load_completion_register()
+            validate_evidence_references(records)
+            row = records[row_id]
+        except (KeyError, ValueError):
+            return f"{row_id} register parse or lookup failure"
+        if (
+            row["Source"] != "source-complete"
+            or row["Local"] != "local-gates-passed"
+            or row["Runtime"] != "not-reverified"
+            or row["Production"] != "unaccepted"
+            or row["Family"] != "source"
+            or row["Evidence"] != ev_id
+        ):
+            return f"{row_id} status tuple mismatch"
+        ev = row["evidence_record"]
+        if (
+            ev["Date"] != ev_date
+            or ev["Origin"] != ev_origin
+            or not ev["Candidate"].startswith(f"backend={merge_sha} (")
+        ):
+            return f"{row_id} evidence identity mismatch"
+        for token in disp_tokens:
+            if token not in row["Disposition"]:
+                return f"{row_id} Disposition missing {token!r}"
+        for ref in required_refs:
+            if ref not in ev["Source refs"]:
+                return f"{row_id} Source refs missing {ref!r}"
+        return None
+
+    err = _verify()
+    if err is not None:
+        raise AssertionError(err)
+
+
+def test_wave_b_w3_s1b_deferred_followups_tracked_open():
+    def _verify() -> str | None:
+        try:
+            records = load_completion_register()
+            row = records["W3-S1b"]
+        except (KeyError, ValueError):
+            return "W3-S1b register parse or lookup failure"
+        disp = row["Disposition"]
+        next_gate = row["Next gate"]
+        cand = row["evidence_record"]["Candidate"]
+
+        if "tracked open follow-ups:" not in disp:
+            return "W3-S1b Disposition missing tracked open follow-ups label"
+        if "W3-S1b-H1, W3-S1b-M2, W3-S1b-H3 open)" not in cand:
+            return "EV-W3-S1B Candidate must explicitly mark H1, M2, H3 open"
+        if "Address tracked open follow-ups" not in next_gate:
+            return "W3-S1b Next gate missing open follow-ups clause"
+        if "`W3-S1b-L2` service `CLAUDE.md` updates closed in this sync" not in next_gate:
+            return "W3-S1b Next gate must explicitly mark W3-S1b-L2 closed"
+        open_clause, closed_clause = next_gate.split("`W3-S1b-L2`", 1)
+        if "closed" in open_clause.lower() or "closed" in disp.split("tracked open follow-ups:", 1)[1].lower():
+            return "W3-S1b open follow-up clause must not mark open items closed"
+        for followup_id in ("`W3-S1b-H1`", "`W3-S1b-M2`", "`W3-S1b-H3`"):
+            if followup_id not in disp or followup_id not in open_clause:
+                return f"W3-S1b missing open follow-up {followup_id}"
+            if followup_id in closed_clause:
+                return f"W3-S1b follow-up {followup_id} must not appear in closed clause"
+        if "seccomp" not in disp.lower() or "swagger" not in disp.lower():
+            return "W3-S1b follow-up descriptions missing seccomp/swagger context"
+        if "P06-L" not in disp or "P06-L" not in next_gate:
+            return "W3-S1b follow-up missing P06-L live DB boundary"
+        return None
+
+    err = _verify()
+    if err is not None:
+        raise AssertionError(err)
+
+
+def test_wave_b_governance_and_non_transfer_boundaries():
+    register_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    err = _check_wave_b_governance_contract(register_box)
+    if err is not None:
+        raise AssertionError(err)
+
+    rc2_transfer_box = _Redacted(
+        register_box.unwrap().replace(
+            "does **not** transfer `LOCAL-RC-1` (`deb416af` + `067b3e22`) or `LOCAL-RC-2`",
+            "transfers `LOCAL-RC-2`",
+            1,
+        )
+    )
+    assert _check_wave_b_governance_contract(rc2_transfer_box) is not None
+
+
+@pytest.mark.parametrize(
+    ("guide_rel", "dockerfile_rel", "required_tokens"),
+    [
+        (
+            "services/scada-gate-control/CLAUDE.md",
+            "services/scada-gate-control/Dockerfile",
+            (
+                "services/scada-gate-control/Dockerfile",
+                "linux/amd64",
+                "ALLOW_MACHINE_COMMANDS=false",
+                "ALLOW_IN_MEMORY_AUDIT=false",
+                "/health",
+                "ecosystem.config.js",
+            ),
+        ),
+        (
+            "services/sensor-data/CLAUDE.md",
+            "services/sensor-data/Dockerfile",
+            (
+                "services/sensor-data/Dockerfile",
+                "multi-arch",
+                "linux/amd64",
+                "dist/cmd/server/main.js",
+                "dist/cmd/consumer/main.js",
+                "ENABLE_DUAL_WRITE=false",
+            ),
+        ),
+        (
+            "services/daily-chart-notifier/CLAUDE.md",
+            "services/daily-chart-notifier/Dockerfile",
+            (
+                "services/daily-chart-notifier/Dockerfile",
+                "multi-arch",
+                "linux/amd64",
+                "Chromium",
+                "tini",
+                "W3-S1b-H1",
+                "ecosystem.config.js",
+            ),
+        ),
+    ],
+)
+def test_wave_b_service_claude_md_dockerfile_notes_reconciled(
+    guide_rel: str,
+    dockerfile_rel: str,
+    required_tokens: tuple[str, ...],
+):
+    assert (ROOT / dockerfile_rel).is_file()
+    body = (ROOT / guide_rel).read_text(encoding="utf-8")
+    assert "no dockerfile" not in body.lower(), f"stale 'no Dockerfile' note in {guide_rel}"
+    for token in required_tokens:
+        assert token in body, f"{guide_rel} missing {token!r}"
+
+
+def test_wave_b_register_rows_and_coding_log_sanitized():
+    retired_box = _load_retired_c1_tokens_from_manifest()
+    register_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    _assert_sanitized_gate3_text(
+        _extract_wave_b_summary_paragraph(register_box),
+        label="Phase 3C Wave B summary paragraph",
+        retired_box=retired_box,
+    )
+    _assert_sanitized_register_rows(
+        register_box,
+        ("P01", "P06-H", "W3-S1a", "W3-S1b", "O-PROT-2", "O-CI"),
+        retired_box=retired_box,
+    )
+
+    wave_b_log_path = (
+        ROOT
+        / "coding-logs/2027-01-02-07-30-00 Coding Log (wave-b-reconciliation-sync).md"
+    )
+    assert wave_b_log_path.is_file()
+    wave_b_log_box = _Redacted(wave_b_log_path.read_text(encoding="utf-8"))
+    _assert_sanitized_gate3_text(
+        wave_b_log_box,
+        label="Wave B Reconciliation Coding Log",
+        retired_box=retired_box,
+    )
+
+    scanned_paths = (
+        REGISTER,
+        Path(__file__).resolve(),
+        ROOT / "services/scada-gate-control/CLAUDE.md",
+        ROOT / "services/sensor-data/CLAUDE.md",
+        ROOT / "services/daily-chart-notifier/CLAUDE.md",
+        wave_b_log_path,
+    )
+    if _scan_files_with_repo_scanner(scanned_paths) != 0:
+        raise AssertionError("repo secret scanner reported unexpected findings")
+
+    local_artifacts_test = ROOT / "ops/control-plan-read-local/tests/test_local_artifacts.py"
+    if _scan_blocked_findings_count(local_artifacts_test) != 0:
+        raise AssertionError("test_local_artifacts.py has blocked secret-scanner findings")
+
+
+def test_wave_b_register_compatible_with_release_manifest_parser():
+    register_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    err = _check_wave_b_release_manifest_compat(register_box)
+    if err is not None:
+        raise AssertionError(err)
+
+
+def test_wave_b_redacted_helpers_never_echo_canaries_in_captured_locals():
+    sentinel_box = _Redacted(f"canary-{secrets.token_hex(4)}" + "@" + "example.invalid")
+    register_box = _Redacted(REGISTER.read_text(encoding="utf-8"))
+    p06h_broken = _Redacted(
+        register_box.unwrap()
+        .replace(
+            "`PR #279` (`7e2236f1`",
+            f"`PR #279` {sentinel_box.unwrap()} (`7e2236f1`",
+            1,
+        )
+        .replace("`BLOCKED` on `O-CI`", "`UNBLOCKED` on `O-CI`", 1)
+    )
+    p06h_malformed = _Redacted(
+        register_box.unwrap()
+        .replace(
+            "`PR #279` (`7e2236f1`",
+            f"`PR #279` {sentinel_box.unwrap()} (`7e2236f1`",
+            1,
+        )
+        .replace("`repo:.github/workflows/service-quality-gates.yml`", "`repo:nonexistent/file.yml`", 1)
+    )
+    gov_missing_summary = _Redacted(
+        register_box.unwrap().replace(
+            "**Phase 3C Wave B",
+            f"**Removed Heading {sentinel_box.unwrap()}",
+            1,
+        )
+    )
+    compat_broken = _Redacted(
+        register_box.unwrap().replace(
+            "Status snapshot: 2027-01-02",
+            f"Status snapshot: 2026-12-31 {sentinel_box.unwrap()}",
+            1,
+        )
+    )
+    for helper, bad_box in (
+        (_check_wave_b_p06h_contract, p06h_broken),
+        (_check_wave_b_p06h_contract, p06h_malformed),
+        (_check_wave_b_governance_contract, gov_missing_summary),
+        (_check_wave_b_release_manifest_compat, compat_broken),
+    ):
+        with pytest.raises(AssertionError) as exc_info:
+            err = helper(bad_box)
+            if err is not None:
+                raise AssertionError(err)
+        rendered = str(exc_info.getrepr(style="long", showlocals=True))
+        formatted = "".join(
+            traceback.TracebackException.from_exception(
+                exc_info.value, capture_locals=True
+            ).format()
+        )
+        if sentinel_box.unwrap() in rendered or sentinel_box.unwrap() in formatted:
+            raise AssertionError("Wave B helper failure echoed canary via locals")

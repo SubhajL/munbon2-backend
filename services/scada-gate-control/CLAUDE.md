@@ -49,7 +49,7 @@ Vitest, colocated `*.spec.ts` (`include: src/**/*.spec.ts`); API tests use `supe
 
 - Package is `modbus-serial` but usage is **Modbus TCP**, not serial.
 - `npm run probe` is **BROKEN** — points to `src/scripts/probe-device.ts` which doesn't exist.
-- No `.env.example` (intentionally blocked by a local secret hook); no Dockerfile — deploys via PM2 (`ecosystem.config.js`, `dist/index.js`).
+- No `.env.example` (intentionally blocked by a local secret hook); a pinned `linux/amd64` Node 22 image definition is available at `services/scada-gate-control/Dockerfile` (`USER 10001:10001`, dark defaults `ALLOW_MACHINE_COMMANDS=false` / `ALLOW_IN_MEMORY_AUDIT=false`, `/health` `HEALTHCHECK`), and PM2 (`ecosystem.config.js`, `dist/index.js`) remains available.
 - Backend-only: frontend slices (map, gate-detail UI, e2e) live in `scada-gate-control-web` and are partially unimplemented.
 - Role→privilege mapping is hardcoded in `DEFAULT_ROLE_MAPPING` — "confirm with RID before go-live".
 - **6.1b lineage anchor — arming is a trust-cutover, rotate the receipt store (QCHECK deploy note):** a 6.2 `ValidationReceipt` is frozen at first validation under the then-current anchor policy (idempotent replay returns it verbatim). A receipt minted while the anchor was DARK will replay as `validation_accepted` even after arming, so an intent validated during the dark window is NOT re-checked. Therefore arming `SCADA_APPROVED_LINEAGE_ANCHOR_PATH` must be paired with rotating/clearing the `scada_command_intents` receipt store (or done at the external trust cutover on a fresh store). `SCADA_APPROVED_LINEAGE_ANCHOR_PATH` set-but-blank FAILS FAST (never runs dark) — UNSET it to disable deliberately.
