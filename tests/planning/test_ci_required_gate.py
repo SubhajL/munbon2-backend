@@ -18,6 +18,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 AGGREGATOR = WORKFLOWS / "ci-required-gate.yml"
 CONTROL_PLANE = WORKFLOWS / "control-plane-hardening-tests.yml"
 FLOW_MONITORING = WORKFLOWS / "flow-monitoring-tests.yml"
+SERVICE_GATES = WORKFLOWS / "service-quality-gates.yml"
 SECRET_SCAN = WORKFLOWS / "secret-scan.yml"
 DETECTOR = ROOT / "tools/ci/detect_changed_suites.py"
 CODEOWNERS = ROOT / ".github/CODEOWNERS"
@@ -91,6 +92,8 @@ def test_ci_required_gate_is_unfiltered_and_fail_closed():
         "changes",
         "control-plane-hardening",
         "flow-monitoring",
+        "service-quality-gates",
+        "planning-gates",
         "ci-required-gate",
     }
 
@@ -98,10 +101,12 @@ def test_ci_required_gate_is_unfiltered_and_fail_closed():
     assert changes["outputs"] == {
         "control_plane": "${{ steps.detect.outputs.control_plane }}",
         "flow_monitoring": "${{ steps.detect.outputs.flow_monitoring }}",
+        "service_quality_gates": "${{ steps.detect.outputs.service_quality_gates }}",
+        "planning_gates": "${{ steps.detect.outputs.planning_gates }}",
     }
     checkout_step = changes["steps"][0]
     assert checkout_step["uses"] == "actions/checkout@v4"
-    assert checkout_step["with"] == {"fetch-depth": 0}
+    assert checkout_step["with"] == {"fetch-depth": 0, "persist-credentials": False}
     for step in changes["steps"]:
         if "uses" in step:
             assert step["uses"] == "actions/checkout@v4"
@@ -112,8 +117,8 @@ def test_ci_required_gate_is_unfiltered_and_fail_closed():
     }
     assert "tools/ci/detect_changed_suites.py" in detect_step["run"]
     assert '--github-output "$GITHUB_OUTPUT"' in detect_step["run"]
-    assert '--base "$EVENT_BASE"' in detect_step["run"]
-    assert '--head "$HEAD_SHA"' in detect_step["run"]
+    assert '--base="$EVENT_BASE"' in detect_step["run"]
+    assert '--head="$HEAD_SHA"' in detect_step["run"]
 
     cp = jobs["control-plane-hardening"]
     assert cp["needs"] == "changes"
@@ -127,9 +132,29 @@ def test_ci_required_gate_is_unfiltered_and_fail_closed():
     assert fm["uses"] == "./.github/workflows/flow-monitoring-tests.yml"
     assert "secrets" not in fm
 
+    sqg = jobs["service-quality-gates"]
+    assert sqg["needs"] == "changes"
+    assert sqg["if"] == "needs.changes.outputs.service_quality_gates == 'true'"
+    assert sqg["uses"] == "./.github/workflows/service-quality-gates.yml"
+    assert sqg["with"] == {"run_service_gates": True, "run_planning_gates": False}
+    assert "secrets" not in sqg
+
+    pg = jobs["planning-gates"]
+    assert pg["needs"] == "changes"
+    assert pg["if"] == "needs.changes.outputs.planning_gates == 'true'"
+    assert pg["uses"] == "./.github/workflows/service-quality-gates.yml"
+    assert pg["with"] == {"run_service_gates": False, "run_planning_gates": True}
+    assert "secrets" not in pg
+
     gate = jobs["ci-required-gate"]
     assert gate["if"] == "always()"
-    assert gate["needs"] == ["changes", "control-plane-hardening", "flow-monitoring"]
+    assert gate["needs"] == [
+        "changes",
+        "control-plane-hardening",
+        "flow-monitoring",
+        "service-quality-gates",
+        "planning-gates",
+    ]
     assert len(gate["steps"]) == 1
     gate_env = gate["steps"][0]["env"]
     assert gate_env == {
@@ -138,6 +163,10 @@ def test_ci_required_gate_is_unfiltered_and_fail_closed():
         "CP_RESULT": "${{ needs.control-plane-hardening.result }}",
         "FM_REQUIRED": "${{ needs.changes.outputs.flow_monitoring }}",
         "FM_RESULT": "${{ needs.flow-monitoring.result }}",
+        "SQG_REQUIRED": "${{ needs.changes.outputs.service_quality_gates }}",
+        "SQG_RESULT": "${{ needs.service-quality-gates.result }}",
+        "PLAN_REQUIRED": "${{ needs.changes.outputs.planning_gates }}",
+        "PLAN_RESULT": "${{ needs.planning-gates.result }}",
     }
 
 
@@ -145,24 +174,36 @@ def test_called_workflows_use_workflow_call_without_duplicate_pr_trigger_and_no_
     det = _load_detector()
     cp = _load_yaml(CONTROL_PLANE)
     fm = _load_yaml(FLOW_MONITORING)
+    sqg = _load_yaml(SERVICE_GATES)
     sec = _load_yaml(SECRET_SCAN)
 
     cp_on = _workflow_on_section(cp)
     fm_on = _workflow_on_section(fm)
+    sqg_on = _workflow_on_section(sqg)
     sec_on = _workflow_on_section(sec)
 
     assert "workflow_call" in cp_on
     assert "pull_request" not in cp_on
     assert "workflow_call" in fm_on
     assert "pull_request" not in fm_on
+    assert "workflow_call" in sqg_on
+    assert "pull_request" not in sqg_on
     assert "pull_request" in sec_on
     assert sec_on["pull_request"] is None
 
     assert set(cp_on["push"]["paths"]) == set(det.CONTROL_PLANE_PATHS)
     assert set(fm_on["push"]["paths"]) == set(det.FLOW_MONITORING_PATHS)
+    assert sqg_on["push"]["paths"] == list(det.PLANNING_GATES_PATHS)
+    for pat in det.SERVICE_QUALITY_GATES_PATHS:
+        sample = pat[:-3] + "/file.txt" if pat.endswith("/**") else pat
+        assert det.matches_path_rules(sample, sqg_on["push"]["paths"])
     assert "tools/ci/**" in det.CONTROL_PLANE_PATHS
     assert "tools/ci/**" in det.FLOW_MONITORING_PATHS
+    assert "tools/ci/**" in det.SERVICE_QUALITY_GATES_PATHS
+    assert det.matches_path_rules("tools/ci/detect_changed_suites.py", det.PLANNING_GATES_PATHS)
+    assert det.matches_path_rules("shared/nodejs/package.json", det.PLANNING_GATES_PATHS)
     assert ".github/workflows/ci-required-gate.yml" in det.FLOW_MONITORING_PATHS
+    assert ".github/workflows/ci-required-gate.yml" in det.SERVICE_QUALITY_GATES_PATHS
 
 
 def test_codeowners_guards_tools_ci():
@@ -177,29 +218,50 @@ def test_codeowners_guards_tools_ci():
 
 
 @pytest.mark.parametrize(
-    ("changes_result", "cp_req", "cp_res", "fm_req", "fm_res", "expected_rc"),
+    (
+        "changes_result",
+        "cp_req",
+        "cp_res",
+        "fm_req",
+        "fm_res",
+        "sqg_req",
+        "sqg_res",
+        "plan_req",
+        "plan_res",
+        "expected_rc",
+    ),
     [
-        ("success", "false", "skipped", "false", "skipped", 0),
-        ("success", "true", "success", "false", "skipped", 0),
-        ("success", "false", "skipped", "true", "success", 0),
-        ("success", "true", "success", "true", "success", 0),
-        ("failure", "false", "skipped", "false", "skipped", 1),
-        ("cancelled", "false", "skipped", "false", "skipped", 1),
-        ("", "false", "skipped", "false", "skipped", 1),
-        ("success", "true", "failure", "false", "skipped", 1),
-        ("success", "true", "cancelled", "false", "skipped", 1),
-        ("success", "true", "skipped", "false", "skipped", 1),
-        ("success", "false", "failure", "false", "skipped", 1),
-        ("success", "false", "success", "false", "skipped", 1),
-        ("success", "false", "skipped", "true", "failure", 1),
-        ("success", "false", "skipped", "true", "cancelled", 1),
-        ("success", "false", "skipped", "true", "skipped", 1),
-        ("success", "false", "skipped", "false", "failure", 1),
-        ("success", "false", "skipped", "false", "success", 1),
-        ("success", "", "skipped", "false", "skipped", 1),
-        ("success", "yes", "success", "false", "skipped", 1),
-        ("success", "false", "skipped", "", "skipped", 1),
-        ("success", "false", "skipped", "maybe", "success", 1),
+        ("success", "false", "skipped", "false", "skipped", "false", "skipped", "false", "skipped", 0),
+        ("success", "true", "success", "false", "skipped", "false", "skipped", "false", "skipped", 0),
+        ("success", "false", "skipped", "true", "success", "false", "skipped", "false", "skipped", 0),
+        ("success", "false", "skipped", "false", "skipped", "true", "success", "false", "skipped", 0),
+        ("success", "false", "skipped", "false", "skipped", "false", "skipped", "true", "success", 0),
+        ("success", "true", "success", "true", "success", "true", "success", "true", "success", 0),
+        ("failure", "false", "skipped", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("cancelled", "false", "skipped", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("", "false", "skipped", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "true", "failure", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "true", "cancelled", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "true", "skipped", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "failure", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "success", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "true", "failure", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "true", "cancelled", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "true", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "failure", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "success", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "true", "failure", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "true", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "false", "success", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "false", "skipped", "true", "failure", 1),
+        ("success", "false", "skipped", "false", "skipped", "false", "skipped", "true", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "false", "skipped", "false", "success", 1),
+        ("success", "", "skipped", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "yes", "success", "false", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "", "skipped", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "maybe", "success", "false", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "", "skipped", "false", "skipped", 1),
+        ("success", "false", "skipped", "false", "skipped", "false", "skipped", "", "skipped", 1),
     ],
 )
 def test_ci_required_gate_shell_truth_table(
@@ -208,6 +270,10 @@ def test_ci_required_gate_shell_truth_table(
     cp_res: str,
     fm_req: str,
     fm_res: str,
+    sqg_req: str,
+    sqg_res: str,
+    plan_req: str,
+    plan_res: str,
     expected_rc: int,
 ):
     agg = _load_yaml(AGGREGATOR)
@@ -219,6 +285,10 @@ def test_ci_required_gate_shell_truth_table(
         "CP_RESULT": cp_res,
         "FM_REQUIRED": fm_req,
         "FM_RESULT": fm_res,
+        "SQG_REQUIRED": sqg_req,
+        "SQG_RESULT": sqg_res,
+        "PLAN_REQUIRED": plan_req,
+        "PLAN_RESULT": plan_res,
     }
     proc = subprocess.run(
         ["bash", "-c", script],
@@ -234,6 +304,9 @@ def test_ci_required_gate_shell_truth_table(
 
 def test_detect_changed_suites_pattern_matcher_and_classifier():
     det = _load_detector()
+    assert det.matches_workflow_pattern("CLAUDE.md", "**")
+    assert det.matches_path_rules("CLAUDE.md", det.PLANNING_GATES_PATHS)
+    assert not det.matches_path_rules("docs/notes/unrelated.md", det.PLANNING_GATES_PATHS)
     assert det.matches_workflow_pattern("services/scheduler/src/a.py", "services/scheduler/**")
     assert not det.matches_workflow_pattern(
         "services/scheduler-extra/src/a.py", "services/scheduler/**"
@@ -249,37 +322,65 @@ def test_detect_changed_suites_pattern_matcher_and_classifier():
     with pytest.raises(ValueError):
         det.matches_workflow_pattern("services/a.py", "services/*.py")
 
+    assert det.classify_changed_paths(["docs/notes/unrelated.md"]) == {
+        "control_plane": False,
+        "flow_monitoring": False,
+        "service_quality_gates": False,
+        "planning_gates": False,
+    }
     assert det.classify_changed_paths(["docs/development/DEVELOPMENT_COMPLETION_REGISTER.md"]) == {
         "control_plane": False,
         "flow_monitoring": False,
+        "service_quality_gates": False,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths(["services/scheduler/src/services/clients/scada_http.py"]) == {
         "control_plane": True,
         "flow_monitoring": False,
+        "service_quality_gates": False,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths(["services/flow-monitoring/src/main.py"]) == {
         "control_plane": True,
         "flow_monitoring": True,
+        "service_quality_gates": False,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths(["canal_sections_6zones_final.json"]) == {
         "control_plane": False,
         "flow_monitoring": True,
+        "service_quality_gates": False,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths(["tools/ci/detect_changed_suites.py"]) == {
         "control_plane": True,
         "flow_monitoring": True,
+        "service_quality_gates": True,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths([".github/workflows/ci-required-gate.yml"]) == {
         "control_plane": True,
         "flow_monitoring": True,
+        "service_quality_gates": True,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths([".github/workflows/flow-monitoring-tests.yml"]) == {
         "control_plane": True,
         "flow_monitoring": True,
+        "service_quality_gates": False,
+        "planning_gates": True,
+    }
+    assert det.classify_changed_paths(["shared/nodejs/package.json"]) == {
+        "control_plane": False,
+        "flow_monitoring": False,
+        "service_quality_gates": False,
+        "planning_gates": True,
     }
     assert det.classify_changed_paths(["services/scheduler-extra/a.py"]) == {
         "control_plane": False,
         "flow_monitoring": False,
+        "service_quality_gates": False,
+        "planning_gates": True,
     }
 
 
@@ -347,7 +448,12 @@ def test_detect_changed_suites_git_rename_utf8_and_fail_closed(tmp_path: Path):
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    assert out_file.read_text(encoding="utf-8") == "control_plane=true\nflow_monitoring=true\n"
+    assert out_file.read_text(encoding="utf-8") == (
+        "control_plane=true\n"
+        "flow_monitoring=true\n"
+        "service_quality_gates=false\n"
+        "planning_gates=true\n"
+    )
 
     # Stdout JSON mode
     proc_json = subprocess.run(
@@ -369,7 +475,12 @@ def test_detect_changed_suites_git_rename_utf8_and_fail_closed(tmp_path: Path):
         check=False,
     )
     assert proc_json.returncode == 0, proc_json.stderr
-    assert json.loads(proc_json.stdout) == {"control_plane": True, "flow_monitoring": True}
+    assert json.loads(proc_json.stdout) == {
+        "control_plane": True,
+        "flow_monitoring": True,
+        "service_quality_gates": False,
+        "planning_gates": True,
+    }
 
     # Fail closed on zero base, invalid base, flag-shaped refs (both base and head),
     # non-commit objects, and unrelated histories. Use `--base=`/`--head=` so argparse

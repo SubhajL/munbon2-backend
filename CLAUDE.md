@@ -69,7 +69,7 @@ pm2 start ecosystem.config.js            # run a service's PM2 config
 pm2 start infra/pm2/ecosystem-irrigation.config.js
 docker build -t <svc> services/<svc>     # per-service Dockerfile (BFF uses repo root: -f services/bff-water-planning/Dockerfile .)
 ```
-CI: Active `.github/workflows/*.yml` files are test and security gates (`ci-required-gate.yml`, `control-plane-hardening-tests.yml`, `flow-monitoring-tests.yml`, `secret-scan.yml`, `sensor-data-cloud-jobs.yml`). Legacy K3s/Docker/SSH deployment workflows (and historical disabled workflow files) have been removed.
+CI: Active `.github/workflows/*.yml` files are test and security gates (`ci-required-gate.yml`, `control-plane-hardening-tests.yml`, `flow-monitoring-tests.yml`, `secret-scan.yml`, `sensor-data-cloud-jobs.yml`, `service-quality-gates.yml`). Legacy K3s/Docker/SSH deployment workflows (and historical disabled workflow files) have been removed.
 
 ### Quality Gates (run before every PR, from the service dir)
 - **Node**: `npx tsc --noEmit && npm run lint && npm test`
@@ -98,7 +98,7 @@ munbon2-backend/
 │   └── water-planning-core/       # Offline PEP 517/660 foundation package (munbon-water-planning-core) for BFF + ROS-GIS
 ├── shared/nodejs/                 # retained in Wave 1 (services/auth lockfile, services/gis dep, LOCAL-RC-1 bundle)
 ├── infra/pm2/                     # PM2 ecosystem configs
-├── .github/workflows/             # CI (5 active test/security/cloud-job workflows)
+├── .github/workflows/             # CI (6 active test/security/cloud-job workflows)
 ├── docs/                          # documentation (tracked normally; narrow local hygiene/secret guards remain in .gitignore)
 └── CLAUDE.md                      # this file
 ```
