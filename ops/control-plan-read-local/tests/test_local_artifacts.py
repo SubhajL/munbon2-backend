@@ -802,7 +802,8 @@ def test_bootstrap_delegates_offline_debian_install_to_bundle_installer():
     ("sql_statement", "expected_substep"),
     (
         (
-            "ALTER ROLE munbon_local PASSWORD :'database_password';",
+            "ALTER ROLE munbon_local PASSWORD "  # fmt: skip
+            ":'database_password';",
             "substep postgres-role",
         ),
         (
@@ -1410,6 +1411,7 @@ def test_active_github_workflows_exclude_disarmed_legacy_deployers():
         "flow-monitoring-tests.yml",
         "secret-scan.yml",
         "sensor-data-cloud-jobs.yml",
+        "service-quality-gates.yml",
     ]
 
     for name in active_workflows:
@@ -1480,6 +1482,7 @@ def test_claude_md_lists_only_active_ci_workflows():
         "flow-monitoring-tests.yml",
         "secret-scan.yml",
         "sensor-data-cloud-jobs.yml",
+        "service-quality-gates.yml",
     ):
         assert active in claude_md
     for removed in (
